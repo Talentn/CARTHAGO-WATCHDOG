@@ -2,6 +2,7 @@ package bans
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 )
@@ -94,22 +95,24 @@ func TestPendingBansAreArmedAgainAfterARestart(t *testing.T) {
 	if _, err := st.LiftBan(ctx, "t1", lifted, "admin", "mistake", *now); err != nil {
 		t.Fatal(err)
 	}
-	real, start := time.Now(), now.Add(time.Hour-50*time.Millisecond)
+	real, start := time.Now(), now.Add(time.Hour-500*time.Millisecond)
 	next := New(st, s.log)
 	next.Now = func() time.Time { return start.Add(time.Since(real)) }
-	after := &ended{}
+	after := &endedLater{}
 	next.SetEnder(after)
 	n, err := next.Rearm(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("Rearm = %d, %v; want the one ban that still stands", n, err)
 	}
-	if len(after.calls) != 0 {
-		t.Fatalf("sessions ended before the ban took effect: %v", after.calls)
+	if got := after.list(); len(got) != 0 && time.Since(real) < 500*time.Millisecond {
+		t.Fatalf("sessions ended before the ban took effect: %v", got)
 	}
-	time.Sleep(300 * time.Millisecond)
+	for limit := time.Now().Add(10 * time.Second); len(after.list()) == 0 && time.Now().Before(limit); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	next.Stop() // waits for a callback that is running
-	if len(after.calls) != 1 || after.calls[0] != "t1/p1/d1/"+KickReason {
-		t.Fatalf("sessions ended when the ban took effect: %v, want those of p1", after.calls)
+	if got := after.list(); len(got) != 1 || got[0] != "t1/p1/d1/"+KickReason {
+		t.Fatalf("sessions ended when the ban took effect: %v, want those of p1", got)
 	}
 	// Nothing is pending any more: a third start arms nothing.
 	third := New(st, s.log)
@@ -117,4 +120,24 @@ func TestPendingBansAreArmedAgainAfterARestart(t *testing.T) {
 	if n, err := third.Rearm(ctx); err != nil || n != 0 {
 		t.Fatalf("Rearm after the ban took effect = %d, %v", n, err)
 	}
+}
+
+// endedLater records the sessions a timer ends, which happens on another goroutine than
+// the test's.
+type endedLater struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (e *endedLater) EndSessions(tenant, playerHash, deviceID, reason string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.calls = append(e.calls, tenant+"/"+playerHash+"/"+deviceID+"/"+reason)
+	return 1
+}
+
+func (e *endedLater) list() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.calls...)
 }
