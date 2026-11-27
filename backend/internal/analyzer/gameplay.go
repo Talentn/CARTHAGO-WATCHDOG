@@ -458,3 +458,26 @@ func gcd(a, b uint64) uint64 {
 	}
 	return a
 }
+
+// GameplayRules are the rules Evaluate runs.
+var GameplayRules = []string{"angle_snap", "headshot_rate", "time_to_damage", "command_rate", "macro_interval"}
+
+// Judged says, per gameplay rule, whether the match holds enough about a slot for the rule
+// to have given a verdict. A rule that was not judged did not clear the player: it had too
+// little to go on. It is what detection coverage is measured with.
+func (m *Match) Judged(slot uint32) map[string]bool {
+	out := map[string]bool{}
+	p := m.Players[slot]
+	if p == nil {
+		return out
+	}
+	c := m.cfg
+	out["angle_snap"] = p.AimSamples > 0
+	out["headshot_rate"] = p.Hits >= c.HeadshotMinShots
+	others, players := othersTTD(m, slot)
+	out["time_to_damage"] = len(p.TTDms) >= c.TTDMinOwn && len(others) >= c.TTDMinSamples && players >= c.TTDMinPlayers
+	out["command_rate"] = p.CmdTicks >= uint64(c.CmdMinTicks)
+	_, n, ok := triggerCV(p.triggerUs, c.TriggerMaxCV)
+	out["macro_interval"] = ok && n >= c.TriggerMinPresses
+	return out
+}
