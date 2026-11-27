@@ -7,6 +7,7 @@ code does, the document is listed as a defect of its own (section 4).
 This file is the working record of the hardening. The status column of the index is kept
 up to date as fixes land: `fixed <commit>` names the commit that closed a finding, `partly
 <commit>` one that closed a named part of it, and `open` names the phase that owns it.
+Section 15 lists the checkpoints: what each fixed, what was run and what was not.
 
 ## 1. How to read this
 
@@ -64,17 +65,17 @@ the source.
 
 | ID | Severity | Finding | Owner | Status |
 | --- | --- | --- | --- | --- |
-| ENF-01 | Critical | Automatic bans on by default | Phase 2 | open |
-| ENF-02 | Critical | Every ban is permanent; an automatic ban needs no reviewer | Phase 2 | open |
-| ENF-03 | High | One client finding is treated as proof; no tiers above "certain", no corroboration | Phase 2 | open |
-| ENF-04 | High | The economy ledger bans on a single game-server report | Phase 2 | open |
-| ENF-05 | High | Evidence never expires; repeated findings inflate risk | Phase 2 | open |
-| ENF-06 | High | Evidence carries no provenance | Phase 2 | open |
-| ENF-07 | High | No reviewer approval, no appeal, no record of a decision's inputs | Phase 2 | open |
-| ENF-08 | Medium | A reviewer can ban for good on no evidence; no audited override | Phase 2 | open |
-| ENF-09 | Medium | An automatic ban labels 30 days of sessions as confirmed cheating | Phase 2 | open |
-| ENF-10 | Medium | A lift needs no reason and the command line's lift bypasses the dashboard's rules | Phase 2 | open |
-| ENF-11 | Low | `-auto-kick` acts on a single client finding | Phase 2 | open |
+| ENF-01 | Critical | Automatic bans on by default | Phase 2 | fixed 3d5e190 |
+| ENF-02 | Critical | Every ban is permanent; an automatic ban needs no reviewer | Phase 2 | fixed 3d5e190 |
+| ENF-03 | High | One client finding is treated as proof; no tiers above "certain", no corroboration | Phase 2 | fixed 3d5e190 |
+| ENF-04 | High | The economy ledger bans on a single game-server report | Phase 2 | fixed 3d5e190 |
+| ENF-05 | High | Evidence never expires; repeated findings inflate risk | Phase 2 | fixed 3d5e190 |
+| ENF-06 | High | Evidence carries no provenance | Phase 2 | fixed 3d5e190 |
+| ENF-07 | High | No reviewer approval, no appeal, no record of a decision's inputs | Phase 2 | fixed 3d5e190 |
+| ENF-08 | Medium | A reviewer can ban for good on no evidence; no audited override | Phase 2 | fixed 3d5e190 |
+| ENF-09 | Medium | An automatic ban labels 30 days of sessions as confirmed cheating | Phase 2 | fixed 3d5e190 |
+| ENF-10 | Medium | A lift needs no reason and the command line's lift bypasses the dashboard's rules | Phase 2 | fixed 3d5e190 |
+| ENF-11 | Low | `-auto-kick` acts on a single client finding | Phase 2 | open (set 2: documented) |
 | ENF-12 | Medium | A device-key ban refuses every account on a shared PC, and a software key is replaced by deleting a file | Phase 5 | open |
 | CLT-01 | High | Scan failures never reach the gateway | Phase 2 | open |
 | CLT-02 | High | A client that reports no scanner state is treated as clean | Phase 2 | open |
@@ -82,7 +83,7 @@ the source.
 | CLT-04 | Medium | No staleness check; a backwards clock silently resets the clock rules | Phase 2 | open |
 | CLT-05 | Medium | Scanner health counts as risk against the player | Phase 2 | open |
 | CLT-06 | High | Transport authenticity and observation authenticity are not told apart | Phase 2 | open |
-| CLT-07 | High | The SDK does not check itself (user-mode limit) | Phase 2 (documented), Phase 4 | open |
+| CLT-07 | High | The SDK does not check itself (user-mode limit) | Phase 2, set 2 (mitigations; the limit stays) | open (set 2) |
 | CLT-08 | Medium | Test hooks reachable in shipped builds | Phase 4 | open |
 | CLT-09 | High | The game-server SDK does not bind a token to the player | Phase 2 | open |
 | CLT-10 | Medium | The software device key is a plain file | Phase 4 | open |
@@ -96,15 +97,15 @@ the source.
 | ATT-06 | Info | Attestation can be relayed from another machine (user-mode limit) | Phase 2 (documented) | open |
 | ATT-07 | Low | The spike's HTTP verifier keeps enrollments without bound | Phase 4 | open |
 | ATT-08 | Low | Trust level 1 is a claim, and reads like a grade | Phase 2 (documented) | open |
-| DOC-01 | Critical | README: "No false-ban defaults", "automatic action is opt-in" | Phase 2 | open |
-| DOC-02 | High | README names the wrong evidence as what acts automatically | Phase 2 | open |
-| DOC-03 | High | README says hardware and DMA cheats "are caught" | Phase 2 | open |
+| DOC-01 | Critical | README: "No false-ban defaults", "automatic action is opt-in" | Phase 2 | fixed 8656ab0 |
+| DOC-02 | High | README names the wrong evidence as what acts automatically | Phase 2 | fixed 8656ab0 |
+| DOC-03 | High | README says hardware and DMA cheats "are caught" | Phase 2 | fixed 8656ab0 |
 | DOC-04 | Medium | README states a 1 in 1,000 false-positive rate without saying it is synthetic | Phase 3 | open |
-| DOC-05 | Medium | `dashboard-security.md`: "one reviewer action so far" | Phase 4 | open |
+| DOC-05 | Medium | `dashboard-security.md`: "one reviewer action so far" | Phase 4 | fixed 8656ab0 |
 | DOC-06 | Low | `dashboard-security.md`: "every form carries a token" | Phase 4 | open |
 | DOC-07 | Low | `proto/README.md` says the gateway checks the client timestamp | Phase 2 | open |
 | DOC-08 | Low | Stale comments: dashboard "read-only", store "Postgres follows", session "obfuscated" key | Phase 4 | open |
-| DOC-09 | Medium | README: attestation "proves" boot state, with no word on what it leaves unproven | Phase 2 | open |
+| DOC-09 | Medium | README: attestation "proves" boot state, with no word on what it leaves unproven | Phase 2 | partly 8656ab0 (README; the trust-level table is set 3) |
 | DET-01 | High | Time-to-damage baseline is the same lobby | Phase 3 | open |
 | DET-02 | Medium | Headshot rule: repeated testing, crude MMR curve, no weapon or mode | Phase 3 | open |
 | DET-03 | Medium | Snap rule: no sensitivity, FOV, device or high-tick normalisation | Phase 3 | open |
@@ -117,7 +118,7 @@ the source.
 | ML-01 | Medium | No drift monitoring; rollback is manual | Phase 3 | open |
 | ML-02 | Medium | Oracle figures read as production figures | Phase 3 | open |
 | ML-03 | Info | The Oracle cannot ban or kick; the CS2CD dataset is not in the repository | n/a | confirmed |
-| BE-01 | High | A 28 MB gateway binary is committed | Phase 5 | open |
+| BE-01 | High | A 28 MB gateway binary is committed | Phase 5 | fixed 21ff044 (history not rewritten) |
 | BE-02 | High | Live sessions are not recovered after a restart | Phase 4 | open |
 | BE-03 | High | Shutdown is a 2 s cut; timers outlive the database | Phase 4 | open |
 | BE-04 | Medium | `/healthz` is always "ok"; no readiness, no metrics | Phase 4 | open |
@@ -145,15 +146,18 @@ the source.
 | DASH-08 | Low | The audit "Changes" tab leaves out shadow, community and map actions | Phase 4 | open |
 | DASH-09 | Low | Two-factor store calls are keyed by user id only | Phase 4 | open |
 | DASH-10 | Medium | No passkeys; audit log has no export, retention or outside anchor | Phase 4 | open |
-| CI-01 | High | No CI at all | Phase 5 | open |
+| CI-01 | High | No CI at all | Phase 5 | partly b74c0a4 (workflows added; never run on GitHub) |
 | CI-02 | Medium | No pinned Rust toolchain; the lock file needs a recent Cargo | Phase 5 | open |
-| CI-03 | Medium | No dependency audit for Go or Rust | Phase 5 | open |
+| CI-03 | Medium | No dependency audit for Go or Rust | Phase 5 | fixed b74c0a4, 3a9b7d1, 706e0a0 |
 | SDK-01 | Info | No Unity or Unreal integration; one C header | Phase 5 | open |
 | SDK-02 | Medium | The sample builds with the test hooks on by default | Phase 5 | open |
 | OPS-01 | Medium | No backup or restore procedure for the data directory | Phase 5 | open |
 | OPS-02 | Medium | Player identifiers in logs, with no retention guidance | Phase 5 | open |
 | OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | open |
 | OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | open |
+| CLT-13 | Medium | The process hardening a game can switch on itself is unfinished | Phase 2, set 3 if it fits | open |
+| CI-04 | Medium | gosec reports 301 findings; the job is red until they are triaged | Phase 4 | open |
+| CI-05 | Low | Documents and plans assume Microsoft's signing service, which does not accept Tunisia | Phase 5 | open |
 
 ## 4. Documents against code
 
@@ -221,6 +225,26 @@ two-factor and audit claims other than DOC-05 and DOC-06; the string `cs2cd` app
 nowhere in the repository.
 
 ## 5. Evidence and the ban engine (brief, section 4)
+
+**Status after checkpoint 1 (`3d5e190`).** ENF-01 to ENF-10 are closed; how the engine
+works now is in `docs/enforcement.md`. In short: the ban policy is off unless the operator
+names one; under a policy the gateway proposes a ban or makes a temporary one (at most 30
+days) and never one without an end; only strong integrity and ledger evidence counts, by
+default from two independent mechanisms; statistical, behavioural, advisory and health
+evidence is not read by the decision; evidence carries provenance, is counted once and
+expires; reviewers confirm, approve, reject, lift with a note and decide appeals; a ban
+without an end needs strong evidence or an audited admin override. What is left open
+here, on purpose:
+
+- The decision records the session's trust level and does not weigh it. Evidence from a
+  level 0 client counts like evidence from an attested one. To be revisited with set 3.
+- The tiers are a structure, not a measurement: no false-positive rate has been measured
+  for the strong rules on real players (DET-06).
+- The mechanisms are independent in how they observe, not in what causes them: one
+  program that tampers with the game can trip two. Corroborated is not proof.
+- ENF-11 (kicks) and ENF-12 (device-key bans on shared PCs) are unchanged.
+
+The findings below are kept as they were found at `1eabd3a`.
 
 **ENF-01 (Critical). Automatic bans on by default.**
 *Files:* `backend/cmd/carthago-gateway/main.go:115,218-230`; `backend/internal/pipeline/pipeline.go:389-391,492-494`; `backend/internal/bans/bans.go:99-164,184-191`.
@@ -383,9 +407,23 @@ be conclusive.
 *Impact:* a cheat in the same process can patch the scanner, suspend its worker while
 the SDK thread keeps sending heartbeats, or feed it false results. The gateway's
 stalled-scanner rule catches the crudest form (no worker CPU while frames advance).
-*Remediation:* this cannot be closed from user mode and must not be claimed. Phase 2
-documents it and makes the gateway's view of coverage honest; phase 4 can add cheap
-self-checks (worker liveness counters, the module's own code hash) as signals.
+*Remediation:* this cannot be closed from user mode and must not be claimed. Set 2 of
+phase 2 adds what raises the cost of tampering and makes it visible, each as a signal of
+the class `health` that can never reach the ban path by itself: self-checks of the SDK
+(a hash of its own code, a check of its own exports, a suspended scan worker), scan
+challenges from the gateway bound to a fresh nonce with a deadline, and coverage tracking
+on the gateway. A cheat with the same privilege that studies the SDK can answer all of
+them correctly; a cheat in the kernel can show the scanner one memory and run another.
+The helper service and the enclave are not built.
+
+**CLT-13 (Medium). The process hardening a game can switch on itself is unfinished.**
+*Files:* `client/crates/carthago-harden` (the `Basic` and `Strict` profiles; dynamic-code
+prohibition, control-flow guard and the launcher's process DACL are left out).
+*Impact:* the cheapest injection routes stay open where a title could close them.
+*Remediation:* `Strict` where the title allows it, dynamic-code prohibition and CFG per
+engine, a restrictive process DACL set by the launcher; report the applied mask (already
+done). None of it stops a process that holds a write handle or runs as administrator.
+Owner: set 3 of phase 2 if it fits after the attestation work, otherwise phase 4.
 
 **CLT-08 (Medium). Test hooks reachable in shipped builds.**
 *Files:* `client/crates/carthago-core/src/lib.rs:296-300` (`suppress_heartbeats` is public in every build); `client/crates/carthago-sentinel/Cargo.toml:13-15`; `sdk/native/sample/CMakeLists.txt:10` (dev hooks default ON).
@@ -651,11 +689,36 @@ routes, sealed authenticator secrets with single-use codes, strict CSP.
 ## 12. CI, integration, operations (brief, sections 11 to 13; phase 5)
 
 **CI-01 (High).** The repository has no `.github` directory and no other CI.
+*Status:* `b74c0a4` brings in three workflows (`.github/workflows/go.yml`, `rust.yml`,
+`integration.yml`, described in `docs/ci.md`). They have never run on GitHub, because
+nothing is pushed; section 15 lists what the same commands gave on a Linux machine. The
+Windows job (`cargo build` and `cargo test` on `windows-latest`) has run nowhere.
 
 **CI-02 (Medium).** No `rust-toolchain.toml`. `client/Cargo.lock` resolves crates that
 need the 2024 edition; Cargo 1.83 fails on it. `backend/go.mod` names Go 1.27.3.
 
 **CI-03 (Medium).** Nothing runs `govulncheck`, `cargo audit` or `cargo deny`.
+*Status:* the Go and Rust workflows run `govulncheck` and `cargo audit`. Both were red on
+`1eabd3a` (GO-2026-6859 in `net/http` of Go 1.27.3; RUSTSEC-2026-0594 in `cookie` and
+RUSTSEC-2026-0592 in `url`) and pass after `3a9b7d1` (Go 1.27.4) and `706e0a0`.
+
+**CI-04 (Medium). gosec reports 301 findings.** `gosec -exclude-generated ./...` (v2.30.0)
+at checkpoint 1: G115 integer conversions 183, G104 unhandled errors 63, G304 file path
+from a variable 18, G703 9, G202 6, G306 5, G124 4, G301 3, G101 2, G204 2, G710 2, G404
+1, G118 1, G705 1, G505 1; 196 high, 42 medium, 63 low by gosec's own grading. Two were
+in code of checkpoint 1 and are fixed (`531d786`, an ignored error of `SetPolicy`;
+`7773223`). Of the 57 others in files checkpoint 1 touched, none was found to be a real
+defect: the path findings are the operator's own command-line arguments, G202 is a
+constant SQL fragment, G118 is the shutdown goroutine, the two G101 are a description and
+the test vector `v4.public.example`, and the G115 conversions are of values the gateway
+produced or bounds elsewhere. The rest has not been read one by one. The job stays red
+until phase 4 triages them: fix, annotate with a reason, or exclude a rule for the whole
+tree with the reason written down. Nothing was annotated or excluded to make it green.
+
+**CI-05 (Low). Signing assumptions.** Microsoft's signing service (Trusted Signing) does
+not accept an individual in Tunisia. No document touched so far assumed it; a plan or
+document that does has to be corrected when it is touched, and enclave signing (which
+depends on the same service) is not available to this project today.
 
 **SDK-01 (Info).** Integration is one C header, a Rust server crate, a C++ sample and
 the Counter-Strike 1.6 kit. Unity and Unreal are named as "coming" in the README.
@@ -678,10 +741,17 @@ erase a player.
 
 ## 13. Missing tests found by the audit
 
-- No test that a default gateway bans nobody (ENF-01).
+- No test that a default gateway bans nobody (ENF-01). *Added at checkpoint 1:*
+  `TestDefaultPolicyBansAndProposesNothing`, `TestServiceDefaultBansNobody`,
+  `TestDefaultGatewayBansNobody`, `TestBanPolicyFlags`.
 - No test that statistical, behavioural, advisory or health evidence cannot reach a ban,
-  other than by rule name (`backend/internal/analyzer/tiers_test.go`).
-- No test of evidence expiry or duplicate counting (there was neither).
+  other than by rule name (`backend/internal/analyzer/tiers_test.go`). *Added:*
+  `TestUncertainEvidenceNeverCounts`, `TestNoPolicyBansWithoutAnEnd`,
+  `TestEnforceBansAreTemporary`, `TestStoreRefusesAutomaticBanWithoutEnd`,
+  `TestPermanentBanNeedsEvidenceOrOverride`, `TestLedgerFindingsGoThroughThePolicy`.
+- No test of evidence expiry or duplicate counting (there was neither). *Added:*
+  `TestDuplicatesAndExpiryCountForNothing`, `TestEvidenceCountsOnce`,
+  `TestEvidenceProvenanceAndDurableDedup`.
 - No test of a heartbeat with no scanner state, of a backwards clock inside a session,
   or of a telemetry gap.
 - No test of attestation age; no test that a missing TPM gives level 0 or 1 through the
@@ -704,3 +774,62 @@ These follow from running in user mode and are to be documented, not papered ove
 - Hardware and DMA cheats are outside what any user-mode component can observe
   (DET-09). Behaviour analysis on the server is the only signal and it is statistical.
 - No rate of false positives is known for real players (DET-06).
+
+## 15. Checkpoints
+
+Each checkpoint lists what was fixed, what was run with its result, and what was not run.
+"Not run" means exactly that: no result is known.
+
+### Checkpoint 1: evidence and the ban engine, CI brought in (`7773223`)
+
+**Commits.** `3d5e190` the engine; `8656ab0` documents and scripts; `b74c0a4` merge of the
+CI workflows; `8d09f03` gofmt of one file; `b5b429b` `cargo fmt --all`, formatting only;
+`3a9b7d1` Go 1.27.4 and a tidy `go.mod`; `706e0a0` `cookie` and `url` updated in
+`Cargo.lock`; `21ff044` the tracked gateway binary removed and ignored; `531d786`,
+`7773223` two findings of gosec in code of this checkpoint.
+
+**Fixed.** ENF-01 to ENF-10, DOC-01, DOC-02, DOC-03, DOC-05, BE-01, CI-03; partly CI-01
+and DOC-09. See the index and the status paragraph of section 5.
+
+**Run on Linux x86-64, Go 1.27.4, Rust 1.100.0, at `531d786`** (the commands of the three
+workflows, by hand; `7773223` after it removes one line and was covered by the race run):
+
+| Command | Result |
+| --- | --- |
+| `gofmt -l .`, `go mod verify`, `go vet ./...`, `go build ./...` | clean |
+| `go test -count=1 ./...` | 28 packages pass, none fails; 468 tests and subtests pass, 1 skipped, 0 fail |
+| `go test -race -count=1 -timeout 30m ./...` | 28 packages pass, no data race reported, 10 min 56 s |
+| `govulncheck ./...` (v1.10.0) | no vulnerability in code that is called |
+| `gosec -exclude-generated ./...` (v2.30.0) | **fails**: 301 findings (CI-04) |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets --locked` with the Linux exclusions, `-D warnings` | clean |
+| the same for `--target x86_64-pc-windows-gnu`, whole workspace | clean |
+| `cargo test --workspace --locked` with the Linux exclusions | 97 pass, 0 fail |
+| `cargo audit` (0.23.0) | no advisory |
+| golden vectors regenerated, `git diff --exit-code` | no change |
+| 6 Go vector tests, 4 Rust vector tests | pass |
+| 5 migration tests, 4 restart tests (by name, `.github/scripts/go-named-tests.sh`) | pass |
+| `tools/carthago-e2e.sh` | PASS |
+| `tools/carthago-oracle-check.sh` | PASS |
+| `carthago-cs16-bridge` built, `TestCSMatchesThroughTheBridge` | pass |
+| `carthago-demo -exit` | `RESULT: PASS, 10 of 10 chapters as expected, 17 of 17 dashboard pages show data` |
+| `carthago-econ-sim -exit` | `RESULT: 4 of 4 scenarios passed` |
+| `carthago-shadow-sim -exit` | `RESULT: 5 of 5 scenes passed` |
+
+`govulncheck` has to be run with a Go 1.27.4 installed as a normal `GOROOT`. With the
+toolchain Go downloads into the module cache it fails to load the standard library; the
+workflow uses `actions/setup-go`, which installs it the normal way.
+
+**Not run.**
+
+- The workflows on GitHub Actions: nothing is pushed.
+- Anything on Windows: the MSVC build, the Windows-only crates' tests (`carthago-core`,
+  `carthago-sentinel`, `carthago-attest`), `tools/carthago-sample.ps1`,
+  `tools/carthago-cs16.ps1`, `tools/carthago-e2e.ps1`. The two scripts changed in this
+  checkpoint (they now pass the ban policy to the gateway) were edited without a
+  PowerShell to run them.
+- `tools/carthago-sample-check.sh` and `tools/carthago-cs16-check.sh`: they need Wine,
+  which this machine does not have. Both were edited for the new ban policy.
+- Anything with a physical TPM.
+- The new dashboard forms (confirm, proposals, appeals, admin override) in a browser.
+  Their handlers are tested over HTTP in `backend/internal/dashboard`.
