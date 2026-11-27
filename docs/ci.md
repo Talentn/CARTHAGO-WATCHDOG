@@ -27,7 +27,7 @@ pushes to `carthago-dev` and `main`. They need no secrets, read the repository w
 | Rust | tests (Linux) | `cargo test --workspace` without the Windows-only crates |
 | Rust | cargo audit | `cargo audit` on `client/Cargo.lock` |
 | Rust | build and tests (Windows) | on `windows-latest`: `cargo build --workspace --all-targets`, `cargo test --workspace` |
-| Integration | protocol vectors | `gen-testvectors` changes nothing in `proto/testvectors/`; Go and Rust both pass the same golden vectors |
+| Integration | protocol vectors | `gen-testvectors` changes nothing in `proto/testvectors/`; Go and Rust both pass the same golden vectors, including the scan challenge answers (`selfcheck.json`) |
 | Integration | database migrations | the migration and upgrade tests of `backend/internal/store` |
 | Integration | state across a gateway restart | evidence, the shadow pool, the TLS pin and dashboard accounts after a reopen |
 | Integration | gateway, simulated clients and game-server SDK | `tools/carthago-e2e.sh` and `tools/carthago-oracle-check.sh` |
