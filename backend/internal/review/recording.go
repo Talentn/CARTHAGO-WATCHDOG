@@ -77,20 +77,20 @@ func (s *Service) Recording(ctx context.Context, c *store.ReviewCase) ([]byte, e
 			continue
 		}
 		if _, ok := teams[t]; !ok {
-			teams[t] = uint32(len(teams)) + 1
+			teams[t] = uint32(len(teams)) + 1 // #nosec G115 -- the teams of one match
 		}
 		out.Players[i].Team = teams[t]
 	}
 	for _, sh := range d.Shots {
-		from, ok := slots[uint32(sh[1])]
+		from, ok := slots[uint32(sh[1])] // #nosec G115 -- a negative slot is skipped on the next line
 		if sh[1] < 0 || !ok {
 			continue
 		}
 		target := int32(-1)
-		if to, ok := slots[uint32(sh[2])]; ok && sh[2] >= 0 {
-			target = int32(to)
+		if to, ok := slots[uint32(sh[2])]; ok && sh[2] >= 0 { // #nosec G115 -- a negative slot is refused in the same condition
+			target = int32(to) // #nosec G115 -- slots are renumbered from 1 up to the players of one match (at most 256)
 		}
-		out.Shots = append(out.Shots, replay.Shot{sh[0], int32(from), target, sh[3], sh[4]})
+		out.Shots = append(out.Shots, replay.Shot{sh[0], int32(from), target, sh[3], sh[4]}) // #nosec G115 -- slots are renumbered from 1 up to the players of one match (at most 256)
 	}
 	return out.Encode()
 }

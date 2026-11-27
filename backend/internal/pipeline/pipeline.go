@@ -258,7 +258,7 @@ func (t *linkTotals) add(hb *pb.Heartbeat, link analyzer.Link) {
 		return
 	}
 	s := hb.Scanner
-	switch pb.ScannerState(s.GetState()) {
+	switch pb.ScannerState(s.GetState()) { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 	case pb.ScannerState_SCANNER_STATE_RUNNING:
 		t.Scanner = "running"
 	case pb.ScannerState_SCANNER_STATE_UNAVAILABLE:
@@ -355,7 +355,7 @@ func (p *Pipeline) knownCheat(ctx context.Context, tenant string, f *pb.Finding)
 	if p.cheats == nil || len(f.FileSha256) != sha256.Size {
 		return nil, ""
 	}
-	switch pb.FindingCode(f.Code) {
+	switch pb.FindingCode(f.Code) { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 	case pb.FindingCode_FINDING_CODE_MODULE_SIGNATURE, pb.FindingCode_FINDING_CODE_MODULE_FILE:
 	default:
 		return nil, ""
@@ -523,19 +523,19 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 
 	for _, f := range hb.Findings {
 		cs.findingsTotal++
-		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_MITIGATIONS {
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_MITIGATIONS { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			cs.mitApplied, cs.mitFailed = f.A, f.B
 			continue
 		}
 		e, ok := p.cfg.Rules.ClassifyFinding(f.Code, f.A, f.B, f.Detail)
-		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_SELF_CHECK {
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_SELF_CHECK { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			cs.an.SelfChanged()
 		}
 		cheat, sum := p.knownCheat(ctx, sess.TenantID, f)
 		if !ok && cheat == nil {
 			continue
 		}
-		fields := map[string]any{"job": f.Job, "code": pb.FindingCode(f.Code).String(), "a": fmt.Sprintf("%#x", f.A), "b": fmt.Sprintf("%#x", f.B), "detail": f.Detail}
+		fields := map[string]any{"job": f.Job, "code": pb.FindingCode(f.Code).String(), "a": fmt.Sprintf("%#x", f.A), "b": fmt.Sprintf("%#x", f.B), "detail": f.Detail} // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		if sum != "" {
 			fields["sha256"] = sum
 		}
@@ -553,9 +553,9 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			continue
 		}
 		key := fmt.Sprintf("f|%d|%x|%s", f.Code, f.A, f.Detail)
-		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE {
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			// The same program may come back with more access than it had at first.
-			key += fmt.Sprintf("|%x", uint32(f.B))
+			key += fmt.Sprintf("|%x", uint32(f.B)) // #nosec G115 -- by the protocol the access mask is the low half of B
 		}
 		if e.Severity == analyzer.SeverityInfo {
 			// One informational row per rule and module, not one per address.
@@ -563,7 +563,7 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 		}
 		add(key, e, string(raw), f)
 		// One program that reads the game's memory and also draws over the game.
-		switch pb.FindingCode(f.Code) {
+		switch pb.FindingCode(f.Code) { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		case pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE:
 			if h, ok := analyzer.HolderOf(f); ok && h.Suspect && len(cs.holders) < maxWatchedPids {
 				if cs.holders == nil {

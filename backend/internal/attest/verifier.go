@@ -333,7 +333,7 @@ func (v *Verifier) Attest(req AttestRequest) (*Report, error) {
 
 	add("ak_creation_evidence", nil, "restricted, fixedTPM, TPM-generated (checked at enroll)")
 	var actErr error
-	bindDetail := map[string]string{
+	bindDetail := map[string]string{ // #nosec G101 -- descriptions of two ways a key is bound, not credentials
 		"activate-credential": "TPM2_ActivateCredential returned the server secret",
 		"ek-certify":          "AK certified by a server HMAC key that only this EK could import (TPM2_Import/Load/Certify)",
 	}[activated]

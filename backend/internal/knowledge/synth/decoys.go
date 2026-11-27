@@ -169,7 +169,7 @@ func (s *sim) createDecoy(p *simPlayer) *simDecoy {
 	src := enemies[s.dr.intn(len(enemies))]
 	at := cands[s.dr.intn(len(cands))]
 	s.nextID++
-	return &simDecoy{id: s.nextID, team: src.spec.Team, cloned: int32(src.spec.Slot), created: s.now, pos: v3(nodes[at], EyeHeight), at: at,
+	return &simDecoy{id: s.nextID, team: src.spec.Team, cloned: int32(src.spec.Slot), created: s.now, pos: v3(nodes[at], EyeHeight), at: at, // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		hold: s.dr.between(0, 1.5)}
 }
 

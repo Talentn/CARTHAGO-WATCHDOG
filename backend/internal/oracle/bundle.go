@@ -201,7 +201,7 @@ func Rewrite(dir string, edit func(*Manifest) error) (*Manifest, error) {
 }
 
 func readManifest(dir string) (*Manifest, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+	raw, err := os.ReadFile(filepath.Join(dir, ManifestFile)) // #nosec G304 -- the manifest of the bundle directory the operator installed
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoBundle
 	}
@@ -233,7 +233,7 @@ func readBundleFile(dir, name string, limit int64) ([]byte, error) {
 	if st.Size() > limit {
 		return nil, fmt.Errorf("%s is larger than %d bytes", name, limit)
 	}
-	return os.ReadFile(p)
+	return os.ReadFile(p) // #nosec G304 -- a file inside the bundle directory; its name was checked with fs.ValidPath above
 }
 
 // LoadBundle reads the bundle in dir and checks every file against the manifest, so a

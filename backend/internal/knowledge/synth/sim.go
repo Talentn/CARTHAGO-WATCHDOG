@@ -142,7 +142,7 @@ func (r *rng) next() uint64 {
 }
 func (r *rng) unit() float64                { return float64(r.next()>>11) / float64(uint64(1)<<53) }
 func (r *rng) between(a, b float64) float64 { return a + (b-a)*r.unit() }
-func (r *rng) intn(n int) int               { return int(r.next() % uint64(n)) }
+func (r *rng) intn(n int) int               { return int(r.next() % uint64(n)) } // #nosec G115 -- the remainder is below n, an int
 func (r *rng) normal() float64 {
 	u, v := math.Max(r.unit(), 1e-12), r.unit()
 	return math.Sqrt(-2*math.Log(u)) * math.Cos(2*math.Pi*v)
@@ -259,7 +259,7 @@ func Run(spec Spec, emit func(*Frame)) {
 	for _, p := range s.ps {
 		p.decoyIn = s.dr.between(5, 20)
 	}
-	ticks := uint32(spec.Seconds) * spec.TickRate
+	ticks := uint32(spec.Seconds) * spec.TickRate // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 	for t := uint32(1); t <= ticks; t++ {
 		s.tick, s.now = t, float64(t)*s.dt
 		s.frame = &Frame{Tick: t}
@@ -369,7 +369,7 @@ func (s *sim) step() {
 				if !s.cs && s.now-s.spotOut[key] >= 0.5 {
 					s.spotOut[key] = s.now
 					s.frame.Team = append(s.frame.Team, &pb.TeamInfo{Tick: s.tick, Team: p.spec.Team, Kind: pb.TeamInfoKind_TEAM_INFO_KIND_SPOTTED,
-						SourceSlot: int32(p.spec.Slot), TargetSlot: int32(e.spec.Slot), XCm: cmv(e.pos.X), YCm: cmv(e.pos.Y), ZCm: cmv(e.pos.Z), DurationMs: 2000})
+						SourceSlot: int32(p.spec.Slot), TargetSlot: int32(e.spec.Slot), XCm: cmv(e.pos.X), YCm: cmv(e.pos.Y), ZCm: cmv(e.pos.Z), DurationMs: 2000}) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 				}
 			}
 		}
@@ -458,8 +458,8 @@ func (s *sim) think(p *simPlayer) {
 
 	// Engagement with what the player can see.
 	if p.engaged >= 0 {
-		e := s.bySlot[uint32(p.engaged)]
-		if p.visible[uint32(p.engaged)] {
+		e := s.bySlot[uint32(p.engaged)]  // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
+		if p.visible[uint32(p.engaged)] { // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 			p.lostFor = 0
 		} else if p.lostFor += s.dt; p.lostFor > 0.4 {
 			p.engaged = -1
@@ -482,7 +482,7 @@ func (s *sim) think(p *simPlayer) {
 	var tracking *knowledge.Vec3
 	switch {
 	case p.engaged >= 0 && s.now >= p.engageAt:
-		e := s.bySlot[uint32(p.engaged)]
+		e := s.bySlot[uint32(p.engaged)] // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		a := aimPt(e.pos)
 		want, tau = &a, 0.08
 		if p.spec.AimAssist {
@@ -653,12 +653,12 @@ func (s *sim) fire(p *simPlayer, tracking *knowledge.Vec3) {
 		return
 	}
 	look := dir(p.yaw, p.pitch)
-	if p.engaged >= 0 && s.now >= p.engageAt && p.visible[uint32(p.engaged)] {
-		e := s.bySlot[uint32(p.engaged)]
+	if p.engaged >= 0 && s.now >= p.engageAt && p.visible[uint32(p.engaged)] { // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
+		e := s.bySlot[uint32(p.engaged)] // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		err := angleBetween(look, aimPt(e.pos).Sub(p.pos))
 		if err < 4 {
 			hit := err < 1.5 && s.r.unit() < 0.75
-			s.shoot(p, int32(e.spec.Slot), hit, e.pos.Dist(p.pos))
+			s.shoot(p, int32(e.spec.Slot), hit, e.pos.Dist(p.pos)) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 			p.burst++
 			p.fireIn = s.r.between(0.12, 0.17)
 		}
@@ -677,7 +677,7 @@ func (s *sim) fire(p *simPlayer, tracking *knowledge.Vec3) {
 }
 
 func (s *sim) sound(src *simPlayer, kind pb.SoundKind, at knowledge.Vec3, radius float64) {
-	s.frame.Sounds = append(s.frame.Sounds, &pb.SoundEvent{Tick: s.tick, SourceSlot: int32(src.spec.Slot), Kind: kind,
+	s.frame.Sounds = append(s.frame.Sounds, &pb.SoundEvent{Tick: s.tick, SourceSlot: int32(src.spec.Slot), Kind: kind, // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		XCm: cmv(at.X), YCm: cmv(at.Y), ZCm: cmv(at.Z), RadiusCm: uint32(radius * 100)})
 	for _, q := range s.ps {
 		if q.spec.Team != src.spec.Team && !q.dead && q.pos.Dist(at) <= radius {
@@ -873,7 +873,7 @@ func (s *sim) loot() {
 			if math.Hypot(p.pos.X-pos.X, p.pos.Y-pos.Y) < 1.5 {
 				it.present, it.respawn = false, s.now+s.r.between(25, 45)
 				s.itemEvent(it)
-				s.frame.Sounds = append(s.frame.Sounds, &pb.SoundEvent{Tick: s.tick, SourceSlot: int32(p.spec.Slot), Kind: pb.SoundKind_SOUND_KIND_INTERACT,
+				s.frame.Sounds = append(s.frame.Sounds, &pb.SoundEvent{Tick: s.tick, SourceSlot: int32(p.spec.Slot), Kind: pb.SoundKind_SOUND_KIND_INTERACT, // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 					XCm: cmv(pos.X), YCm: cmv(pos.Y), ZCm: cmv(pos.Z), RadiusCm: 1000})
 				break
 			}
@@ -881,7 +881,7 @@ func (s *sim) loot() {
 			if !p.spec.Role.Informed() && pos.Dist(p.pos) < 30 && s.r.unit() < 0.004 && s.m.LineOfSight(p.pos, pos) &&
 				angleBetween(dir(p.yaw, p.pitch), pos.Sub(p.pos)) < 50 {
 				s.frame.Team = append(s.frame.Team, &pb.TeamInfo{Tick: s.tick, Team: p.spec.Team, Kind: pb.TeamInfoKind_TEAM_INFO_KIND_PING,
-					SourceSlot: int32(p.spec.Slot), TargetSlot: -1, ItemId: it.id, XCm: cmv(pos.X), YCm: cmv(pos.Y), ZCm: cmv(pos.Z), DurationMs: 5000})
+					SourceSlot: int32(p.spec.Slot), TargetSlot: -1, ItemId: it.id, XCm: cmv(pos.X), YCm: cmv(pos.Y), ZCm: cmv(pos.Z), DurationMs: 5000}) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 			}
 		}
 	}

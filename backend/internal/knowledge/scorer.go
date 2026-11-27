@@ -244,7 +244,7 @@ func NewScorer(cfg Config, m *Map, mode pb.GameMode, tickRate uint32) *Scorer {
 	for _, sh := range cfg.ShiftsSec {
 		t := int64(math.Round(sh * s.rate))
 		s.shiftTicks = append(s.shiftTicks, t)
-		s.maxShift = max(s.maxShift, uint32(abs64(t)))
+		s.maxShift = max(s.maxShift, uint32(abs64(t))) // #nosec G115 -- a configured shift of a few seconds, in ticks, made positive
 	}
 	s.blockTicks = max(1, int64(cfg.BlockSec*s.rate))
 	s.routeTicks = max(1, int64(cfg.RouteBlockSec*s.rate))
@@ -789,7 +789,7 @@ func (s *Scorer) scoreAim(t uint32, block int64, v live, lv []live, seen map[[2]
 }
 
 func (s *Scorer) extendRun(v live, kind runKind, target, t uint32, tpos Vec3, dist float64) *run {
-	key := [2]uint32{uint32(kind), target}
+	key := [2]uint32{uint32(kind), target} // #nosec G115 -- an enum constant of this package
 	r := v.p.runs[key]
 	b := bearingDeg(v.cur.pos, tpos)
 	if r != nil && t-r.last > 2*s.cfg.Stride {
@@ -811,7 +811,7 @@ func (s *Scorer) extendRun(v live, kind runKind, target, t uint32, tpos Vec3, di
 }
 
 func (s *Scorer) endRun(p *pstate, kind runKind, target uint32) {
-	key := [2]uint32{uint32(kind), target}
+	key := [2]uint32{uint32(kind), target} // #nosec G115 -- an enum constant of this package
 	r := p.runs[key]
 	if r == nil {
 		return
@@ -1051,7 +1051,7 @@ func (s *Scorer) scoreShots(t uint32, block int64, lv []live, seen map[[2]uint32
 			s.keepMoment(v.p, Moment{Kind: "shot_hidden", Tick: sh.Tick, End: sh.Tick, TargetSlot: hitE.p.slot,
 				DistanceM: hitE.cur.pos.Dist(v.cur.pos), MeanErrDeg: angleTo(dir, aimPoint(hitE.cur.pos).Sub(v.cur.pos)),
 				ViewerZone: s.m.ZoneName(v.cur.pos), TargetZone: s.m.ZoneName(hitE.cur.pos), Known: s.knownText(t, v.p, hitE.p, hitE.cur.pos),
-				Hit: sh.Hit && sh.TargetSlot == int32(hitE.p.slot), Weight: 0.9})
+				Hit: sh.Hit && sh.TargetSlot == int32(hitE.p.slot), Weight: 0.9}) // #nosec G115 -- a slot of a player in this match, compared with the slot the game server named
 		}
 	}
 	s.shots = s.shots[k:]
@@ -1089,7 +1089,7 @@ func (s *Scorer) capture(p *pstate, m Moment) *Replay {
 			}
 		}
 		if t >= int64(m.Tick) && t <= int64(m.End) && (t-int64(m.Tick))%(2*step) == 0 {
-			if d, ok := p.aimAt(uint32(t)); ok {
+			if d, ok := p.aimAt(uint32(t)); ok { // #nosec G115 -- t was checked on the line above to lie between two ticks of the moment
 				l := 12.0
 				if tgt != nil {
 					if ts, ok := tgt(t, step); ok {

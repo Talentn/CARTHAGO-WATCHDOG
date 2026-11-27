@@ -144,7 +144,7 @@ func Calibrate(modes []pb.GameMode, matches, seconds int, seed uint64, cfg knowl
 					}
 				}
 				spec := Spec{MatchID: fmt.Sprintf("cal-%d-%d", j.mode, j.i), Mode: j.mode, TickRate: 64, Seconds: seconds,
-					Seed: seed + uint64(j.i)*7919 + uint64(j.mode)*104729, Players: ps, Decoys: decoys}
+					Seed: seed + uint64(j.i)*7919 + uint64(j.mode)*104729, Players: ps, Decoys: decoys} // #nosec G115 -- mixing a seed: wrapping around is intended
 				results <- out{spec, Score(spec, cfg)}
 			}
 		}()

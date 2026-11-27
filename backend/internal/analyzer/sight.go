@@ -189,7 +189,7 @@ func (m *Match) addSight(b *pb.GameplayBatch) {
 				p.visible, p.have = v.Visible, false
 			case e.snd != nil:
 				// Everybody within the sound's radius heard where its maker is.
-				src := uint32(e.snd.SourceSlot)
+				src := uint32(e.snd.SourceSlot) // #nosec G115 -- the slot is used as a key only; a negative one from a game server names no player
 				at := sightPos{float64(e.snd.XCm) / 100, float64(e.snd.YCm) / 100, float64(e.snd.ZCm) / 100}
 				for o, op := range st.at {
 					if opponents(o, src) && op.dist(at) <= float64(e.snd.RadiusCm)/100 {
@@ -201,7 +201,7 @@ func (m *Match) addSight(b *pb.GameplayBatch) {
 				until := e.tick + uint32(float64(e.info.DurationMs)*rate/1000)
 				for o, team := range st.team {
 					if team != 0 && team == e.info.Team {
-						told(pair(o, uint32(e.info.TargetSlot)), until)
+						told(pair(o, uint32(e.info.TargetSlot)), until) // #nosec G115 -- the slot is used as a key only; a negative one from a game server names no player
 					}
 				}
 			}
@@ -218,7 +218,7 @@ func (m *Match) addSight(b *pb.GameplayBatch) {
 		}
 		teamSaw := map[teamTarget]uint32{}
 		for k, p := range st.pairs {
-			o, t := uint32(k>>32), uint32(k)
+			o, t := uint32(k>>32), uint32(k) // #nosec G115 -- k packs two 32-bit slots; this takes them apart
 			if team := st.team[o]; team != 0 && (p.visible || p.haveSeen) {
 				when := p.seen
 				if p.visible {

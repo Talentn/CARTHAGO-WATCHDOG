@@ -335,7 +335,7 @@ func (m *Match) Finish() []Finding {
 		if !s.seen {
 			continue
 		}
-		if missed := int(uint64(m.endTick-s.lastTick) * 100 / uint64(m.endTick)); m.lim.LeftEarlyPercent > 0 && missed > m.lim.LeftEarlyPercent {
+		if missed := int(uint64(m.endTick-s.lastTick) * 100 / uint64(m.endTick)); m.lim.LeftEarlyPercent > 0 && missed > m.lim.LeftEarlyPercent { // #nosec G115 -- endTick is the latest tick of the match and, checked above, at least a minimum match long; lastTick is never after it
 			m.raise(&out, id, s, KindLeftEarly, missed, s.lastTick, fmt.Sprintf("Left at %s with %d%% of the match still to play (limit %d%%)", m.clock(s.lastTick), missed, m.lim.LeftEarlyPercent))
 		}
 		if m.lim.FeedingDeaths > 0 && s.deaths >= m.lim.FeedingDeaths && s.kills*FeedingDeathsPerKill <= s.deaths && s.deaths >= 2*median && len(deaths) >= 4 {

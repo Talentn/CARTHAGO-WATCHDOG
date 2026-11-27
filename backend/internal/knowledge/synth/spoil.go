@@ -19,11 +19,11 @@ func Spoil(batches []*pb.GameplayBatch, rate, slot uint32, mates, enemies []uint
 	var extra []*pb.ShotEvent
 	// Eleven deaths between 0:30 and 3:00, one enemy after another.
 	for i := range uint32(11) {
-		extra = append(extra, &pb.ShotEvent{Slot: enemies[int(i)%len(enemies)], Tick: sec(30 + i*14), TargetSlot: int32(slot), Hit: true, Kill: true, Weapon: "rifle", DistanceM: 9})
+		extra = append(extra, &pb.ShotEvent{Slot: enemies[int(i)%len(enemies)], Tick: sec(30 + i*14), TargetSlot: int32(slot), Hit: true, Kill: true, Weapon: "rifle", DistanceM: 9}) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 	}
 	// Eight hits on teammates between 3:10 and 3:40, two of them kills.
 	for i := range uint32(8) {
-		extra = append(extra, &pb.ShotEvent{Slot: slot, Tick: sec(190 + i*4), TargetSlot: int32(mates[int(i)%len(mates)]), Hit: true, Kill: i == 3 || i == 7, Weapon: "rifle", DistanceM: 4})
+		extra = append(extra, &pb.ShotEvent{Slot: slot, Tick: sec(190 + i*4), TargetSlot: int32(mates[int(i)%len(mates)]), Hit: true, Kill: i == 3 || i == 7, Weapon: "rifle", DistanceM: 4}) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 	}
 	var still struct {
 		have    bool
@@ -34,16 +34,16 @@ func Spoil(batches []*pb.GameplayBatch, rate, slot uint32, mates, enemies []uint
 	for _, b := range batches {
 		var from, to uint32 = ^uint32(0), 0
 		for _, m := range b.Motion {
-			from, to = min(from, m.FirstTick), max(to, m.FirstTick+uint32(len(m.XCm))*max(m.Stride, 1))
+			from, to = min(from, m.FirstTick), max(to, m.FirstTick+uint32(len(m.XCm))*max(m.Stride, 1)) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		}
 		for _, a := range b.Aim {
-			from, to = min(from, a.FirstTick), max(to, a.FirstTick+uint32(len(a.Yaw)))
+			from, to = min(from, a.FirstTick), max(to, a.FirstTick+uint32(len(a.Yaw))) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		}
 		gone := from >= leave
 		idle := !gone && from >= idleFrom && from < idleTo
 		// The slot's own shots are dropped for the whole match: it never fights back.
 		b.Shots = slices.DeleteFunc(b.Shots, func(e *pb.ShotEvent) bool {
-			return e.Slot == slot || (gone && e.TargetSlot == int32(slot))
+			return e.Slot == slot || (gone && e.TargetSlot == int32(slot)) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		})
 		for _, e := range extra {
 			if e.Tick >= from && e.Tick < to {
@@ -54,7 +54,7 @@ func Spoil(batches []*pb.GameplayBatch, rate, slot uint32, mates, enemies []uint
 		if gone {
 			b.Motion = slices.DeleteFunc(b.Motion, func(m *pb.MotionTrack) bool { return m.Slot == slot })
 			b.Aim = slices.DeleteFunc(b.Aim, func(a *pb.AimTrack) bool { return a.Slot == slot })
-			b.Sounds = slices.DeleteFunc(b.Sounds, func(e *pb.SoundEvent) bool { return e.SourceSlot == int32(slot) })
+			b.Sounds = slices.DeleteFunc(b.Sounds, func(e *pb.SoundEvent) bool { return e.SourceSlot == int32(slot) }) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 			b.Commands = slices.DeleteFunc(b.Commands, func(c *pb.CommandWindow) bool { return c.Slot == slot })
 			continue
 		}
@@ -89,7 +89,7 @@ func Spoil(batches []*pb.GameplayBatch, rate, slot uint32, mates, enemies []uint
 			}
 		}
 		if idle {
-			b.Sounds = slices.DeleteFunc(b.Sounds, func(e *pb.SoundEvent) bool { return e.SourceSlot == int32(slot) })
+			b.Sounds = slices.DeleteFunc(b.Sounds, func(e *pb.SoundEvent) bool { return e.SourceSlot == int32(slot) }) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 		}
 	}
 }

@@ -166,7 +166,7 @@ func Defaults() Config {
 func (c Config) ClassifyFinding(code uint32, a, b uint64, detail string) (Evidence, bool) {
 	name := strings.ToLower(strings.TrimSpace(detail))
 	allowed := c.OverlayAllow[name]
-	switch pb.FindingCode(code) {
+	switch pb.FindingCode(code) { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 	case pb.FindingCode_FINDING_CODE_UNBACKED_EXEC:
 		// a=base, b=size|flags<<48. Executable memory outside any image is what a manually
 		// mapped module looks like, but also what every JIT (script engines, browsers embedded
@@ -255,7 +255,7 @@ func (c Config) ClassifyFinding(code uint32, a, b uint64, detail string) (Eviden
 			fmt.Sprintf("%d executable regions without a backing file (%d KB), seen from outside the process", a, b&(1<<48-1)>>10)), true
 	case pb.FindingCode_FINDING_CODE_SELF_CHECK:
 		what := "code"
-		if pb.SelfCheckKind(b) == pb.SelfCheckKind_SELF_CHECK_KIND_EXPORTS {
+		if pb.SelfCheckKind(b) == pb.SelfCheckKind_SELF_CHECK_KIND_EXPORTS { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			what = "export table"
 		}
 		// What the SDK says about itself. Security software and overlays change code in a
@@ -282,7 +282,7 @@ func patchOwner(detail string) string {
 }
 
 func timingAPI(api uint64) bool {
-	switch pb.WatchedApi(api) {
+	switch pb.WatchedApi(api) { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 	case pb.WatchedApi_WATCHED_API_NTDLL_NT_QUERY_PERFORMANCE_COUNTER, pb.WatchedApi_WATCHED_API_NTDLL_RTL_QUERY_PERFORMANCE_COUNTER,
 		pb.WatchedApi_WATCHED_API_KERNEL32_QUERY_PERFORMANCE_COUNTER, pb.WatchedApi_WATCHED_API_KERNELBASE_GET_TICK_COUNT64,
 		pb.WatchedApi_WATCHED_API_KERNELBASE_GET_TICK_COUNT, pb.WatchedApi_WATCHED_API_WINMM_TIME_GET_TIME:

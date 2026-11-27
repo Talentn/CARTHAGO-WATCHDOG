@@ -152,7 +152,7 @@ func (s *sim) csSight() {
 			vis := s.m.LineOfSight(a.pos, b.pos) || s.m.LineOfSight(a.pos, centre(b)) || s.m.LineOfSight(b.pos, centre(a))
 			if vis != s.sight[key] {
 				s.sight[key] = vis
-				s.frame.Sight = append(s.frame.Sight, [3]uint32{key[0], key[1], uint32(b01(vis))})
+				s.frame.Sight = append(s.frame.Sight, [3]uint32{key[0], key[1], uint32(b01(vis))}) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 			}
 		}
 	}
@@ -185,16 +185,16 @@ func WriteCS16Stream(w io.Writer, spec Spec) error {
 		line := fmt.Sprintf(format, args...)
 		if used == 0 || used+len(line) > csDatagram {
 			head := fmt.Sprintf("D %d %d\n", seq, tick)
-			bw.WriteString(head)
+			bw.WriteString(head) // #nosec G104 -- bufio keeps the first error and the Flush at the end returns it
 			seq++
 			used = len(head)
 		}
-		bw.WriteString(line)
+		bw.WriteString(line) // #nosec G104 -- bufio keeps the first error and the Flush at the end returns it
 		used += len(line)
 	}
 	units := func(m float64) int { return int(math.Round(m / csUnit)) }
 	msec := 16000 / int(spec.TickRate)
-	last := uint32(spec.Seconds) * spec.TickRate
+	last := uint32(spec.Seconds) * spec.TickRate // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 	Run(spec, func(f *Frame) {
 		tick, used = f.Tick, 0
 		if f.Tick == 1 || f.Tick%64 == 0 {

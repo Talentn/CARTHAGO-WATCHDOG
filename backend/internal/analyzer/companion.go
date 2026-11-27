@@ -80,7 +80,7 @@ const (
 	heldGameJump = "the jump leads into a file of the game folder, which looks like the game's own"
 )
 
-func observed(flags uint64, f pb.ObservedFlags) bool { return flags&uint64(f) != 0 }
+func observed(flags uint64, f pb.ObservedFlags) bool { return flags&uint64(f) != 0 } // #nosec G115 -- a flag constant of the protocol
 
 func whenSeen(flags uint64, secs uint64) string {
 	switch {
@@ -252,11 +252,11 @@ const (
 // finding says nothing about the holder's program (the in-process SDK sends only a name).
 func HolderOf(f *pb.Finding) (Holder, bool) {
 	about := f.B >> 32
-	if pb.FindingCode(f.Code) != pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE || about&uint64(pb.HolderFlags_HOLDER_FLAGS_KNOWN) == 0 {
+	if pb.FindingCode(f.Code) != pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE || about&uint64(pb.HolderFlags_HOLDER_FLAGS_KNOWN) == 0 { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		return Holder{}, false
 	}
 	sig, class := pb.ModuleSignature(about&0xff), about>>8&0xff
-	h := Holder{Pid: f.A, Name: f.Detail, Access: uint32(f.B)}
+	h := Holder{Pid: f.A, Name: f.Detail, Access: uint32(f.B)} // #nosec G115 -- by the protocol the access mask is the low half of B; the high half is decoded above
 	h.Suspect = isMemoryTool(f.Detail) || notValid(sig) && class == uint64(pb.ModulePathClass_MODULE_PATH_CLASS_OTHER)+1
 	h.Known = observed(about>>24&0xff, pb.ObservedFlags_OBSERVED_FLAGS_KNOWN_START)
 	return h, true

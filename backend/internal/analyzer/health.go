@@ -226,7 +226,7 @@ func (c Config) Health(st *ClientState, hb *pb.Heartbeat, link Link, now time.Ti
 
 	sc := hb.Scanner
 	switch {
-	case sc == nil || pb.ScannerState(sc.State) == pb.ScannerState_SCANNER_STATE_UNSPECIFIED:
+	case sc == nil || pb.ScannerState(sc.State) == pb.ScannerState_SCANNER_STATE_UNSPECIFIED: // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		if h.said {
 			out = append(out, health("coverage_regressed", SeverityLow, "status",
 				"the client stopped reporting the state of its scanner"))
@@ -235,7 +235,7 @@ func (c Config) Health(st *ClientState, hb *pb.Heartbeat, link Link, now time.Ti
 			lower(CoverageUnknown, "the client does not report its scanner (an SDK from before it could)")
 		}
 		return out, c.finish(h, level, notes)
-	case pb.ScannerState(sc.State) == pb.ScannerState_SCANNER_STATE_UNAVAILABLE:
+	case pb.ScannerState(sc.State) == pb.ScannerState_SCANNER_STATE_UNAVAILABLE: // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		h.said = true
 		out = append(out, health("scanner_unavailable", SeverityLow, "",
 			"the scanner could not be started on this PC, so nothing was scanned; this is missing coverage and says nothing about the player"))
@@ -388,7 +388,7 @@ func rank(l CoverageLevel) int {
 }
 
 func failName(f uint32) string {
-	switch pb.ScanFail(f) {
+	switch pb.ScanFail(f) { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 	case pb.ScanFail_SCAN_FAIL_UNAVAILABLE:
 		return "not available on this system"
 	case pb.ScanFail_SCAN_FAIL_DENIED:

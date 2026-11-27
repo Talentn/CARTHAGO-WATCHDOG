@@ -196,7 +196,7 @@ func (r Report) Write(w io.Writer) {
 	fmt.Fprintf(tw, "model, review band\t%d/%d\t%s\t%.2f%%\n", r.HonestReview, r.Honest, pct(r.HonestReview, r.Honest), 100*r.HonestReviewBound)
 	fmt.Fprintf(tw, "model, watch band or above\t%d/%d\t%s\t%.2f%%\n", r.HonestWatch, r.Honest, pct(r.HonestWatch, r.Honest), 100*r.HonestWatchBound)
 	fmt.Fprintf(tw, "rules alone (medium or above)\t%d/%d\t%s\t%.2f%%\n", r.HonestRules, r.Honest, pct(r.HonestRules, r.Honest), 100*r.HonestRulesBound)
-	tw.Flush()
+	tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
 	fmt.Fprintln(w)
 	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "Cheating profile\tn\tmodel review\tmodel watch+\trules\treview or rules\tmean score")
@@ -206,7 +206,7 @@ func (r Report) Write(w io.Writer) {
 		tot.N, tot.Review, tot.Watch, tot.Rules, tot.Either = tot.N+p.N, tot.Review+p.Review, tot.Watch+p.Watch, tot.Rules+p.Rules, tot.Either+p.Either
 	}
 	fmt.Fprintf(tw, "all\t%d\t%s\t%s\t%s\t%s\t\n", tot.N, pct(tot.Review, tot.N), pct(tot.Watch, tot.N), pct(tot.Rules, tot.N), pct(tot.Either, tot.N))
-	tw.Flush()
+	tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
 	fmt.Fprintf(w, "\nSessions without a match: honest in review %d/%d, cheating in review %d/%d\n\n",
 		r.ClientOnly.HonestReview, r.ClientOnly.Honest, r.ClientOnly.CheatingReview, r.ClientOnly.Cheating)
 	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
@@ -214,7 +214,7 @@ func (r Report) Write(w io.Writer) {
 	for _, b := range r.Reliability {
 		fmt.Fprintf(tw, "%.2f-%.2f\t%d\t%.3f\t%.3f\n", b.Lo, b.Hi, b.N, b.MeanScore, b.Observed)
 	}
-	tw.Flush()
+	tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
 }
 
 // Importance is each feature's mean absolute contribution over rows, largest first.

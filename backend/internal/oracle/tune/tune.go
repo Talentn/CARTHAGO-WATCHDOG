@@ -327,7 +327,7 @@ func ReadLabelled(r io.Reader) ([]train.Row, Used, error) {
 			return nil, used, fmt.Errorf("line %d: unknown label", n)
 		}
 		h := fnv.New32a()
-		h.Write([]byte(b.Subject))
+		h.Write([]byte(b.Subject)) // #nosec G104 -- hash.Hash.Write never returns an error
 		// Groups above the synthetic match numbers, spread over the three splits.
 		row.Match = 1<<24 + int(h.Sum32()%(1<<20))
 		if store.LabelFromBan(b.Source) {

@@ -203,11 +203,11 @@ func Build(brushes []Brush) (*Tree, error) {
 		}
 		pi, ok := planeIndex[pl]
 		if !ok {
-			pi = int32(len(t.Planes))
+			pi = int32(len(t.Planes)) // #nosec G115 -- a tree built for tests and the simulator, a few thousand planes and nodes
 			planeIndex[pl] = pi
 			t.Planes = append(t.Planes, pl)
 		}
-		me := int32(len(t.Nodes))
+		me := int32(len(t.Nodes)) // #nosec G115 -- a tree built for tests and the simulator, a few thousand planes and nodes
 		t.Nodes = append(t.Nodes, Node{Plane: pi})
 		fr, err := build(front, depth+1)
 		if err != nil {
@@ -252,7 +252,7 @@ func (t *Tree) WriteBSP30(w io.Writer, mins, maxs [3]float32) error {
 	}
 	le := binary.LittleEndian
 	var lumps [15]bytes.Buffer
-	lumps[0].WriteString("{\n\"classname\" \"worldspawn\"\n}\n\x00")
+	lumps[0].WriteString("{\n\"classname\" \"worldspawn\"\n}\n\x00") // #nosec G104 -- a write to a bytes.Buffer cannot fail
 	for _, p := range t.Planes {
 		typ := int32(3)
 		switch {
@@ -263,8 +263,8 @@ func (t *Tree) WriteBSP30(w io.Writer, mins, maxs [3]float32) error {
 		case p.Z == 1:
 			typ = 2
 		}
-		binary.Write(&lumps[1], le, [4]float32{float32(p.X), float32(p.Y), float32(p.Z), float32(p.D)})
-		binary.Write(&lumps[1], le, typ)
+		binary.Write(&lumps[1], le, [4]float32{float32(p.X), float32(p.Y), float32(p.Z), float32(p.D)}) // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[1], le, typ)                                                                // #nosec G104 -- a write to a bytes.Buffer cannot fail
 	}
 	child := func(c int32) int16 {
 		switch c {
@@ -273,34 +273,34 @@ func (t *Tree) WriteBSP30(w io.Writer, mins, maxs [3]float32) error {
 		case Open:
 			return -2 // leaf 1
 		}
-		return int16(c)
+		return int16(c) // #nosec G115 -- WriteBSP30 refuses a tree with more than 32767 nodes before it gets here
 	}
 	for _, n := range t.Nodes {
-		binary.Write(&lumps[5], le, n.Plane)
-		binary.Write(&lumps[5], le, [2]int16{child(n.Front), child(n.Back)})
-		binary.Write(&lumps[5], le, [6]int16{})
-		binary.Write(&lumps[5], le, [2]uint16{})
+		binary.Write(&lumps[5], le, n.Plane)                                 // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[5], le, [2]int16{child(n.Front), child(n.Back)}) // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[5], le, [6]int16{})                              // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[5], le, [2]uint16{})                             // #nosec G104 -- a write to a bytes.Buffer cannot fail
 	}
 	for _, contents := range []int32{-2, -1} {
-		binary.Write(&lumps[10], le, contents)
-		binary.Write(&lumps[10], le, int32(-1))
-		binary.Write(&lumps[10], le, [6]int16{})
-		binary.Write(&lumps[10], le, [2]uint16{})
-		binary.Write(&lumps[10], le, [4]uint8{})
+		binary.Write(&lumps[10], le, contents)    // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[10], le, int32(-1))   // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[10], le, [6]int16{})  // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[10], le, [2]uint16{}) // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&lumps[10], le, [4]uint8{})  // #nosec G104 -- a write to a bytes.Buffer cannot fail
 	}
-	binary.Write(&lumps[14], le, mins)
-	binary.Write(&lumps[14], le, maxs)
-	binary.Write(&lumps[14], le, [3]float32{})
-	binary.Write(&lumps[14], le, [4]int32{0, 0, 0, 0})
-	binary.Write(&lumps[14], le, [3]int32{1, 0, 0})
+	binary.Write(&lumps[14], le, mins)                 // #nosec G104 -- a write to a bytes.Buffer cannot fail
+	binary.Write(&lumps[14], le, maxs)                 // #nosec G104 -- a write to a bytes.Buffer cannot fail
+	binary.Write(&lumps[14], le, [3]float32{})         // #nosec G104 -- a write to a bytes.Buffer cannot fail
+	binary.Write(&lumps[14], le, [4]int32{0, 0, 0, 0}) // #nosec G104 -- a write to a bytes.Buffer cannot fail
+	binary.Write(&lumps[14], le, [3]int32{1, 0, 0})    // #nosec G104 -- a write to a bytes.Buffer cannot fail
 
 	var out bytes.Buffer
-	binary.Write(&out, le, int32(30))
+	binary.Write(&out, le, int32(30)) // #nosec G104 -- a write to a bytes.Buffer cannot fail
 	off := int32(4 + 15*8)
 	for i := range lumps {
-		binary.Write(&out, le, off)
-		binary.Write(&out, le, int32(lumps[i].Len()))
-		off += int32((lumps[i].Len() + 3) &^ 3)
+		binary.Write(&out, le, off)                   // #nosec G104 -- a write to a bytes.Buffer cannot fail
+		binary.Write(&out, le, int32(lumps[i].Len())) // #nosec G104 G115 -- lumps of a tree of at most 32767 nodes; a write to a bytes.Buffer cannot fail
+		off += int32((lumps[i].Len() + 3) &^ 3)       // #nosec G115 -- lumps of a tree of at most 32767 nodes
 	}
 	for i := range lumps {
 		out.Write(lumps[i].Bytes())
