@@ -1,0 +1,706 @@
+# Carthago Watchdog security audit
+
+Audit of branch `carthago-dev` at commit `1eabd3a`, 27 November 2026. Every finding below
+was read out of the code at that commit; where a document says something else than the
+code does, the document is listed as a defect of its own (section 4).
+
+This file is the working record of the hardening. The status column of the index is kept
+up to date as fixes land: `fixed <commit>` names the commit that closed a finding, `partly
+<commit>` one that closed a named part of it, and `open` names the phase that owns it.
+
+## 1. How to read this
+
+**Severity.**
+
+| Level | Meaning |
+| --- | --- |
+| Critical | A player can be punished wrongly, or a control the documents promise does not exist, in the default configuration. |
+| High | A realistic attacker or an ordinary fault defeats a control, or causes lasting harm, without special access. |
+| Medium | A weakness that needs a second condition (a configuration, a compromised studio component, a lucky race) to matter. |
+| Low | Hygiene, hardening in depth, or a limit that is small in effect. |
+| Info | A limit of the design that has to be documented rather than fixed, or a note. |
+
+**Phases** (brief, section 14). Phase 2 is client trust, attestation, evidence and
+enforcement. Phase 3 is detection quality, false positives and the Oracle. Phase 4 is the
+Go backend, the Rust client's reliability and the dashboard. Phase 5 is CI, game
+integration and production readiness.
+
+**What was run for this audit.** At `1eabd3a`, on Linux x86-64 with Go 1.27.3 and Rust
+1.100.0: `go vet ./...` is clean and `go test ./...` passes in all 27 packages that have
+tests (434 tests and subtests pass, 1 is skipped, none fails); `cargo test --workspace` with the Linux exclusions the README names passes 97 tests
+and fails none; `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu`
+passes. Nothing was run on Windows, on a physical TPM, or against a game. The findings
+about the Windows scanners, the PCP/TBS attestation code and the C ABI are from reading
+the source.
+
+## 2. Headline findings
+
+1. **Automatic bans were on by default and permanent** (ENF-01, ENF-02). `-auto-ban`
+   defaulted to `true`. One client-reported finding of a "certain" rule banned the account
+   and the device key for good, with no reviewer, while the README promised "No false-ban
+   defaults" and that "automatic action is opt-in".
+2. **A single finding was treated as proof** (ENF-03, ENF-04). The tier came from the rule
+   name alone. Nothing asked for a second, independent signal, where the finding came
+   from, or how old it was. The economy ledger banned on one report from a game server.
+3. **Evidence never expired and repeated findings inflated risk** (ENF-05). A player
+   flagged once stayed flagged for good, and the same finding in ten sessions counted ten
+   times.
+4. **A broken or absent scanner looked like a clean client** (CLT-01, CLT-02). Scan errors
+   were swallowed on the client. A heartbeat with no scheduler summary, no coverage and no
+   clock sample produced no evidence at all on the gateway. Where the gateway did notice a
+   stalled scanner, it counted that as risk against the player (CLT-05).
+5. **Telemetry had no freshness or continuity check above the frame layer** (CLT-03,
+   CLT-04). A clock that ran backwards silently reset the speed-hack rule's windows.
+6. **Attestation was checked once and never again** (ATT-01). A session kept its trust
+   level for as long as it sent heartbeats, and the token did not say when the machine
+   was attested.
+7. **The game-server SDK did not bind a token to the player who presented it** (CLT-09).
+8. Outside phase 2: a 28 MB gateway binary is committed (BE-01); live sessions are not
+   recovered after a restart (BE-02); sensitive dashboard actions do not ask for the
+   password again (DASH-01); the false-positive figures are from synthetic data only
+   (DET-06); nothing prunes evidence, sessions, devices or the audit log (OPS-03).
+
+## 3. Index
+
+| ID | Severity | Finding | Owner | Status |
+| --- | --- | --- | --- | --- |
+| ENF-01 | Critical | Automatic bans on by default | Phase 2 | open |
+| ENF-02 | Critical | Every ban is permanent; an automatic ban needs no reviewer | Phase 2 | open |
+| ENF-03 | High | One client finding is treated as proof; no tiers above "certain", no corroboration | Phase 2 | open |
+| ENF-04 | High | The economy ledger bans on a single game-server report | Phase 2 | open |
+| ENF-05 | High | Evidence never expires; repeated findings inflate risk | Phase 2 | open |
+| ENF-06 | High | Evidence carries no provenance | Phase 2 | open |
+| ENF-07 | High | No reviewer approval, no appeal, no record of a decision's inputs | Phase 2 | open |
+| ENF-08 | Medium | A reviewer can ban for good on no evidence; no audited override | Phase 2 | open |
+| ENF-09 | Medium | An automatic ban labels 30 days of sessions as confirmed cheating | Phase 2 | open |
+| ENF-10 | Medium | A lift needs no reason and the command line's lift bypasses the dashboard's rules | Phase 2 | open |
+| ENF-11 | Low | `-auto-kick` acts on a single client finding | Phase 2 | open |
+| ENF-12 | Medium | A device-key ban refuses every account on a shared PC, and a software key is replaced by deleting a file | Phase 5 | open |
+| CLT-01 | High | Scan failures never reach the gateway | Phase 2 | open |
+| CLT-02 | High | A client that reports no scanner state is treated as clean | Phase 2 | open |
+| CLT-03 | Medium | No heartbeat sequence above the frame layer; gaps and dropped analyses are invisible | Phase 2 | open |
+| CLT-04 | Medium | No staleness check; a backwards clock silently resets the clock rules | Phase 2 | open |
+| CLT-05 | Medium | Scanner health counts as risk against the player | Phase 2 | open |
+| CLT-06 | High | Transport authenticity and observation authenticity are not told apart | Phase 2 | open |
+| CLT-07 | High | The SDK does not check itself (user-mode limit) | Phase 2 (documented), Phase 4 | open |
+| CLT-08 | Medium | Test hooks reachable in shipped builds | Phase 4 | open |
+| CLT-09 | High | The game-server SDK does not bind a token to the player | Phase 2 | open |
+| CLT-10 | Medium | The software device key is a plain file | Phase 4 | open |
+| CLT-11 | Low | The heartbeat rate limiter discards findings | Phase 4 | open |
+| CLT-12 | Medium | The kick channel fails open | Phase 5 | open |
+| ATT-01 | High | Attestation never expires in a session; the token does not date it | Phase 2 | open |
+| ATT-02 | Medium | Trust levels do not say what they do not prove | Phase 2 | open |
+| ATT-03 | Medium | No reference values for firmware PCRs | Phase 5 | open |
+| ATT-04 | Medium | No EK revocation check; TPM firmware version unused | Phase 5 | open |
+| ATT-05 | Low | A new AK replaces the stored one before the device key is certified by it | Phase 2 | open |
+| ATT-06 | Info | Attestation can be relayed from another machine (user-mode limit) | Phase 2 (documented) | open |
+| ATT-07 | Low | The spike's HTTP verifier keeps enrollments without bound | Phase 4 | open |
+| ATT-08 | Low | Trust level 1 is a claim, and reads like a grade | Phase 2 (documented) | open |
+| DOC-01 | Critical | README: "No false-ban defaults", "automatic action is opt-in" | Phase 2 | open |
+| DOC-02 | High | README names the wrong evidence as what acts automatically | Phase 2 | open |
+| DOC-03 | High | README says hardware and DMA cheats "are caught" | Phase 2 | open |
+| DOC-04 | Medium | README states a 1 in 1,000 false-positive rate without saying it is synthetic | Phase 3 | open |
+| DOC-05 | Medium | `dashboard-security.md`: "one reviewer action so far" | Phase 4 | open |
+| DOC-06 | Low | `dashboard-security.md`: "every form carries a token" | Phase 4 | open |
+| DOC-07 | Low | `proto/README.md` says the gateway checks the client timestamp | Phase 2 | open |
+| DOC-08 | Low | Stale comments: dashboard "read-only", store "Postgres follows", session "obfuscated" key | Phase 4 | open |
+| DOC-09 | Medium | README: attestation "proves" boot state, with no word on what it leaves unproven | Phase 2 | open |
+| DET-01 | High | Time-to-damage baseline is the same lobby | Phase 3 | open |
+| DET-02 | Medium | Headshot rule: repeated testing, crude MMR curve, no weapon or mode | Phase 3 | open |
+| DET-03 | Medium | Snap rule: no sensitivity, FOV, device or high-tick normalisation | Phase 3 | open |
+| DET-04 | High | All gameplay telemetry, MMR and economy events are trusted from the game server | Phase 3 | open |
+| DET-05 | Medium | Decoy fairness depends on rules the gateway cannot verify | Phase 3 | open |
+| DET-06 | High | Every false-positive figure is from synthetic data | Phase 3 | open |
+| DET-07 | Medium | No flag-only mode for a new rule | Phase 3 | open |
+| DET-08 | Low | Overlay allowlist matches base names; injected-input rule hits accessibility tools | Phase 3 | open |
+| DET-09 | Info | No detector for hardware or DMA cheats | Phase 3 | open |
+| ML-01 | Medium | No drift monitoring; rollback is manual | Phase 3 | open |
+| ML-02 | Medium | Oracle figures read as production figures | Phase 3 | open |
+| ML-03 | Info | The Oracle cannot ban or kick; the CS2CD dataset is not in the repository | n/a | confirmed |
+| BE-01 | High | A 28 MB gateway binary is committed | Phase 5 | open |
+| BE-02 | High | Live sessions are not recovered after a restart | Phase 4 | open |
+| BE-03 | High | Shutdown is a 2 s cut; timers outlive the database | Phase 4 | open |
+| BE-04 | Medium | `/healthz` is always "ok"; no readiness, no metrics | Phase 4 | open |
+| BE-05 | Medium | The gateway listener lacks the dashboard's HTTP limits | Phase 4 | open |
+| BE-06 | Medium | Economy writes are not one transaction | Phase 4 | open |
+| BE-07 | Medium | No rotation for identity, token or review keys | Phase 5 | open |
+| BE-08 | Medium | A device key belongs to the first tenant that sees it | Phase 4 | open |
+| BE-09 | Medium | Heartbeat analyses and Oracle events are dropped silently under load | Phase 4 | open |
+| BE-10 | Low | Notice signing under the session lock | Phase 4 | open |
+| BE-11 | Medium | Review links cannot be revoked | Phase 4 | open |
+| BE-12 | Low | Reports are limited per reporter, not per server key | Phase 4 | open |
+| BE-13 | Low | `-tls-dev-cert` is accepted on a public address | Phase 4 | open |
+| BE-14 | Info | Migrations have no down path; one writer connection | Phase 5 | open |
+| RS-01 | Medium | `set_activity` can block the game thread | Phase 4 | open |
+| RS-02 | Medium | No reconnect; a dropped connection ends the session | Phase 4 | open |
+| RS-03 | Low | The C header is kept in step by hand | Phase 5 | open |
+| RS-04 | Low | `lock().unwrap()` in the companion's scan path | Phase 4 | open |
+| DASH-01 | High | Sensitive actions do not ask for the password again | Phase 4 | open |
+| DASH-02 | Medium | Lockout can be used against a user | Phase 4 | open |
+| DASH-03 | Medium | Sign-in limits live in memory and are wiped when their table fills | Phase 4 | open |
+| DASH-04 | Medium | No Host allowlist is required off loopback; invite links trust `Host` | Phase 4 | open |
+| DASH-05 | Low | Earlier reset links stay valid | Phase 4 | open |
+| DASH-06 | Low | The demo sign-in form has no CSRF token | Phase 4 | open |
+| DASH-07 | Low | No cap on concurrent sessions; idle rows linger | Phase 4 | open |
+| DASH-08 | Low | The audit "Changes" tab leaves out shadow, community and map actions | Phase 4 | open |
+| DASH-09 | Low | Two-factor store calls are keyed by user id only | Phase 4 | open |
+| DASH-10 | Medium | No passkeys; audit log has no export, retention or outside anchor | Phase 4 | open |
+| CI-01 | High | No CI at all | Phase 5 | open |
+| CI-02 | Medium | No pinned Rust toolchain; the lock file needs a recent Cargo | Phase 5 | open |
+| CI-03 | Medium | No dependency audit for Go or Rust | Phase 5 | open |
+| SDK-01 | Info | No Unity or Unreal integration; one C header | Phase 5 | open |
+| SDK-02 | Medium | The sample builds with the test hooks on by default | Phase 5 | open |
+| OPS-01 | Medium | No backup or restore procedure for the data directory | Phase 5 | open |
+| OPS-02 | Medium | Player identifiers in logs, with no retention guidance | Phase 5 | open |
+| OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | open |
+| OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | open |
+
+## 4. Documents against code
+
+Each of these is a defect in its own right: an operator who trusts the document
+configures the product wrongly.
+
+**DOC-01 (Critical).** `README.md:47` has a feature row "No false-ban defaults", and
+`README.md:605-608` says "Automatic action is opt-in". `backend/cmd/carthago-gateway/main.go:115`
+declared `-auto-ban` with default `true`, and lines 218-230 wired the ban service into
+the pipeline and the economy ledger when it was set. A gateway started as the README's
+quick start shows banned accounts and device keys by itself. *Remediation:* default off,
+behind an explicit policy (ENF-01); rewrite both passages from the code.
+
+**DOC-02 (High).** `README.md:605-608` says automatic action is "limited to critical
+integrity evidence, which today means two things: a writable executable region that
+carries a PE header, and a clock that runs at a different rate". Those two are what
+`-auto-kick` acts on. What banned was a different set (`backend/internal/analyzer/tiers.go:31-48`):
+`renderer_replaced`, `foreign_module`, `code_changed`, `mapped_image`, `external_writer`,
+`known_cheat` and three economy rules. *Remediation:* document both lists from the code.
+
+**DOC-03 (High).** `README.md:16-17` and `README.md:598-601` say kernel, DMA and
+hardware cheats "can't hide their effects on gameplay, so they are caught by the
+server-side behavioural rules". The behavioural rules flag for review and can be evaded by
+play that stays inside human ranges; `docs/driver-list.md:108` says DMA hardware is out of
+scope; there is no hardware detector in the code. *Remediation:* say that behaviour
+analysis raises the cost and produces review flags, and that no user-mode product detects
+every hardware cheat.
+
+**DOC-04 (Medium).** `README.md:40` gives the information-leak rule's false-positive rate
+as 1 in 1,000 player-matches. `backend/internal/knowledge/segment.go:57-59` calls that a
+target, fitted on the synthetic simulator. See DET-06.
+
+**DOC-05 (Medium).** `docs/dashboard-security.md:149-152` says a reviewer has one action,
+labelling. `backend/internal/dashboard/dashboard.go:220-252` gives a reviewer ban, lift,
+shadow-pool ban-now and release, known-cheat add, remove, approve and dismiss, report
+state, community decide and calibration.
+
+**DOC-06 (Low).** `docs/dashboard-security.md:98-99` says every form that changes
+something carries a token. The demo-key form does not
+(`backend/internal/dashboard/templates/login.html:23-27`); it relies on the same-origin
+check.
+
+**DOC-07 (Low).** `proto/README.md` ("Sealed frames") says the plaintext repeats `seq`,
+`session_id` and a timestamp "and the gateway checks that they match". The gateway checked
+`seq` and `session_id` (`backend/internal/gateway/client.go:95`) and never read
+`client_ts_ms`.
+
+**DOC-08 (Low).** `backend/internal/dashboard/dashboard.go:1-5` calls the dashboard
+read-only apart from labelling. `backend/internal/store/store.go:1-3` says Postgres
+follows; the product must not require it. `client/crates/carthago-core/src/session.rs:41`
+says the pinned key is "embedded and obfuscated in production builds"; nothing obfuscates
+it.
+
+**DOC-09 (Medium).** `README.md:19-20` says the TPM quote "prove[s] Secure Boot, HVCI, no
+test signing and no kernel debugger". It proves what the firmware and boot loader measured
+at boot of the machine that holds the TPM. It says nothing about the game process, about
+drivers loaded later (the driver list covers part of that), or about whether the session
+runs on that machine at all (ATT-06). *Remediation:* a trust-model document that
+separates device identity, boot state and runtime integrity.
+
+Checked and found consistent: `-auto-kick` is off by default; the Oracle, player reports,
+community review and behaviour findings never call the ban service or a kick; statistical
+rules are never of the banning tier; the dashboard's password, session, cookie, CSRF,
+two-factor and audit claims other than DOC-05 and DOC-06; the string `cs2cd` appears
+nowhere in the repository.
+
+## 5. Evidence and the ban engine (brief, section 4)
+
+**ENF-01 (Critical). Automatic bans on by default.**
+*Files:* `backend/cmd/carthago-gateway/main.go:115,218-230`; `backend/internal/pipeline/pipeline.go:389-391,492-494`; `backend/internal/bans/bans.go:99-164,184-191`.
+*Impact:* a default gateway bans by itself. See DOC-01.
+*Remediation:* no automatic enforcement unless the operator names a policy; log the
+policy in force at start; tests that the default bans nobody.
+
+**ENF-02 (Critical). Every ban is permanent, and an automatic one needs no reviewer.**
+*Files:* `backend/internal/store/bans.go:14-48` (no expiry field); `backend/internal/bans/bans.go:130-155`.
+*Impact:* a false positive of one scan rule costs a player the account and the PC (the
+device key is banned with it) until somebody notices and lifts it by hand.
+*Remediation:* bans carry an expiry; what the gateway does by itself is temporary at
+most; a ban without an end needs a named person; tests that no automatic path produces a
+ban without an end.
+
+**ENF-03 (High). One client finding is treated as proof.**
+*Files:* `backend/internal/analyzer/tiers.go:9-107`; `backend/internal/pipeline/pipeline.go:368-391`.
+*Impact:* two tiers, suspicious and certain, decided by the rule's name. One heartbeat
+carrying one finding of a "certain" rule is enough. The client is the least trustworthy
+part of the system: a scanner bug, a signature check that fails on an honest mod, or
+malware on the player's PC produces such a finding as easily as a cheat does.
+*Remediation:* advisory, suspicious, strong, corroborated and conclusive tiers;
+corroborated and conclusive are never properties of one row but of several independent
+ones; statistical and behavioural rules barred from the automatic path by class as well
+as by tier.
+
+**ENF-04 (High). The economy ledger bans on a single game-server report.**
+*Files:* `backend/internal/economy/economy.go:300-353`; `backend/internal/analyzer/tiers.go:41-46`.
+*Impact:* `economy_balance_mismatch`, `economy_no_source` and `economy_unknown_source`
+were of the banning tier. A game server that forgets to report one credit, reports an
+event twice or misspells a source name bans the player. The ledger sees a studio's own
+bookkeeping, not the player's machine.
+*Remediation:* the ledger's findings go through the same policy as everything else and
+never corroborate themselves.
+
+**ENF-05 (High). Evidence never expires; repeated findings inflate risk.**
+*Files:* `backend/internal/pipeline/pipeline.go:162-173,375-388,632-637` (the per-session `seen` map, dropped after ten idle minutes and on restart); `backend/internal/store/sqlite_evidence.go:98-103,225-241` (risk is `SUM(score × weight)` over every row ever stored).
+*Impact:* the same unsigned DLL reported in each of ten sessions is ten times the risk.
+After a gateway restart the same session reports everything again. A player flagged in
+January is flagged in December.
+*Remediation:* a fingerprint per finding; one row per session and fingerprint, counted
+once per player; a lifetime per evidence class, after which a row is history and counts
+for nothing.
+
+**ENF-06 (High). Evidence carries no provenance.**
+*Files:* `backend/internal/store/evidence.go:11-31` (`Source` is `client` or `gameplay`); `backend/migrations/sqlite/0003_detections.sql`.
+*Impact:* a row does not say who observed it (the in-process scanner, the companion, the
+gateway itself from a Windows-signed driver list, a game server, the ledger), what trust
+level the session had, or which scan mechanism produced it. Without that, independence
+cannot be judged and a decision cannot be explained.
+*Remediation:* store observer, mechanism, tier, class, session trust level and expiry
+with every row.
+
+**ENF-07 (High). No reviewer approval, no appeal, no record of a decision's inputs.**
+*Files:* `backend/internal/bans/bans.go`; `backend/internal/dashboard/bans.go`; `backend/migrations/sqlite/0022_bans.sql`.
+*Impact:* a ban row keeps a rule name and 280 characters of summary. Which evidence rows
+it rested on, which policy was in force and what tier was reached is not kept, so the
+decision cannot be replayed. There is nothing between "no ban" and "banned": no proposal
+a reviewer approves. A banned player is shown a reference and has nowhere to send it.
+*Remediation:* a decision record with the policy and the evidence as it stood (kept even
+if the evidence rows are later pruned); proposals that a reviewer approves or rejects;
+appeals with a state and a decision by somebody other than the person who banned.
+
+**ENF-08 (Medium). A reviewer can ban for good on no evidence.**
+*Files:* `backend/internal/dashboard/bans.go:56-93`.
+*Impact:* any reviewer account bans any session's account and device key permanently
+with an optional reason. There is no distinction between a judgement call and a ban on
+strong evidence, and no audited override.
+*Remediation:* a ban without an end needs strong evidence on record, or an admin's
+override with a written reason that is audited as such; otherwise a reviewer's ban is
+temporary.
+
+**ENF-09 (Medium). An automatic ban labels 30 days of sessions as confirmed cheating.**
+*Files:* `backend/internal/learning/learning.go:48-125`.
+*Impact:* a false automatic ban writes "confirmed cheat" labels into the Oracle's
+training data. Lifting removes them, but only if somebody lifts.
+*Remediation:* labels follow a person's decision: an automatic ban labels nothing until a
+reviewer confirms it.
+
+**ENF-10 (Medium). A lift needs no reason.**
+*Files:* `backend/internal/dashboard/bans.go:176-199`; `backend/cmd/carthago-gateway/bans.go`.
+*Impact:* a reversal is recorded but need not say why. `bans lift -all` on the command
+line lifts every ban of a tenant in one audited line each.
+*Remediation:* a reason on every reversal; keep the audit entries.
+
+**ENF-11 (Low). `-auto-kick` acts on a single client finding.**
+*Files:* `backend/internal/pipeline/pipeline.go:503-513`.
+*Impact:* off by default, and a kick is recoverable (the player reconnects). Noted so
+that the limit is documented.
+
+**ENF-12 (Medium). Device-key bans and shared machines.**
+*Files:* `backend/internal/store/sqlite_bans.go:80-88`; `client/crates/carthago-core/src/device.rs:136-147`.
+*Impact:* a ban by device key refuses every account that later plays on that PC (a
+household, an internet café). For a software key the ban is also empty: deleting one file
+under `%LOCALAPPDATA%` gives a new key. The ban row records which kind of key it was
+(`device_tpm`), and nothing acts on that.
+*Remediation (policy, phase 5):* let a studio choose whether software keys are banned at
+all, and show sibling accounts before a device ban.
+
+## 6. Client trust and telemetry (brief, section 2)
+
+**CLT-01 (High). Scan failures never reach the gateway.**
+*Files:* `client/crates/carthago-scan/src/jobs/*.rs`, `external.rs`, `win.rs` (errors end in `continue` or an early return); `client/crates/carthago-sched/src/job.rs` (a job can report a finding or nothing); `proto/carthago/v1/handshake.proto:377-382` (`JobCoverage` has runs, overruns, quarantined).
+*Impact:* access denied, a failed snapshot or an unreadable module is the same on the
+wire as "scanned, nothing found". Whoever can make a scan fail makes the client look
+clean.
+*Remediation:* a job reports failed and unavailable passes; the heartbeat carries those
+counts and a status per job; the gateway keeps them and shows them.
+
+**CLT-02 (High). A client that reports no scanner state is treated as clean.**
+*Files:* `client/crates/carthago-core/src/lib.rs:422-428,495-530` (a scheduler that fails to start is a log line; the heartbeat then has no `sched` and no `coverage`); `backend/internal/analyzer/heartbeat.go:71-120` (every rule is skipped when its input is absent).
+*Impact:* a session whose heartbeats carry nothing produces no evidence and no mark. The
+simulated client in `backend/internal/sim/simclient` is such a session.
+*Remediation:* the client says what state its scanner is in; the gateway derives a
+coverage level for every session (full, degraded, none, unknown), stores it, and raises
+advisory evidence when coverage is missing or shrinks.
+
+**CLT-03 (Medium). No heartbeat sequence above the frame layer.**
+*Files:* `backend/internal/gateway/client.go:86-100` (frames are strictly sequential, which is sound); `backend/internal/gateway/limits.go:745-772` and `client.go:609-617` (a heartbeat over the rate limit is acknowledged and discarded); `backend/internal/pipeline/pipeline.go:318-324` (a full queue drops the analysis).
+*Impact:* a heartbeat that the gateway discards is gone with its findings, and neither
+side records that there was one. Coverage counters that go backwards, or a scan job that
+disappears from the list, go unnoticed.
+*Remediation:* a telemetry sequence number in the heartbeat, checked for gaps and
+regressions; coverage compared with the previous heartbeat.
+
+**CLT-04 (Medium). No staleness check; a backwards clock resets the clock rules.**
+*Files:* `backend/internal/analyzer/heartbeat.go:122-126,131-136,160-164`.
+*Impact:* `client_ts_ms` is never read. Nothing bounds how old the observations in a
+heartbeat are when it arrives. A sample whose counters went backwards is taken for a
+restart and starts the window again; inside one session those counters cannot go
+backwards, so a client that wants to avoid `time_source_divergence` (which needs two
+windows in a row) sends one such sample per window.
+*Remediation:* the client echoes the gateway's last timestamp, which bounds how old a
+heartbeat can be; a stale heartbeat does not count as a heartbeat; a clock that goes
+backwards or repeats inside a session is recorded as replayed telemetry instead of being
+excused.
+
+**CLT-05 (Medium). Scanner health counts as risk against the player.**
+*Files:* `backend/internal/analyzer/heartbeat.go:91-107`; `backend/internal/store/evidence.go:118-124`.
+*Impact:* `scanner_stalled` is medium severity with score 0.6, a risk of 1.8, above the
+1.5 at which a player is listed as flagged. A PC under load, or an antivirus that
+suspends a thread, flags its owner.
+*Remediation:* a health class of evidence that is advisory, adds no risk, never
+corroborates anything and cannot reach enforcement; the coverage level carries the
+information instead.
+
+**CLT-06 (High). Transport authenticity and observation authenticity are not told apart.**
+*Files:* `backend/internal/pipeline/pipeline.go:401-404`; `backend/internal/analyzer/analyzer.go:48-73`.
+*Impact:* the AEAD channel proves that a heartbeat came from the holder of the session
+keys and was not altered on the way. It does not prove that what the heartbeat says was
+observed, or observed on this machine. The code used the first as if it were the second:
+a "certain" finding from a software-key, trust-0 session was worth the same as one from
+an attested machine, and nothing recorded which it was.
+*Remediation:* keep the session's trust level and the observer with every row; make the
+trust model explicit in `docs/SECURITY-ARCHITECTURE.md`; never let one self-reported row
+be conclusive.
+
+**CLT-07 (High, user-mode limit). The SDK does not check itself.**
+*Files:* `client/crates/carthago-sentinel`, `carthago-core` (no self-hash, no check for suspended threads, no check of its own exports).
+*Impact:* a cheat in the same process can patch the scanner, suspend its worker while
+the SDK thread keeps sending heartbeats, or feed it false results. The gateway's
+stalled-scanner rule catches the crudest form (no worker CPU while frames advance).
+*Remediation:* this cannot be closed from user mode and must not be claimed. Phase 2
+documents it and makes the gateway's view of coverage honest; phase 4 can add cheap
+self-checks (worker liveness counters, the module's own code hash) as signals.
+
+**CLT-08 (Medium). Test hooks reachable in shipped builds.**
+*Files:* `client/crates/carthago-core/src/lib.rs:296-300` (`suppress_heartbeats` is public in every build); `client/crates/carthago-sentinel/Cargo.toml:13-15`; `sdk/native/sample/CMakeLists.txt:10` (dev hooks default ON).
+*Remediation:* gate the hook behind the feature in `carthago-core` too; default the
+sample to OFF; a CI check that a release DLL exports no `carthago_dev_*`.
+
+**CLT-09 (High). The game-server SDK does not bind a token to the player.**
+*Files:* `client/crates/carthago-server/src/verify.rs:106-122`; `client/examples/gs-stub/src/main.rs:190-206`.
+*Impact:* `Verifier::verify` checks the signature, issuer, tenant, lifetime and trust
+level and returns the claims. Nothing compares `player_hash` with the player who
+presented the token, and the stub admits on the token alone. A token handed to another
+player, or stolen, admits that player until it expires.
+*Remediation:* a verification call that takes the expected player and fails closed; the
+stub and the documents use it.
+
+**CLT-10 (Medium). The software device key is a plain file.**
+*Files:* `client/crates/carthago-core/src/device.rs:136-147`.
+*Impact:* copied, it is the same device elsewhere; deleted, it is a new device. This is
+why a software key is trust level 0. *Remediation (phase 4):* DPAPI protection raises the
+cost slightly; the honest fix is that policy never relies on a software key.
+
+**CLT-11 (Low).** A heartbeat over the rate limit is acknowledged and dropped, with any
+findings in it (`backend/internal/gateway/client.go:609-617`). The client has already
+removed them from its queue.
+
+**CLT-12 (Medium, documented design).** `client/crates/carthago-server/src/lib.rs:5-6`:
+while the game server's connection to the gateway is down it keeps admitting verified
+tokens and receives no kicks. *Remediation (phase 5):* an option to fail closed after a
+grace period.
+
+## 7. Attestation (brief, section 3)
+
+What is sound: the quote and the device-key certification are bound to
+`SHA-256("carthago/v1/quote" || transcript)`, and the transcript covers a fresh 32-byte
+server nonce and the session id, so evidence from another handshake does not verify
+(`backend/internal/protocol/handshake.go:70-73`, `backend/internal/attest/handshake.go:91-123`).
+The quote must select exactly the eight Windows PCRs in the SHA-256 bank, each supplied
+once; the event log must replay to them and cover every PCR that is not at its reset
+value; PCR 12 events are checked for type and digest before the boot flags are read; the
+AK must be restricted, fixed to its TPM and bound to the EK by a challenge only that EK
+can answer; level 2 and above need an EK certificate chain verified in this handshake to
+a bundled manufacturer root. A missing TPM, a refused quote or a failed check lowers the
+level and never fails the handshake.
+
+**ATT-01 (High). Attestation never expires in a session.**
+*Files:* `backend/internal/gateway/client.go:375-380,619-629`; `backend/internal/protocol/token.go:30-40`.
+*Impact:* the quote is verified once. Every renewed token repeats the trust level and
+flags of the handshake for as long as heartbeats arrive, hours or days later, and the
+token has no claim that says when the attestation was made. A game server cannot apply
+its own maximum age. If the session keys leave the attested machine (ATT-06), nothing
+ever asks the TPM again.
+*Remediation:* record when a session was attested; put it in the token; give attestation
+a maximum age; before it runs out, challenge the client with a fresh single-use nonce
+over the sealed channel and verify new evidence; when it runs out without renewal, lower
+the trust level in the next token.
+
+**ATT-02 (Medium). Trust levels do not say what they do not prove.**
+*Files:* `backend/internal/protocol/trust.go:21-27`; `proto/README.md` (session token).
+*Impact:* a studio reading "trust level 3" may take it for "this player is not
+cheating". It means: this device key is held by a TPM whose manufacturer certified it,
+and that machine booted Windows with Secure Boot, HVCI and code integrity on and
+debugging off. *Remediation:* trust-level definitions with a "does not prove" column.
+
+**ATT-03 (Medium). No reference values for firmware PCRs.**
+*Files:* `backend/internal/attest/handshake.go:205-257`.
+*Impact:* PCRs 0, 2 and 4 are replayed and otherwise not judged. Firmware that measures
+itself honestly but is malicious passes. Secure Boot state comes from PCR 7 events.
+*Remediation (phase 5):* optional allowlists per platform are a large maintenance
+burden; document the limit first.
+
+**ATT-04 (Medium). No EK revocation; TPM firmware unused.**
+*Files:* `backend/internal/attest/ek.go`; `backend/internal/attest/ekroots/`.
+*Impact:* a manufacturer's revoked EK certificate, or a TPM firmware with a known key
+leak, is trusted as any other. `TpmEnrollment.tpm_firmware` is a client claim that is
+length-checked and then ignored.
+
+**ATT-05 (Low). A new AK replaces the stored one before the device key is certified by it.**
+*Files:* `backend/internal/gateway/client.go:433-441,459-463`.
+*Impact:* the stored AK and EK of a device row are overwritten as soon as the EK
+challenge is solved, even if the certification of the device key by that AK then fails.
+Only the holder of the device's private key can do this, to its own row; the next
+handshake of the real TPM enrolls again. *Remediation:* bind the new AK only when the
+device key is certified by it.
+
+**ATT-06 (Info, user-mode limit). Attestation can be relayed.**
+*Impact:* a cheater can run the handshake on a clean, attested PC and play on another,
+either by forwarding the TPM requests or by moving the session keys, which live in
+ordinary process memory. Nothing in user mode prevents this. Periodic re-attestation
+(ATT-01) forces the clean machine to stay online and in the loop; behaviour analysis is
+indifferent to it. This has to be stated in the trust model.
+
+**ATT-07 (Low).** `backend/internal/attest/verifier.go:150-164,245-247`: the HTTP verifier
+used by `cmd/attest-spike` keeps every enrollment in a map for the life of the process.
+It is not part of the gateway.
+
+**ATT-08 (Low).** Trust level 1 means "the client says its key is a TPM key". Any client
+can say so. `backend/internal/protocol/trust.go:23` names it honestly; the dashboard shows
+it as a level above 0.
+
+## 8. Detection quality, false positives, the Oracle (brief, sections 5 to 7; phase 3)
+
+**DET-01 (High).** `backend/internal/analyzer/gameplay.go:394-419`: `time_to_damage`
+compares a player with the other players of the same match (at least 3 players, 12
+samples). Other cheaters, bots or a stacked lobby move the baseline both ways.
+*Remediation:* a baseline across matches by skill tier; exclude bots.
+
+**DET-02 (Medium).** `backend/internal/analyzer/gameplay.go:337-365`,
+`analyzer.go:93-97`: the headshot test is repeated after every batch; the MMR curve is a
+straight line clamped at both ends; weapon, mode and latency are not inputs; MMR comes
+from the game server. The "1 in 5,000" in the comment is from 200,000 simulated coin
+flips (`falsepositive_test.go:75-98`).
+
+**DET-03 (Medium).** `angle_snap` uses fixed degrees per tick, scaled only below 64 Hz;
+no sensitivity, field of view or input device.
+
+**DET-04 (High).** Aim tracks, visibility, sounds, map geometry (unless pinned), MMR and
+economy events are taken from the game server as true. That is a reasonable trust
+boundary for a studio's own server and it is nowhere written down as one.
+
+**DET-05 (Medium).** `docs/decoys.md` rules 4 to 8 (culling, audio, damage) are the
+game's to keep; the gateway cannot check them. A game that breaks them shows decoys to
+honest players or produces misleading evidence.
+
+**DET-06 (High).** Every numeric rate in the repository comes from the simulator:
+headshot (`analyzer.go:93-97`), leak and decoy target 1e-3 (`knowledge/segment.go:57-59`,
+`README.md:40`, `docs/decoys.md:99-104`), live alert (`knowledge/alert.go:15-20`), Oracle
+AUC (`docs/oracle.md:160-178`). `docs/oracle.md` and `docs/decoys.md` say so; the README
+row does not. No real-match validation exists. *Remediation:* a validation framework
+with honest-player data; until then every figure is labelled synthetic.
+
+**DET-07 (Medium).** A rule missing from `ruleTier` is suspicious, which is safe, but
+there is no way to run a new rule silently and compare it before it reaches the
+dashboard's risk.
+
+**DET-08 (Low).** The overlay allowlist matches base names (`analyzer.go:115-135`);
+`injected_input` fires on Steam Input, remote play and accessibility tools (low
+severity, documented in the rule).
+
+**DET-09 (Info).** No detector for DMA or other hardware cheats exists, and none can be
+complete from user mode. See DOC-03.
+
+**ML-01 (Medium).** `backend/internal/oracle`: no drift monitoring; going back to an
+earlier bundle is replacing a directory.
+
+**ML-02 (Medium).** `docs/oracle.md:160-178` reports AUC 0.9965 on synthetic data; the
+caveat is twenty lines further down and not on the dashboard.
+
+**ML-03 (Info, confirmed).** Oracle scores are written to their own table, are not part
+of risk, and no code path from them reaches a ban or a kick. Training data is the
+simulator plus labels a studio exports. The CS2CD dataset is not referenced anywhere.
+
+## 9. Go backend (brief, section 8; phase 4)
+
+**BE-01 (High).** `backend/carthago-gateway` is a tracked 28,762,910-byte ELF binary with
+debug information. `.gitignore` does not cover it. Binaries must not be committed.
+*Remediation:* remove it from the tree, ignore build output under `backend/`, decide
+whether to rewrite history.
+
+**BE-02 (High).** `backend/internal/gateway/sessions.go:43-58`: the session manager
+starts empty. Rows with state `active` stay in the database after a restart, the
+dashboard counts them as online, and no deadline or kick exists for them.
+
+**BE-03 (High).** `backend/cmd/carthago-gateway/main.go:258-263,464-468`: shutdown gives
+both servers 2 seconds. Heartbeat and ban timers are not stopped before the store
+closes.
+
+**BE-04 (Medium).** `backend/internal/gateway/gateway.go:216`: `/healthz` writes "ok"
+without looking at anything. No readiness endpoint, no metrics.
+
+**BE-05 (Medium).** `main.go:245`: the gateway's `http.Server` sets only
+`ReadHeaderTimeout`; the dashboard's (line 463) also sets read, write and idle timeouts
+and a header limit.
+
+**BE-06 (Medium).** `backend/internal/economy/economy.go:204-290`: ledger entry, flag and
+ban are separate statements.
+
+**BE-07 (Medium).** `backend/internal/gateway/keys.go`: one identity key, one token key,
+one review key, no overlap period. Only TLS pins rotate.
+
+**BE-08 (Medium).** `backend/migrations/sqlite/0001_init.sql:3-15`,
+`backend/internal/gateway/client.go:237-244`: `device_id` is a global primary key; the
+second tenant to see a device key is refused.
+
+**BE-09 (Medium).** `backend/internal/pipeline/pipeline.go:318-324`,
+`backend/internal/oracle/engine.go:155-164`: a full queue drops heartbeat analyses and
+Oracle events; a counter exists in the process and is logged once a minute.
+
+**BE-10 (Low).** `backend/internal/gateway/sessions.go:126-155`: an Ed25519 signature is
+made while the manager's lock is held.
+
+**BE-11 (Medium).** `backend/internal/review/token.go`: review links are bearer
+capabilities with an expiry and a single vote; they cannot be revoked.
+
+**BE-12 (Low).** `backend/internal/reports/reports.go`: limits are per reporter id, which
+the game server chooses.
+
+**BE-13 (Low).** `main.go:321-339`: `-tls-dev-cert` (self-signed, ten years) is accepted
+on a public address.
+
+**BE-14 (Info).** Migrations run in a transaction each and refuse a newer database;
+there is no down path; SQLite has one connection.
+
+Sound as found: constant-time comparison of server keys, duplicate keys refused, demo
+keys refused off loopback, TLS 1.3 only, WAL with a busy timeout, size limits on every
+endpoint, tenant checks on every game-server path.
+
+## 10. Rust client reliability (brief, section 9; phase 4)
+
+**RS-01 (Medium).** `client/crates/carthago-core/src/lib.rs:251-255`: `set_activity`
+takes the scheduler lock that `heartbeat()` holds while it drains findings.
+
+**RS-02 (Medium).** `lib.rs:647-661`: a lost connection ends the session; the game must
+call `begin_session` again.
+
+**RS-03 (Low).** `sdk/native/include/carthago_sentinel.h:1-3`: the header is written by
+hand and no test compares it with the Rust source.
+
+**RS-04 (Low).** `client/crates/carthago-scan/src/external.rs:247-256`: `lock().unwrap()`
+where the rest of the client absorbs a poisoned lock.
+
+Sound as found: panics do not cross the C boundary; a panicking scan job is quarantined
+and the others continue; the game thread's `tick` never blocks; TLS is pinned by public
+key and `ws://` is refused off loopback.
+
+## 11. Dashboard (brief, section 10; phase 4)
+
+**DASH-01 (High).** Ban, lift, shadow pool, user management, known-cheat list, economy
+limits and map uploads do not ask for the password again
+(`backend/internal/dashboard/users.go`, `bans.go`, `shadow.go`, and others). Disclosed in
+`docs/dashboard-security.md`.
+
+**DASH-02 (Medium).** `backend/internal/dashboard/limits.go:129-162`: five failures lock
+an account for a doubling time, also for the right password.
+
+**DASH-03 (Medium).** `limits.go:103-117,136-144`: limits are in memory; when the address
+table reaches 10,000 entries it is cleared, which removes every live throttle.
+
+**DASH-04 (Medium).** `backend/cmd/carthago-gateway/main.go:420-431`,
+`backend/internal/dashboard/users.go:91-99`: off loopback, with no `-dashboard-host`,
+the Host header is not checked and invite links are built from it.
+
+**DASH-05 (Low).** `users.go:328-340`: issuing a reset link does not revoke earlier ones.
+
+**DASH-06 (Low).** See DOC-06.
+
+**DASH-07 (Low).** No cap on sessions per user; idle sessions are refused but their rows
+stay until the absolute expiry.
+
+**DASH-08 (Low).** `backend/internal/dashboard/audit.go:36-40`: the "Changes" filter
+omits `shadow.`, `community.` and `map.`.
+
+**DASH-09 (Low).** `backend/internal/store/sqlite_auth.go:116-154`: two-factor and
+recovery-code statements take a user id without the tenant.
+
+**DASH-10 (Medium).** No WebAuthn. The audit log is append-only by trigger and
+hash-chained, which resists careless tampering; it has no export, no retention and no
+copy outside the database.
+
+Sound as found: argon2id, session ids hashed at rest and rotated at sign-in, CSRF tokens
+on account forms, role and tenant checks on every route with tests that enumerate the
+routes, sealed authenticator secrets with single-use codes, strict CSP.
+
+## 12. CI, integration, operations (brief, sections 11 to 13; phase 5)
+
+**CI-01 (High).** The repository has no `.github` directory and no other CI.
+
+**CI-02 (Medium).** No `rust-toolchain.toml`. `client/Cargo.lock` resolves crates that
+need the 2024 edition; Cargo 1.83 fails on it. `backend/go.mod` names Go 1.27.3.
+
+**CI-03 (Medium).** Nothing runs `govulncheck`, `cargo audit` or `cargo deny`.
+
+**SDK-01 (Info).** Integration is one C header, a Rust server crate, a C++ sample and
+the Counter-Strike 1.6 kit. Unity and Unreal are named as "coming" in the README.
+
+**SDK-02 (Medium).** See CLT-08: the sample's CMake defaults the dev hooks to ON.
+
+**OPS-01 (Medium).** No documented backup or restore of the data directory (database,
+WAL, identity, token, review and dashboard keys).
+
+**OPS-02 (Medium).** Player hashes, session ids and remote addresses are logged; no
+guidance on log retention.
+
+**OPS-03 (High).** Gameplay batches, replays, behaviour findings and reports are pruned
+(`backend/internal/pipeline/pipeline.go:650-668`). Evidence, sessions, devices,
+attestations, telemetry, bans, labels and the audit log are kept for good. For a product
+that processes data about players in the EU this needs a retention policy and a way to
+erase a player.
+
+**OPS-04 (Medium).** No runbook for a key compromise, an incident or a rollback.
+
+## 13. Missing tests found by the audit
+
+- No test that a default gateway bans nobody (ENF-01).
+- No test that statistical, behavioural, advisory or health evidence cannot reach a ban,
+  other than by rule name (`backend/internal/analyzer/tiers_test.go`).
+- No test of evidence expiry or duplicate counting (there was neither).
+- No test of a heartbeat with no scanner state, of a backwards clock inside a session,
+  or of a telemetry gap.
+- No test of attestation age; no test that a missing TPM gives level 0 or 1 through the
+  whole handshake with a P-256 software key labelled as TPM beyond
+  `TestTPMKeyWithoutAttestationGetsTrustLevel1`.
+- No test file for `backend/internal/gateway/sessions.go`, `keys.go`, `ingest.go`.
+- No test that the C header matches the Rust ABI.
+- No migration test that walks every numbered migration from an empty database and from
+  each earlier version (the Oracle and auth migrations have their own).
+
+## 14. Limits that will remain
+
+These follow from running in user mode and are to be documented, not papered over:
+
+- A cheat with the same or higher privilege than the game can lie to, suspend or patch
+  the scanner (CLT-07).
+- A valid signature on telemetry says who sent it, not that it is true (CLT-06).
+- TPM attestation says how a machine booted, not what runs in the game process, and it
+  can be relayed from another machine (ATT-06).
+- Hardware and DMA cheats are outside what any user-mode component can observe
+  (DET-09). Behaviour analysis on the server is the only signal and it is statistical.
+- No rate of false positives is known for real players (DET-06).
