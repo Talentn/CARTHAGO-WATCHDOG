@@ -18,6 +18,7 @@ const (
 	helloReadLimit   = 512 << 10 // Hello with an AK enrollment and EK certificates
 	proveReadLimit   = 4 << 20   // Prove with a TPM quote and the boot event log
 	sessionReadLimit = 128 << 10 // heartbeats
+	gsReadLimit      = 16 << 10  // a game server's Watch or Unwatch of one session id
 
 	maxShortString  = 128
 	maxTPMBlob      = 4 << 10
@@ -121,6 +122,12 @@ func (h *handshakeGate) acquire(ip string) bool {
 	h.total++
 	h.perIP[ip]++
 	return true
+}
+
+func (h *handshakeGate) inProgress() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.total
 }
 
 func (h *handshakeGate) release(ip string) {

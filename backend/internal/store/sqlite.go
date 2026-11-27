@@ -133,6 +133,35 @@ func (s *SQLite) GetSession(ctx context.Context, id string) (*Session, error) {
 	return &x, nil
 }
 
+// ActiveSessions returns every session the database holds as active, for all tenants:
+// what a gateway reads back when it starts (gateway.Manager.Recover).
+func (s *SQLite) ActiveSessions(ctx context.Context) ([]Session, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT session_id, tenant_id, player_hash, device_id, trust_level, attest_flags, kick_reason, created_ms, expires_ms, last_heartbeat_ms, heartbeats
+		FROM sessions WHERE state = ? ORDER BY created_ms`, string(SessionActive))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Session
+	for rows.Next() {
+		x := Session{State: SessionActive}
+		var flags, hb, created, expires, last int64
+		if err := rows.Scan(&x.SessionID, &x.TenantID, &x.PlayerHash, &x.DeviceID, &x.TrustLevel, &flags, &x.KickReason, &created, &expires, &last, &hb); err != nil {
+			return nil, err
+		}
+		x.AttestFlags, x.Heartbeats = uint64(flags), uint64(hb) // #nosec G115 -- both were stored from a uint64 as its bit pattern (PutSession)
+		x.CreatedAt, x.ExpiresAt, x.LastHeartbeat = fromMS(created), fromMS(expires), fromMS(last)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// Ping reports whether the database answers a query: the gateway's readiness check.
+func (s *SQLite) Ping(ctx context.Context) error {
+	var one int
+	return s.db.QueryRowContext(ctx, `SELECT 1`).Scan(&one)
+}
+
 func (s *SQLite) AddAttestation(ctx context.Context, a *Attestation) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO attestations (session_id, device_id, verified_ms, quote_ok, secure_boot, hvci, test_signing, kernel_debug, boot_debug, code_integrity, ranked_policy, failures)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

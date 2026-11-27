@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/analyzer"
+	"carthago/backend/internal/pipeline"
 )
 
 // ingestTimeout bounds how long one batch may wait for the analysis queue before the game
@@ -25,11 +27,18 @@ func (g *Gateway) handleIngest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown server key", http.StatusUnauthorized)
 		return
 	}
+	leave, ok := g.enter(connIngest)
+	if !ok {
+		refuseDraining(w)
+		return
+	}
+	defer leave()
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer ws.CloseNow()
+	defer g.closeOnDrain(ws)()
 	// A match's first batch may carry the map's solid tree (knowledge.MaxTreeBytes).
 	ws.SetReadLimit(4 << 20)
 	ctx := r.Context()
@@ -46,17 +55,24 @@ func (g *Gateway) handleIngest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ack := &pb.IngestAck{MatchId: b.MatchId, BatchSeq: b.BatchSeq}
+		result := "accepted"
 		if err := analyzer.CheckBatch(&b); err != nil {
-			ack.Error = err.Error()
+			ack.Error, result = err.Error(), "invalid"
 		} else {
 			bctx, cancel := context.WithTimeout(ctx, ingestTimeout)
 			accepted, warning, err := g.cfg.Detections.Gameplay(bctx, tenant, &b)
 			cancel()
 			ack.Accepted, ack.Warning = accepted, warning
-			if err != nil {
-				ack.Error = err.Error()
+			switch {
+			case errors.Is(err, pipeline.ErrBusy) || errors.Is(err, context.DeadlineExceeded):
+				ack.Error, result = err.Error(), "busy"
+			case err != nil:
+				ack.Error, result = err.Error(), "error"
+			case !accepted:
+				result = "duplicate"
 			}
 		}
+		g.met.ingest.With(result).Inc()
 		out, err := proto.Marshal(ack)
 		if err != nil {
 			return

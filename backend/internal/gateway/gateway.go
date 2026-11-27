@@ -18,6 +18,7 @@ import (
 	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/attest/ekroots"
 	"carthago/backend/internal/economy"
+	"carthago/backend/internal/metrics"
 	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/reports"
 	"carthago/backend/internal/review"
@@ -98,6 +99,13 @@ type Config struct {
 	// key last answered. Zero means fifteen minutes; negative, without limit.
 	AttestMaxAge time.Duration
 
+	// Metrics is the registry the gateway adds its series to (ops.go). Nil: the gateway
+	// keeps one of its own, reachable through Gateway.Metrics.
+	Metrics *metrics.Registry
+	// ReadyChecks are conditions of readiness besides the gateway's own (the store
+	// answers, the gateway is not stopping).
+	ReadyChecks []ReadyCheck
+
 	Now func() time.Time
 }
 
@@ -171,11 +179,22 @@ type Gateway struct {
 
 	buildMu sync.Mutex
 	builds  map[string]*sdkref.Ref // decoded SDK builds by tenant and build id
+
+	reg  *metrics.Registry
+	met  *gatewayMetrics
+	life lifecycle
 }
 
 func New(cfg Config, keys *Keys, st store.Store, log *slog.Logger) *Gateway {
 	cfg.defaults()
-	return &Gateway{cfg: cfg, keys: keys, store: st, sessions: NewManager(st, log, cfg.Now), log: log, handshakes: newHandshakeGate(cfg.MaxHandshakes, cfg.MaxHandshakesPerIP)}
+	g := &Gateway{cfg: cfg, keys: keys, store: st, sessions: NewManager(st, log, cfg.Now), log: log, handshakes: newHandshakeGate(cfg.MaxHandshakes, cfg.MaxHandshakesPerIP)}
+	g.life.ctx, g.life.cancel = context.WithCancel(context.Background())
+	reg := cfg.Metrics
+	if reg == nil {
+		reg = metrics.New()
+	}
+	g.instrument(reg)
+	return g
 }
 
 func (g *Gateway) Sessions() *Manager { return g.sessions }
@@ -252,6 +271,8 @@ func (g *Gateway) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(g.keys.Public())
 	})
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	// /healthz: the process answers. /readyz: it can take traffic (ops.go).
+	mux.HandleFunc("GET /healthz", handleHealth)
+	mux.HandleFunc("GET /readyz", g.handleReady)
 	return mux
 }

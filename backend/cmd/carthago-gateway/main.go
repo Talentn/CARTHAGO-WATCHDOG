@@ -125,6 +125,7 @@ func main() {
 	scanChallenge := flag.Duration("scan-challenge-every", time.Minute, "how often a client that answers scan challenges is asked for one (0 = never); what comes of them is shown as scan coverage and never counts toward a ban")
 	testNotice := flag.Duration("test-notice-after", 0, "development: send every session a notice of category test this long after its client connected (0 = never)")
 	oracleCfg := oracleFlagSet(flag.CommandLine)
+	ops := opsFlagSet(flag.CommandLine)
 	flag.Parse()
 	if len(tenants) == 0 {
 		tenants["demo"] = demoServerKey
@@ -139,11 +140,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "carthago-gateway:", err)
 		os.Exit(2)
 	}
+	if err := ops.check(); err != nil {
+		fmt.Fprintln(os.Stderr, "carthago-gateway:", err)
+		os.Exit(2)
+	}
+	if err := checkDevCert(*tlsDev, *listen); err != nil {
+		fmt.Fprintln(os.Stderr, "carthago-gateway:", err)
+		os.Exit(2)
+	}
 	level := slog.LevelInfo
 	if *verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	log := newLogger(*ops.logFormat, level, os.Stderr)
 
 	keys, err := gateway.LoadOrCreateKeys(*dataDir)
 	if err != nil {
@@ -183,7 +192,6 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	defer st.Close()
 
 	roots, err := loadEKRoots(*ekRootsDir)
 	if err != nil {
@@ -203,11 +211,10 @@ func main() {
 		log.Error("oracle", "err", err)
 		os.Exit(1)
 	}
-	defer orc.close()
 
 	var gw *gateway.Gateway
 	kick := kickFunc(func(id, reason string) { gw.Sessions().Kick(id, reason) })
-	pcfg := pipeline.Config{AutoKick: *autoKick, Notices: *clientNotices, NoticesOptIn: *clientNoticesStrict, MapPinsRequired: *mapPinsRequired, Observer: orc.observer}
+	pcfg := pipeline.Config{QueueSize: *ops.analysisQueue, AutoKick: *autoKick, Notices: *clientNotices, NoticesOptIn: *clientNoticesStrict, MapPinsRequired: *mapPinsRequired, Observer: orc.observer}
 	pcfg.Rules = analyzer.Defaults()
 	pcfg.Rules.AllowRendererLibrary = *allowRendererLibrary
 	if *mapPins != "" {
@@ -233,7 +240,6 @@ func main() {
 		os.Exit(2)
 	}
 	detections := pipeline.New(pcfg, st, st, kick, log)
-	defer detections.Close()
 	// Strong evidence is put before the ban policy, and the policy decides: off by
 	// default, so that nothing the gateway finds bans anybody until the operator says so.
 	detections.SetBanner(banning)
@@ -267,11 +273,36 @@ func main() {
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())
+	registerQueue(gw.Metrics(), "carthago_pipeline", "Heartbeats and gameplay batches for analysis", detections)
+	if orc.queue != nil {
+		registerQueue(gw.Metrics(), "carthago_oracle", "Scoring events for the Oracle", orc.queue)
+	}
+	// The sessions that were live when the last process stopped get a deadline again
+	// before the first client or game server is answered.
+	grace := *ops.grace
+	if grace == 0 {
+		grace = *hbTimeout
+	}
+	recovered, err := gw.Sessions().Recover(ctx, grace)
+	if err != nil {
+		log.Error("recover sessions", "err", err)
+		os.Exit(1)
+	}
+	if recovered > 0 {
+		log.Info("sessions recovered after a restart: each is kicked for a heartbeat timeout unless it ends otherwise first; its client signs in again", "sessions", recovered, "deadline", grace.String())
+	}
+	srv := newGatewayServer(*listen, gw.Handler(), tlsCfg)
+	proc := &process{log: log, timeout: *ops.shutdownTimeout, gw: gw, timers: banning.Stop, drain: detections.Close,
+		closers: []func(){orc.close, func() { _ = st.Close() }}}
 	// The bans of the shadow pool whose period ended while the gateway was down land now;
 	// those still waiting land when their time comes, also after this restart.
-	go banning.Run(ctx, shadowSweepEvery)
-	srv := &http.Server{Addr: *listen, Handler: gw.Handler(), ReadHeaderTimeout: 10 * time.Second, TLSConfig: tlsCfg}
+	proc.background.Add(2)
 	go func() {
+		defer proc.background.Done()
+		banning.Run(ctx, shadowSweepEvery)
+	}()
+	go func() {
+		defer proc.background.Done()
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
 		for {
@@ -283,33 +314,65 @@ func main() {
 			}
 		}
 	}()
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
+	proc.servers = append(proc.servers, srv)
 	if *dashListen != "" {
-		if err := serveDashboard(ctx, *dashListen, dashKeys, *dashSecure, dashboardHosts(*dashListen, *dashHosts), orc.info, banning, st, log); err != nil {
+		ds, err := serveDashboard(*dashListen, dashKeys, *dashSecure, dashboardHosts(*dashListen, *dashHosts), orc.info, banning, st, log)
+		if err != nil {
 			log.Error("dashboard", "err", err)
 			os.Exit(1)
 		}
+		proc.servers = append(proc.servers, ds)
 	}
+	opsSrv, err := serveOps(*ops.listen, ops.opsToken(), gw, log)
+	if err != nil {
+		log.Error("operations listener", "err", err)
+		os.Exit(1)
+	}
+	proc.servers = append(proc.servers, opsSrv)
 	scheme := "ws"
 	if tlsCfg != nil {
 		scheme = "wss"
 	}
 	log.Info("Carthago Gateway listening", "addr", *listen, "scheme", scheme, "tls_spki_sha256", strings.Join(keys.TLSPins, ","), "store", *storeKind, "public_keys", pubPath,
 		"identity_kid", keys.IdentityKID, "token_kid", keys.TokenKID, "tenants", len(tenants), "hb_interval", *hbInterval, "hb_timeout", *hbTimeout)
-	if tlsCfg != nil {
-		err = srv.ListenAndServeTLS("", "")
-	} else {
-		err = srv.ListenAndServe()
+	// ListenAndServe returns as soon as a shutdown begins, not when it is done: main
+	// waits for the signal here and for the whole of process.stop after it.
+	listenErr := make(chan error, 1)
+	go func() {
+		if tlsCfg != nil {
+			listenErr <- srv.ListenAndServeTLS("", "")
+		} else {
+			listenErr <- srv.ListenAndServe()
+		}
+	}()
+	code := 0
+	select {
+	case err := <-listenErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("listen", "err", err)
+			code = 1
+		}
+	case <-ctx.Done():
+		log.Info("signal received: shutting down", "time_limit", ops.shutdownTimeout.String())
 	}
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Error("listen", "err", err)
-		os.Exit(1)
+	stop()
+	proc.stop()
+	if code != 0 {
+		os.Exit(code)
 	}
+}
+
+// checkDevCert refuses -tls-dev-cert on an address other hosts reach. The certificate is
+// self-signed, lasts ten years and names localhost only: a client that pins its key is
+// safe with it, anything that does not pin (a browser opening a review link, a script, a
+// game server's HTTP client) has nothing to verify and can be given any other
+// certificate by someone in the path. On a public address the gateway needs a
+// certificate a CA issued.
+func checkDevCert(dev bool, listen string) error {
+	if dev && !gateway.IsLoopbackListen(listen) {
+		return fmt.Errorf("refusing -tls-dev-cert on %s: the development certificate is self-signed and for loopback only; give the gateway a certificate with -tls-cert and -tls-key", listen)
+	}
+	return nil
 }
 
 // extraRootsWarning: certificates in -ek-roots-dir are trusted exactly like the bundled
@@ -494,32 +557,27 @@ func banPolicyOf(mode, minTier string, duration time.Duration, autoBan bool) (ba
 	return p, nil
 }
 
-func serveDashboard(ctx context.Context, addr string, keys map[string]string, secure bool, hosts []string, orc *dashboard.OracleInfo, banning *bans.Service, st evidenceStore, log *slog.Logger) error {
+// It returns the server, for the process to shut down in order with the others.
+func serveDashboard(addr string, keys map[string]string, secure bool, hosts []string, orc *dashboard.OracleInfo, banning *bans.Service, st evidenceStore, log *slog.Logger) (*http.Server, error) {
 	if len(keys) == 0 {
 		log.Info("dashboard has no shared demo key: people sign in with accounts; the first admin of a studio is created with: carthago-gateway dashboard-user add-admin")
 	}
 	d, err := dashboard.New(dashboard.Config{Keys: keys, SecureCookie: secure, AllowedHosts: hosts, Oracle: orc, Bans: banning}, st, log)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := dashAuth.configure(d, addr); err != nil {
-		return err
+		return nil, err
 	}
 	dashTLS, err := dashAuth.tlsConfig()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	ds := &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, TLSConfig: dashTLS}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = ds.Shutdown(sctx)
-	}()
+	ds := &http.Server{Addr: addr, Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, TLSConfig: dashTLS}
 	go func() {
 		var err error
 		if dashTLS != nil {
@@ -533,7 +591,7 @@ func serveDashboard(ctx context.Context, addr string, keys map[string]string, se
 			log.Error("dashboard listen", "err", err)
 		}
 	}()
-	return nil
+	return ds, nil
 }
 
 // attestRenewal checks -reattest-every and -attest-max-age and turns them into the
