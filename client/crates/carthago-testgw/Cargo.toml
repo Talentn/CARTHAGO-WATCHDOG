@@ -1,0 +1,16 @@
+[package]
+name = "carthago-testgw"
+description = "A gateway for the client's own tests: the real handshake and session channel, and a script of what goes wrong (drops, refusals, a kick, a lowered trust level). Not a product component and never shipped"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+carthago-crypto = { path = "../carthago-crypto" }
+carthago-proto = { path = "../carthago-proto" }
+ed25519-dalek = "3.0.0"
+hex = "0.4.3"
+prost = "0.14.4"
+sha2 = "0.11.1"
+tungstenite = "0.30.0"

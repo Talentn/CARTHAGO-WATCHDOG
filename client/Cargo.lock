@@ -171,6 +171,7 @@ dependencies = [
  "carthago-proto",
  "carthago-scan",
  "carthago-sched",
+ "carthago-testgw",
  "ed25519-dalek",
  "hex",
  "prost",
@@ -296,6 +297,7 @@ dependencies = [
  "carthago-crypto",
  "carthago-net",
  "carthago-sched",
+ "carthago-testgw",
  "hex",
 ]
 
@@ -311,6 +313,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tungstenite",
+]
+
+[[package]]
+name = "carthago-testgw"
+version = "0.0.1"
+dependencies = [
+ "carthago-crypto",
+ "carthago-proto",
+ "ed25519-dalek",
+ "hex",
+ "prost",
+ "sha2",
  "tungstenite",
 ]
 

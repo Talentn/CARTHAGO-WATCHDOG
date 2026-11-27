@@ -473,6 +473,8 @@ mod win {
             jobs: Some(Box::new(move || {
                 carthago_scan::external::jobs(job_watch, dirs)
             })),
+            // The companion asks for a session again itself when one ends.
+            reconnect: None,
         }) {
             Ok(rt) => rt,
             Err(e) => {
