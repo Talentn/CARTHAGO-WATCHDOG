@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -222,7 +223,9 @@ func (s *Server) decideCommunityCase(w http.ResponseWriter, r *http.Request, v V
 	}
 	s.Audit(r, "community."+decision, "case #"+strconv.FormatInt(id, 10), fmt.Sprintf("%s in match %s, the players' answer: %s (%.0f%% agreement)", c.Suspect, c.MatchID, c.Verdict, c.Agreement*100))
 	s.log.Info("dashboard community case", "tenant", v.Tenant, "id", id, "decision", decision, "by", v.Name, "remote", s.clientAddr(r))
-	http.Redirect(w, r, "/community?ok="+decision, http.StatusSeeOther)
+	// Decide has refused everything but the two decisions by now; the value is escaped
+	// all the same, so that this line does not depend on a check in another package.
+	http.Redirect(w, r, "/community?ok="+url.QueryEscape(decision), http.StatusSeeOther)
 }
 
 func (s *Server) addCalibrationCase(w http.ResponseWriter, r *http.Request, v Viewer) {

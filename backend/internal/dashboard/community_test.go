@@ -173,6 +173,12 @@ func TestCommunityReviewPages(t *testing.T) {
 	if w := f.post(rita, path, "decision", "banned"); w.Code != http.StatusBadRequest {
 		t.Fatalf("a made-up decision: %d", w.Code)
 	}
+	// A posted decision never reaches the address the answer leads to.
+	for _, d := range []string{"confirmed&ok=x", "confirmed\r\nLocation: //other.example", "//other.example", ""} {
+		if w := f.post(rita, path, "decision", d); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+			t.Fatalf("decision %q: %d, Location %q", d, w.Code, w.Header().Get("Location"))
+		}
+	}
 	if c, _ := st.GetReviewCase(ctx, "demo", cases[0].ID); c.Decision != "" {
 		t.Fatalf("a refused decision went through: %+v", c)
 	}
