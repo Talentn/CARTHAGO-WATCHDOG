@@ -129,6 +129,27 @@ A backup holds the gateway's private keys (`identity.key`, `token.key`, `review.
 dashboard's keys): whoever reads it can issue sessions and notices in the gateway's name.
 Store it encrypted and with the same access as the keys themselves.
 
+The audit journal (`audit-journal/` in the data directory, unless `-dashboard-audit-journal`
+puts it elsewhere) is copied with the rest when it is inside the data directory. A journal
+kept elsewhere is not part of the backup, which is the point of keeping it elsewhere: back
+it up where it lives.
+
+What `carthago-gateway dashboard-audit verify -tenant ID -data DIR` says after a restore
+depends on where the journal is. This was tried with a gateway, a backup, two more
+sign-ins and a restore:
+
+- **Journal inside the data directory** (the default). The backup holds the journal as it
+  was, so the restored log and journal agree and the check passes. The entries written
+  after the backup are gone from both, and nothing says so.
+- **Journal elsewhere.** The journal still has the entries written after the backup. Run
+  before the gateway is started again, the check fails with "Entry #N is in the audit
+  journal but not in the database", which is the record of what the restore lost. Then
+  move that journal aside and give the gateway an empty directory: it copies the restored
+  log into the new journal with its next entry, and the check passes again. A gateway
+  started on the old journal appends entries whose numbers the journal already has, and
+  from then on the check fails with "differs from its copy in the audit journal" and
+  cannot tell the restore from tampering (DASH-14).
+
 To restore: stop the gateway, put the backup directory in the data directory's place (or
 start with `-data` pointing at it), start the gateway. Sessions that were live at the
 time of the backup are treated like sessions after a restart. Everything written after
@@ -155,9 +176,11 @@ sessions a person labelled. That is what an appeal or a review asks for. When th
 lifted or has ended for N days, the next run removes them.
 
 Not touched by this: bans, proposals and appeals (the record of a decision), labels,
-review cases, the economy ledger, and the dashboard's accounts and audit log. Gameplay
-batches, match replays, chat findings and player reports have their own shorter periods
-and are pruned as before.
+review cases, the economy ledger, and the dashboard's accounts. The dashboard's audit log
+has a period of its own, `-dashboard-audit-retention`, which removes an entry only once it
+is in the audit journal ([`dashboard-security.md`](dashboard-security.md), "Audit log").
+Gameplay batches, match replays, behaviour findings and player reports have their own shorter
+periods and are pruned as before.
 
 90 days is the shortest period accepted because evidence counts toward a ban for up to 90
 days; removing it sooner would change what the ban policy sees.
@@ -172,5 +195,6 @@ file does not shrink by itself. A backup is written without the free pages.
 
 Pruning works in transactions of 200 sessions, so heartbeats are not held up behind it.
 
-There is no command yet that erases one player on request; see the open findings in the
-security audit.
+There is no command yet that erases one player on request; see OPS-03 in
+[`SECURITY-AUDIT.md`](SECURITY-AUDIT.md) and
+[`PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md).

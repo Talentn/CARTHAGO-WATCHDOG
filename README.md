@@ -217,6 +217,13 @@ windows of one match becomes `information_leak_live` evidence during the match a
 (the dashboard serves HTTPS itself), `-dashboard-secure-cookie` (behind a TLS-terminating
 proxy), `-dashboard-trusted-proxy` (the proxy's address, so sign-in limits and the audit log
 see the real client), `-dashboard-session-ttl` / `-dashboard-idle-timeout` (12 h / 30 min),
+`-dashboard-reauth-window 15m` (a dashboard user who changes something is asked for the
+password again when it was last typed longer ago than this), `-dashboard-max-sessions 5`
+(browsers one account can be signed in on; one more sign-in ends the one idle longest),
+`-dashboard-audit-journal DIR` (the copy of the dashboard audit log kept outside the
+database; `audit-journal` in the data directory by default, `off` keeps none),
+`-dashboard-audit-retention 8760h` (remove audit entries older than this from the database
+once they are in the journal; 0, the default, keeps them all),
 `-hb-interval` / `-hb-timeout`, `-max-handshakes` / `-max-handshakes-per-ip` (raise the
 per-address limit behind a proxy or load balancer, where every player shares one address),
 and `-dashboard-host` (the host names the dashboard answers to). For `wss://`, pass `-tls-cert` / `-tls-key` or
@@ -227,6 +234,17 @@ plaintext on non-loopback addresses, and it does not start there with the demo k
 `-dashboard-tls-cert` and `-dashboard-tls-key`, or `-dashboard-secure-cookie` behind a proxy). `-ek-roots-dir` adds extra EK
 root CAs (for example a development swtpm CA); a TPM certified by such a root reaches trust 2
 and 3 exactly like one certified by a manufacturer, so keep test roots off production gateways.
+
+Running it as a service has its own flags and commands, described in
+[`docs/operations.md`](docs/operations.md): `-ops-listen` and `-ops-token` (metrics and
+health on a second listener, off by default), `-log-format json`, `-shutdown-timeout`,
+`-restart-grace` (how long a session that was live at a restart has to sign in again),
+`-analysis-queue`, `-retention-days` (off by default), `-reports-per-hour`, and the
+subcommands `carthago-gateway backup`, `prune` and `dashboard-audit verify`. A rule can run
+flag-only with `-trial-rules` and be taken off trial with `-promote-rules`
+([`docs/detection-validation.md`](docs/detection-validation.md)). What a deployment still
+needs, and what has and has not been tested, is in
+[`docs/PRODUCTION-READINESS.md`](docs/PRODUCTION-READINESS.md).
 
 To fill the dashboard with synthetic traffic:
 
