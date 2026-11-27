@@ -35,6 +35,18 @@ pub const CARTHAGO_STATE_BANNED: u32 = carthago_core::State::Banned as u32;
 pub const CARTHAGO_STATE_RECONNECTING: u32 = carthago_core::State::Reconnecting as u32;
 pub const CARTHAGO_ERR_INTERNAL: i32 = 99;
 
+/// `CarthagoActivity`.
+pub const CARTHAGO_MENU: u32 = 0;
+pub const CARTHAGO_LOADING: u32 = 1;
+pub const CARTHAGO_IN_MATCH: u32 = 2;
+pub const CARTHAGO_IN_COMBAT: u32 = 3;
+
+/// Levels given to `CarthagoConfig.log`.
+pub const CARTHAGO_LOG_DEBUG: i32 = carthago_core::LOG_DEBUG as i32;
+pub const CARTHAGO_LOG_INFO: i32 = carthago_core::LOG_INFO as i32;
+pub const CARTHAGO_LOG_WARN: i32 = carthago_core::LOG_WARN as i32;
+pub const CARTHAGO_LOG_ERROR: i32 = carthago_core::LOG_ERROR as i32;
+
 pub const CARTHAGO_FLAG_NO_TPM: u32 = 1;
 pub const CARTHAGO_FLAG_NO_MITIGATIONS: u32 = 2;
 pub const CARTHAGO_FLAG_STRICT_MITIGATIONS: u32 = 4;
@@ -505,13 +517,13 @@ pub extern "C" fn carthago_tick() {
     })
 }
 
-/// 0 MENU, 1 LOADING, 2 IN_MATCH, 3 IN_COMBAT.
+/// `CarthagoActivity`; a value this library does not know counts as gameplay.
 #[no_mangle]
 pub extern "C" fn carthago_set_activity(activity: u32) {
     guard((), || {
         let a = match activity {
-            0 => Activity::Menu,
-            1 => Activity::Loading,
+            CARTHAGO_MENU => Activity::Menu,
+            CARTHAGO_LOADING => Activity::Loading,
             _ => Activity::Gameplay,
         };
         if let Some(rt) = runtime() {

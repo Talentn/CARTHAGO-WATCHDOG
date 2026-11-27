@@ -1,0 +1,19 @@
+[package]
+name = "carthago-gameserver"
+description = "carthago_gameserver: the C ABI of the game-server SDK (header: sdk/native/include/carthago_gameserver.h)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "carthago_gameserver"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+carthago-net = { path = "../carthago-net" }
+carthago-crypto = { path = "../carthago-crypto" }
+carthago-server = { path = "../carthago-server" }
+
+[dev-dependencies]
+carthago-testgw = { path = "../carthago-testgw" }
