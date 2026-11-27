@@ -16,8 +16,9 @@
                   level, what the TPM proved, and Windows' signed driver list as the
                   gateway read it;
          cheat    the game loads the marker library itself, a few seconds into the match.
-                  The gateway matches the file's hash, bans the account and this PC's
-                  device key on certain evidence, and the game shows its banned screen;
+                  The gateway matches the file's hash and, because this script starts
+                  it with -ban-policy=enforce -ban-min-tier=strong, bans the account and
+                  this PC's device key for 7 days; the game shows its banned screen;
          again    the banned player starts the game again and is refused at sign-in;
     4. prints PASS or FAIL per check and one RESULT line, then keeps the dashboard up
        until Enter is pressed.
@@ -105,7 +106,10 @@ Note "The file is $marker. It does nothing; only its SHA-256 is on the list."
 
 Step "start the gateway (wss://127.0.0.1:$gatewayPort) and the dashboard ($dashboardUrl)"
 $gwArgs = @("-data", "`"$data`"", "-listen", "127.0.0.1:$gatewayPort", "-dashboard-listen", "127.0.0.1:$dashboardPort",
-    "-tls-dev-cert", "-client-notices", "-hb-interval", "2s", "-hb-timeout", "15s")
+    "-tls-dev-cert", "-client-notices", "-hb-interval", "2s", "-hb-timeout", "15s",
+    # A gateway bans nobody by itself unless its operator says so. This sample says so, on
+    # one strong finding, so that the run shows a ban: it is temporary (7 days).
+    "-ban-policy=enforce", "-ban-min-tier=strong")
 $script:gateway = Start-Process $gatewayExe -ArgumentList $gwArgs -RedirectStandardError $gwLog `
     -RedirectStandardOutput (J $run "gateway.out") -NoNewWindow -PassThru
 $keys = J $data "public-keys.json"

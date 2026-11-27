@@ -193,11 +193,12 @@ title, a skin, currency) and its game server grants it.
 
 If the reward is money or an item and the studio uses the economy ledger
 (`docs/economy-ledger.md`), the grant must be reported like every other change, or the
-ledger will see a balance it cannot explain and ban the reviewer:
+ledger will see a balance it cannot explain and flag the reviewer (and, under a ban
+policy, propose or make a ban):
 
 1. Once, on the Economy page: give the source `review_reward` a limit per hour and per
    day. A source without a limit is unknown to the ledger, and money from an unknown
-   source is certain evidence (`economy_unknown_source`).
+   source is strong evidence (`economy_unknown_source`).
 2. For each new badge, grant the reward in the game and report it, with an event id made
    from the badge so that a repeated call changes nothing:
 

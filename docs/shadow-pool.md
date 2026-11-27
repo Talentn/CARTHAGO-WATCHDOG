@@ -2,22 +2,26 @@
 
 A studio can keep the players it has caught playing with each other, unaware, for a set
 period before the ban takes effect. During that period the gateway keeps collecting what
-they do and what they load. It is off by default: off, a ban on certain evidence is
-immediate, as before.
+they do and what they load. It is off by default: off, a ban the gateway makes takes
+effect at once. The pool only ever holds players the gateway's ban policy bans
+(`docs/enforcement.md`); with the policy off, which is the default, nobody enters it.
 
 ## What it does
 
 - **The period** is a setting of the studio, in hours or days, at most 90 days. An admin
   sets it on the dashboard's Shadow pool page or with
   `carthago-gateway shadow period -tenant ID -hours N` (`-days N`, `-off`).
-- **Entry.** With a period set, evidence that would ban automatically (certain evidence:
-  see `analyzer/tiers.go`, and the impossible values of the economy ledger) puts the
-  player in the pool instead. The entry is the ban itself, on the account and the device
-  key, with its effect put off by the period. A ban a reviewer makes is never put off.
+- **Entry.** With a period set, evidence the ban policy would ban on (strong integrity
+  evidence, see `analyzer/tiers.go`, and the impossible values of the economy ledger, at
+  the tier the policy asks for) puts the player in the pool instead. The entry is the ban
+  itself, on the account and the device key, with its effect put off by the period. Like
+  every ban the gateway makes it has an end, counted from the moment it takes effect. A ban
+  a reviewer makes is never put off.
 - **Other accounts on the PC.** An account that signs in with the device key of a player
   in the pool joins the pool at the handshake, with the same end. It does not have to be
   caught itself.
-- **Collection.** From entry, the player's sessions are labelled "confirmed cheat" with
+- **Collection.** Once the entry rests on corroborated evidence, or a reviewer has
+  confirmed it, the player's sessions are labelled "confirmed cheat" with
   source `shadow` and the entry's reference (the session of the detection, the last 30
   days before it, and every session started in the pool), the files they load count
   toward proposed known cheats, and the money they trade or drop is marked dirty in the

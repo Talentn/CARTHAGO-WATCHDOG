@@ -55,16 +55,22 @@ Rules for reporting:
 
 | Rule | When | Result |
 | --- | --- | --- |
-| `economy_balance_mismatch` | A reported balance is above the ledger by more than the tolerance | Certain: automatic ban |
-| `economy_no_source` | Money received with no source | Certain: automatic ban |
-| `economy_unknown_source` | Money received from a source the studio does not have | Certain: automatic ban |
+| `economy_balance_mismatch` | A reported balance is above the ledger by more than the tolerance | Strong: goes before the ban policy |
+| `economy_no_source` | Money received with no source | Strong: goes before the ban policy |
+| `economy_unknown_source` | Money received from a source the studio does not have | Strong: goes before the ban policy |
 | `economy_over_limit` | Earnings from one source go over the studio's limit per hour or per day | Flag for review, never a ban |
 | `economy_balance_short` | A reported balance is below the ledger: a spend was not reported | Flag for review, never a ban |
 
-Bans go through the normal ban path: the account, and the device key of the player's
-latest session if there is one, with a reference on the Bans page, where a reviewer can
-lift it. With `-auto-ban=false` on the gateway the certain rules flag and mark the money
-and ban nobody. Spending never bans, whatever its source.
+A strong finding is flagged, the money is marked, and the finding is put before the
+gateway's ban policy (`docs/enforcement.md`) together with the player's other evidence. By
+default the policy is off and nobody is banned. Under a policy the ledger counts as one
+mechanism however many findings it made: with the recommended `-ban-min-tier=corroborated`
+it bans or proposes only together with strong evidence from the player's client, and with
+`-ban-min-tier=strong` on its own word. A ban made this way is temporary, covers the
+account and the device key of the player's latest session if there is one, and is on the
+Bans page with a reference, where a reviewer confirms or lifts it. Spending never bans,
+whatever its source. The ledger's findings are flags of the ledger and are passed to the
+decision directly; they are not copied into the evidence table.
 
 The tolerance (default 0) and the limits per source and currency are set on the dashboard's
 Economy page by an admin; the changes are in the audit log.

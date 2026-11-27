@@ -16,7 +16,9 @@ for the missing kernel access in four ways:
 2. **Behavioural and statistical detection** on server-observed gameplay. This doesn't care
    how a cheat is built, so it also catches cheats that never touch the game process.
 3. **Platform attestation from user mode.** TPM-bound device keys plus a TPM quote over the
-   Windows measured-boot log prove Secure Boot, HVCI, no test signing and no kernel debugger.
+   Windows measured-boot log show how the PC was started: Secure Boot, HVCI, no test signing
+   and no kernel debugger at boot. That is a statement about the boot, on PCs that have a
+   TPM, and not proof that the running game process is untouched.
 4. **Integrity scanning on a strict budget.** Client scans run inside a scheduler that
    guarantees the frame never pays for them.
 
@@ -44,7 +46,7 @@ players ranked by risk, and the latest detections with the finding behind each o
 | **Community review** (prototype) | Players of the game review suspicious matches. The game server asks for a short-lived signed link for a player it finds eligible; the page, separate from the dashboard, plays the match with the suspect named "Suspect" and everyone else numbered, and takes one verdict: cheating (aim, sees through walls, other), toxic behaviour or not enough evidence. The gateway picks the case, never a match the reviewer played or a player they reported. Five verdicts close a case; with 70% weighted agreement it goes to the studio's reviewers to confirm or dismiss. Hidden calibration cases and the studio's decisions give each reviewer an accuracy, a weight, levels and badges, which the game server reads to grant rewards. Off by default, and it never bans, kicks, pools or feeds the Oracle. [`docs/community-review.md`](docs/community-review.md) |
 | **Match replay** | When a game server sends positions, the gateway keeps a compact top-down recording of the match (a quarter-second step, capped in size, per studio). The dashboard plays it back with play, pause, scrub and speed, and marks every finding and Oracle flag of the match on the timeline. A studio can register an outline per map (wall lines, or a PNG with the world rectangle it covers) from the dashboard or with `POST /v1/maps`; the replay draws it under the players and, with wall lines, points out shots whose line crosses a wall as an aid for the reviewer. A picture for review; no rule reads it. [`docs/match-replay.md`](docs/match-replay.md). |
 | **Studio dashboard** | Sessions and trust levels, flagged players ranked by severity × confidence, a per-player history and the raw evidence for every verdict. Tenant-isolated and served on its own listener. People sign in with their own account (password, optional or required two-factor code), hold a role (admin, reviewer, read-only), and every sign-in and change lands in an append-only audit log. |
-| **No false-ban defaults** | Behavioural evidence is advisory and goes to review. Automatic kicks can be enabled only for critical client-integrity evidence, and are off by default. |
+| **No false-ban defaults** | The gateway bans nobody by itself unless its operator switches a ban policy on (`-ban-policy`, off by default). Under a policy it proposes a ban to reviewers, or makes a temporary one that a reviewer confirms, extends or lifts; it never bans without an end. Only strong integrity and ledger evidence counts, by default from two independent mechanisms; statistical, behavioural and advisory evidence never does. Reviewer approval, appeals, reversal and an audited admin override: [`docs/enforcement.md`](docs/enforcement.md). Automatic kicks can be enabled only for critical client-integrity evidence, and are off by default. |
 
 ---
 
@@ -244,7 +246,8 @@ powershell -ExecutionPolicy Bypass -File tools\carthago-e2e.ps1 -Plaintext   # w
 
 **Any PC, no game** (`backend/cmd/carthago-demo`): starts a gateway with a demo studio and
 plays one story through the real client protocol, server API, rules, bans and dashboard:
-honest players, a match analysed on the server, automatic bans on certain evidence, a known
+honest players, a match analysed on the server, temporary bans on strong evidence (the demo
+switches the ban policy on, which a gateway does not do by itself), a known
 cheat file matched by hash, a money exploit caught by the ledger, a player held in the shadow
 pool, the Oracle putting the players outside the studio's normal play first, behaviour
 findings, player reports, and players reviewing a suspicious match. It prints a short
@@ -260,7 +263,8 @@ cd backend && go run ./cmd/carthago-demo
 through `carthago_sentinel.h` only. The script builds it with cargo, starts a gateway, and
 runs it three times: an honest player (trust level from the TPM handshake, Windows' signed
 driver list as the gateway read it), the game loading a harmless marker library whose hash
-is on the list of known cheat files (automatic ban, banned screen with the reference), and
+is on the list of known cheat files (a temporary ban, because the script starts the gateway
+with `-ban-policy=enforce -ban-min-tier=strong`; banned screen with the reference), and
 the banned player again (refused at sign-in). `tools/carthago-sample-check.sh` runs the same
 under Wine, where there is no TPM and no driver list.
 
@@ -596,17 +600,25 @@ observer that can be lied to, never as an authority.
   an unknown user gets the same answer as a wrong password.
 
 **What user mode can't see, and the answer.** Kernel, DMA and hardware cheats can hide from
-an in-process scanner. They can't hide their effects on gameplay, so they are caught by the
-server-side behavioural rules, while attestation closes the cheap kernel paths (test
-signing, kernel debugging, HVCI off).
+an in-process scanner, and this product does not detect them directly. What they do may
+show in gameplay, where the server-side rules flag it for a reviewer; a cheat that stays
+inside what a good player does is not flagged. On PCs with a TPM, attestation reports the
+cheap kernel paths at boot (test signing, kernel debugging, HVCI off); it does not see what
+is loaded afterwards.
 
-**False bans.** Statistical evidence is flag-for-review only. The overlay and capture-tool
-allowlist keeps common software from being flagged; it matches file names only, so it is a
-false-positive filter, not a security boundary. Automatic action is opt-in and limited to
-critical integrity evidence, which today means two things: a writable executable region
-that carries a PE header, and a clock that runs at a different rate from the kernel's in two
-consecutive measurement windows. Graphics hooks, injected input, external handles and
-vulnerable drivers never kick.
+**False bans.** Statistical, behavioural and advisory evidence is flag-for-review only and
+is never counted toward a ban. The overlay and capture-tool allowlist keeps common software
+from being flagged; it matches file names only, so it is a false-positive filter, not a
+security boundary. Automatic bans are off by default. When the operator switches a policy
+on, the gateway proposes a ban or makes a temporary one on strong integrity or ledger
+evidence, by default only when two independent mechanisms agree, and a reviewer confirms,
+extends or lifts it; a ban without an end is a person's decision on strong evidence, or an
+admin's override with a written reason. See [`docs/enforcement.md`](docs/enforcement.md).
+No false-positive rate has been measured for the strong rules on real players. Automatic
+kicks are opt-in too and limited to critical integrity evidence, which today means two
+things: a writable executable region that carries a PE header, and a clock that runs at a
+different rate from the kernel's in two consecutive measurement windows. Graphics hooks,
+injected input, external handles and vulnerable drivers never kick.
 
 **Privacy.**
 - The client reports codes, addresses, sizes and module or process *base names*, never

@@ -146,7 +146,12 @@ For trying the product on one PC there is still a shared studio key (studio `dem
   ones.
 - **No certificate helper for the dashboard.** HTTPS needs a certificate you bring, or a
   proxy.
-- **Reviewer actions.** There is one so far: labelling a session (the "Reviewer label" card,
-  see `docs/oracle.md`). It needs the reviewer role, is recorded under the signed-in
-  account's name and is written to the audit log. A read-only account sees labels and the
-  Oracle's results and cannot change them.
+- **Reviewer actions.** Labelling a session (the "Reviewer label" card, see
+  `docs/oracle.md`), and everything about bans (`docs/enforcement.md`): banning for a time
+  or, on strong evidence, without an end; confirming or lifting a ban; approving or
+  rejecting a proposed ban; deciding an appeal. Each needs the reviewer role, is recorded
+  under the signed-in account's name and is written to the audit log. Banning without an
+  end on evidence that is not strong needs the admin role and a written reason, and is
+  audited as `ban.override`. An appeal is decided by somebody other than the person who
+  made or confirmed the ban; an admin may decide any, and the audit log says when the
+  admin was that person. A read-only account sees all of it and cannot change it.

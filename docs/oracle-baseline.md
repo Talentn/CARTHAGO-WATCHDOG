@@ -24,7 +24,7 @@ tenant's score rows only.
   middle in any signal (three standard deviations of a bell curve). The second learns the
   edges from the sessions that are left. The first pass holds while fewer than a quarter of
   the sessions cheat in the same signal.
-- **Never from known cheaters.** A session that carries a finding of the certain tier (the
+- **Never from known cheaters.** A session that carries a finding of the strong tier (the
   engine marks its score row) and every session of a banned player, lifted bans included,
   is scored like any other and never learned from.
 - **Starting baseline.** Below 200 sessions with gameplay a studio has no baseline of its

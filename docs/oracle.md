@@ -485,8 +485,9 @@ it.
 ones (each counted N times) and writes a new bundle with a new id. Point the gateway at it and
 restart.
 
-**Labels from bans.** A ban on certain evidence labels the banned account's recent sessions as
-confirmed cheating, with the ban as the source; lifting the ban removes them. The export
+**Labels from bans.** A ban on corroborated evidence, or on strong evidence that a reviewer has
+made or confirmed, labels the banned account's recent sessions as confirmed cheating, with the
+ban as the source; lifting the ban removes them. The export
 includes them, and `train -labelled` prints how many real labels it used and how many of them
 came from bans. See `docs/learning-from-bans.md`.
 

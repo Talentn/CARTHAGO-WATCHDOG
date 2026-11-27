@@ -54,7 +54,8 @@ step "pwsh is not installed: the same three runs by hand"
 gw="$run/scratch/bin/carthago-gateway"
 data="$run/data"
 "$gw" cheats add -data "$data" -tenant demo -file "$run/target/release/carthago_sample_marker.dll" -name "sample marker (harmless)"
-"$gw" -data "$data" -tls-dev-cert -client-notices -hb-interval 2s -hb-timeout 15s >"$run/gateway.log" 2>&1 &
+# The ban policy is switched on, on one strong finding, as tools/carthago-sample.ps1 does.
+"$gw" -data "$data" -tls-dev-cert -client-notices -hb-interval 2s -hb-timeout 15s -ban-policy=enforce -ban-min-tier=strong >"$run/gateway.log" 2>&1 &
 trap 'kill %1 2>/dev/null || true' EXIT
 for _ in $(seq 50); do [[ -f "$data/public-keys.json" ]] && break; sleep 0.1; done
 key="$(sed -n '/server_identity/,/}/s/.*"public_key": "\(.*\)".*/\1/p' "$data/public-keys.json")"

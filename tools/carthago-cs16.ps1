@@ -138,7 +138,9 @@ param(
     # wallhack is delivered. With this switch such a file is excused when the first
     # recorded start had it.
     [switch]$AllowRendererLibrary,
-    # Automatic bans are on: evidence that is certain (an unsigned renderer library, an
+    # Automatic bans are on in this test (the script starts the gateway with
+    # -ban-policy=enforce -ban-min-tier=strong; a gateway started without them bans nobody by
+    # itself, and its own bans are temporary): strong evidence (an unsigned renderer library, an
     # unsigned DLL injected from outside the game folder, rewritten code of opengl32.dll or
     # client.dll, an image mapped by hand, an unsigned outside program with a handle that
     # writes the game's memory) bans the test player and this PC's device key in the local
@@ -1010,7 +1012,10 @@ $gwArgs = @("-data", "`"$data`"", "-listen", "127.0.0.1:$gatewayPort", "-dashboa
 if ($AlertOnIntegrity) { $gwArgs += "-client-notices-strict" }
 if ($AllowRendererLibrary) { $gwArgs += "-allow-renderer-library" }
 # The staged check starts the game several times in a row; a ban would refuse the later ones.
-if ($NoAutoBan -or $Diagnose) { $gwArgs += "-auto-ban=false" }
+# A gateway bans nobody by itself unless its operator says so. This local test says so, on one
+# strong finding, so that a run shows a ban: it is temporary (7 days), and -Unban lifts it.
+if ($NoAutoBan -or $Diagnose) { $gwArgs += "-ban-policy=off" }
+else { $gwArgs += @("-ban-policy=enforce", "-ban-min-tier=strong") }
 $script:mapDirs = @()
 if ($plugin -and -not $DashboardOnly) {
     $script:mapDirs = @(MapDirs)
@@ -1405,7 +1410,7 @@ if ($AlertOnWallhackScore) {
     else { Note "-AlertOnWallhackScore needs the plugin's match data, which is off in this run: it does nothing." }
 }
 if ($NoAutoBan) { Note "-NoAutoBan: automatic bans are off in this run." }
-else { Note "Automatic bans are on: evidence that is certain bans this test player and this PC's device key (-NoAutoBan turns that off, -Unban lifts a ban)." }
+else { Note "Automatic bans are on for this test (-ban-policy=enforce -ban-min-tier=strong): one strong finding bans this test player and this PC's device key for 7 days (-NoAutoBan turns that off, -Unban lifts a ban). A gateway started without these flags bans nobody by itself." }
 if ($AlertOnIntegrity) { Note "-AlertOnIntegrity: the alert is also raised for what a modified but honest game build shows. Expect alerts on a clean game." }
 $elevated = $false
 try { $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { }

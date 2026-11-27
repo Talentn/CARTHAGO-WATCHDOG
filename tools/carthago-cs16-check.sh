@@ -598,7 +598,7 @@ WRAP
   cp "$run/bin/opengl32.dll" "$game/opengl32.dll"
   banrun ban
   [[ $code == 6 ]] || { cat "$run/integ-ban.log"; fail "a run that ends in a ban should exit with 6, got $code"; }
-  has ban 'Automatic bans are on: evidence that is certain bans this test player'
+  has ban 'Automatic bans are on for this test (-ban-policy=enforce -ban-min-tier=strong): one strong finding bans this test player'
   has ban "$visibility_alert"
   has ban '^BANNED at [0-9:]*: player cs16-local-player and this PC.s device key (a software key: this run had no TPM key) were banned automatically, on rule renderer_replaced. Reference CW-'
   has ban 'The next start shows the BANNED screen and does not start the game'
@@ -606,7 +606,7 @@ WRAP
   grep -q 'msg="handshake refused: banned" .* matched=account' "$(ban_log)" || fail "the banned player's new session was not refused"
   [[ $(grep -c 'msg="enforcement notice"' "$(ban_log)") == 1 ]] || fail "the notice did not go out before the ban"
   ! grep -q 'END MATCH' "$run/integ-ban.log" || fail "a ban closed the game"
-  echo "ok   certain evidence: the alert first, then an automatic ban of the account and the device key; the game is left running"
+  echo "ok   strong evidence under the test's ban policy: the alert first, then a temporary ban of the account and the device key; the game is left running"
   sleep 20
 
   step "bans: the next start is refused with the BANNED screen and the game is not started; so is a new account on this PC"
