@@ -167,7 +167,6 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 		policy = *cfg.BanPolicy
 	}
 	if err := g.Bans.SetPolicy(policy); err != nil {
-		st.Close()
 		return nil, err
 	}
 	detections.SetBanner(g.Bans)
