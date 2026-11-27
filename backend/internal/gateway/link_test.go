@@ -116,8 +116,13 @@ func TestHeartbeatFreshness(t *testing.T) {
 		t.Fatalf("an ordinary heartbeat: %+v", link)
 	}
 	// Made from a state of the session that is minutes old.
-	if link, _ := a.step(5*time.Minute, normal); link.Echo != analyzer.EchoStale || link.EchoAge != 5*time.Minute {
-		t.Fatalf("a heartbeat held back for five minutes: %+v", link)
+	if link, _ := a.step(6*time.Minute, normal); link.Echo != analyzer.EchoStale || link.EchoAge != 6*time.Minute {
+		t.Fatalf("a heartbeat held back for six minutes: %+v", link)
+	}
+	// As long as the session's own heartbeat timeout (five minutes here) allows a client
+	// to be silent, its next heartbeat is not stale for that silence.
+	if link, _ := a.step(5*time.Minute, normal); link.Echo != analyzer.EchoFresh {
+		t.Fatalf("a heartbeat after a silence the timeout allows: %+v", link)
 	}
 	// Just inside the limit.
 	if link, _ := a.step(3*15*time.Second+staleSlack, normal); link.Echo != analyzer.EchoFresh {

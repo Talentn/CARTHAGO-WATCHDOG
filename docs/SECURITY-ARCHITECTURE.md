@@ -55,7 +55,7 @@ and echoes the gateway's timestamp of the latest server message it had read
 | --- | --- | --- |
 | a number that skips ahead | `telemetry_gap` | coverage degraded; the missing heartbeats' content is unknown |
 | a number that is not above the last one | `telemetry_replay` | the heartbeat's counters and clock samples are not used |
-| an echo older than three heartbeat intervals plus 10 s | `telemetry_stale` | the same |
+| an echo older than the heartbeat timeout plus 10 s | `telemetry_stale` | the same |
 | an echo of a timestamp the gateway did not send in this session | `telemetry_stale` | the same |
 | heartbeats it received and did not analyse (rate limit, busy) | `telemetry_dropped` | none; it is the gateway's doing and is shown as such |
 | a client clock that went back | `clock_restarted` | the clock comparison starts again, and the session says so |

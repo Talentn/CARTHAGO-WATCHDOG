@@ -171,7 +171,9 @@ A `Heartbeat` carries, besides the scheduler summary:
   never sent, and one that is sent twice.
 - `echo_server_ts_ms` is the `server_ts_ms` of the latest server message the client had
   read. The gateway accepts it when it lies between the first and the latest timestamp it
-  sent in this session and is at most three heartbeat intervals plus 10 s old.
+  sent in this session and is no older than the heartbeat timeout (or three heartbeat
+  intervals, if that is longer) plus 10 s. A client that was only silent for that long has
+  been ended by the timeout, so what the check finds is a heartbeat held back or sent again.
 - A client that sends neither (an SDK from before these fields) is not held to them.
 
 A gap, a repeat or a stale heartbeat is recorded as evidence of class `health`

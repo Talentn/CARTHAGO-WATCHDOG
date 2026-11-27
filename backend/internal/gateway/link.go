@@ -44,8 +44,10 @@ const (
 	maxTrackedJobs       = 64
 	// maxCachedBuilds bounds the decoded SDK builds the gateway keeps in memory.
 	maxCachedBuilds = 16
-	// staleSlack is added to three heartbeat intervals: older than that, the state a
-	// heartbeat was made from is too old to stand for the present.
+	// staleSlack is added to the longer of three heartbeat intervals and the heartbeat
+	// timeout: older than that, the state a heartbeat was made from is too old to stand
+	// for the present. A client that is merely silent for that long has been ended by the
+	// timeout, so what remains is a heartbeat that was held back or sent again.
 	staleSlack = 10 * time.Second
 )
 
@@ -111,7 +113,7 @@ func (l *linkState) observe(ctx context.Context, sc *sealedConn, hb *pb.Heartbea
 		link.Echo = analyzer.EchoUnknown
 	default:
 		link.Echo, link.EchoAge = analyzer.EchoFresh, now.Sub(time.UnixMilli(int64(echo)))
-		if link.EchoAge > 3*l.interval+staleSlack {
+		if link.EchoAge > max(3*l.interval, l.g.cfg.HeartbeatTimeout)+staleSlack {
 			link.Echo = analyzer.EchoStale
 		}
 	}

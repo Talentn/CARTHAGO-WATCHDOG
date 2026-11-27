@@ -74,7 +74,8 @@ var simJobs = []string{"modules", "memory", "threads", "hooks", "handles"}
 // fill makes hb what an honest client of the current SDK sends: numbered, dated by the
 // latest server message, with the scanner's state and the answers to the gateway's scan
 // challenges. The simulated scanner has no code of its own to check, so it names no SDK
-// build and is asked only for passes of its jobs. Called with p.mu held.
+// build and is asked only for passes of the jobs it reports: its own, or the ones the
+// caller put into the heartbeat. Called with p.mu held.
 func (p *Player) fill(hb *pb.Heartbeat) {
 	if p.Legacy || hb.Seq != 0 {
 		return
@@ -85,27 +86,43 @@ func (p *Player) fill(hb *pb.Heartbeat) {
 	}
 	p.beats++
 	hb.Seq, hb.EchoServerTsMs = p.beats, p.serverTS
-	for _, j := range simJobs {
-		p.runs[j]++
+	if len(hb.Coverage) == 0 {
+		for _, j := range simJobs {
+			p.runs[j]++
+			hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: p.runs[j]})
+		}
+	} else {
+		// The caller supplies its own jobs and counts. A pass count never goes back, so
+		// one that a challenge brought forward stays until the caller's count passes it.
+		for _, c := range hb.Coverage {
+			if c.RunsCompleted < p.runs[c.Job] {
+				c.RunsCompleted = p.runs[c.Job]
+			} else {
+				p.runs[c.Job] = c.RunsCompleted
+			}
+		}
 	}
 	for _, c := range p.challenge {
 		a := &pb.ScanAnswer{Id: c.Id, Status: uint32(pb.ScanAnswerStatus_SCAN_ANSWER_STATUS_UNSUPPORTED)}
-		if _, ok := p.runs[c.Job]; ok && pb.ScanChallengeKind(c.Kind) == pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_RUN_JOB {
-			p.runs[c.Job]++
-			a.Status, a.RunsCompleted = uint32(pb.ScanAnswerStatus_SCAN_ANSWER_STATUS_OK), p.runs[c.Job]
-			a.Digest = sdkref.RunJobAnswer(c.Nonce, c.Id, c.Job, a.RunsCompleted)
+		if pb.ScanChallengeKind(c.Kind) == pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_RUN_JOB {
+			for _, job := range hb.Coverage {
+				if job.Job != c.Job {
+					continue
+				}
+				// The pass the gateway asked for.
+				job.RunsCompleted++
+				p.runs[c.Job] = job.RunsCompleted
+				a.Status, a.RunsCompleted = uint32(pb.ScanAnswerStatus_SCAN_ANSWER_STATUS_OK), job.RunsCompleted
+				a.Digest = sdkref.RunJobAnswer(c.Nonce, c.Id, c.Job, a.RunsCompleted)
+				break
+			}
 		}
 		hb.Answers = append(hb.Answers, a)
 	}
 	p.challenge = nil
 	if hb.Scanner == nil {
-		hb.Scanner = &pb.ScannerStatus{State: uint32(pb.ScannerState_SCANNER_STATE_RUNNING), Jobs: uint32(len(simJobs)), AnswersChallenges: true,
+		hb.Scanner = &pb.ScannerStatus{State: uint32(pb.ScannerState_SCANNER_STATE_RUNNING), Jobs: uint32(len(hb.Coverage)), AnswersChallenges: true,
 			WorkerTicks: 1 + uint64(time.Since(p.started)/(50*time.Millisecond)) + p.beats}
-	}
-	if len(hb.Coverage) == 0 {
-		for _, j := range simJobs {
-			hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: p.runs[j]})
-		}
 	}
 }
 
