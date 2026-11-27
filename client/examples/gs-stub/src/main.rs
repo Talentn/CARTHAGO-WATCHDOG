@@ -217,11 +217,21 @@ fn handle_player(conn: TcpStream, v: &Verifier, kick: &KickListener, players: &P
     };
     let mut lines = BufReader::new(conn).lines();
     let Some(Ok(line)) = lines.next() else { return };
-    let Some(token) = line.strip_prefix("TOKEN ") else {
+    let Some(rest) = line.strip_prefix("TOKEN ") else {
         let _ = writeln!(out, "REJECT malformed");
         return;
     };
-    let claims = match v.verify(token) {
+    // "TOKEN <token> <player>": the account this connection signed in as, which a real
+    // game server knows from its own login. With it the token is accepted only for that
+    // player. Without it (an older client of this stub) the token alone decides, and a
+    // token passed to somebody else would be admitted.
+    let mut fields = rest.split_whitespace();
+    let token = fields.next().unwrap_or_default();
+    let verified = match fields.next() {
+        Some(player) => v.verify_for_player(token, player),
+        None => v.verify(token),
+    };
+    let claims = match verified {
         Ok(c) => c,
         Err(e) => {
             println!("[gs] {peer}: REJECT {} ({e})", e.class());

@@ -72,6 +72,8 @@ pub enum VerifyError {
     WrongTenant { got: String, want: String },
     #[error("trust level {got} below the required {need}")]
     TrustTooLow { got: u32, need: u32 },
+    #[error("token was issued to another player")]
+    WrongPlayer,
 }
 
 impl VerifyError {
@@ -82,6 +84,7 @@ impl VerifyError {
             Self::WrongIssuer(_) => "wrong_issuer",
             Self::WrongTenant { .. } => "wrong_tenant",
             Self::TrustTooLow { .. } => "trust_too_low",
+            Self::WrongPlayer => "wrong_player",
         }
     }
 }
@@ -115,8 +118,36 @@ impl Verifier {
         self
     }
 
+    /// Verifies a token without saying whose it should be. A valid token says that the
+    /// gateway opened a session for the player named in it, not that the connection
+    /// presenting it is that player: a token handed to somebody else passes here. A game
+    /// server knows which account is connecting and should use
+    /// [`Verifier::verify_for_player`].
     pub fn verify(&self, token: &str) -> Result<Claims, VerifyError> {
         self.verify_at(token, now_unix())
+    }
+
+    /// Verifies a token and that it was issued to `player_hash`: the same value the game
+    /// client gave the SDK when it asked for the session (the studio's hash of the account
+    /// the game server has authenticated on this connection). A token another account
+    /// obtained is refused as `wrong_player`.
+    pub fn verify_for_player(&self, token: &str, player_hash: &str) -> Result<Claims, VerifyError> {
+        self.verify_for_player_at(token, player_hash, now_unix())
+    }
+
+    pub fn verify_for_player_at(
+        &self,
+        token: &str,
+        player_hash: &str,
+        now_unix: i64,
+    ) -> Result<Claims, VerifyError> {
+        let c = self.verify_at(token, now_unix)?;
+        // An empty name binds nothing; it is refused so that a caller that lost the
+        // account's name cannot fall back to accepting anybody.
+        if player_hash.is_empty() || c.player_hash != player_hash {
+            return Err(VerifyError::WrongPlayer);
+        }
+        Ok(c)
     }
 
     pub fn verify_at(&self, token: &str, now_unix: i64) -> Result<Claims, VerifyError> {
@@ -213,6 +244,49 @@ mod tests {
                 .unwrap_err()
                 .class(),
             "unknown_key"
+        );
+    }
+
+    /// A token is good for the player it was issued to and for nobody else, however valid
+    /// it is otherwise.
+    #[test]
+    fn binds_the_token_to_the_player() {
+        let (sk, v) = setup();
+        let tok = sign_token(&sk, &claims("demo", 2));
+        assert_eq!(
+            v.verify_for_player_at(&tok, "p", NOW).unwrap().player_hash,
+            "p"
+        );
+        for other in ["q", "P", "p ", ""] {
+            assert_eq!(
+                v.verify_for_player_at(&tok, other, NOW)
+                    .unwrap_err()
+                    .class(),
+                "wrong_player",
+                "accepted for {other:?}"
+            );
+        }
+        // The other checks come first and still apply.
+        assert_eq!(
+            v.verify_for_player_at(&tok, "p", NOW + 900 + 31)
+                .unwrap_err()
+                .class(),
+            "expired"
+        );
+        assert_eq!(
+            v.verify_for_player_at(&sign_token(&sk, &claims("other", 2)), "p", NOW)
+                .unwrap_err()
+                .class(),
+            "wrong_tenant"
+        );
+        // A token issued without a player name cannot be bound to one.
+        let mut anon = claims("demo", 2);
+        anon.player_hash = String::new();
+        assert_eq!(
+            v.verify_for_player_at(&sign_token(&sk, &anon), "", NOW)
+                .unwrap_err()
+                .class(),
+            "wrong_player"
         );
     }
 

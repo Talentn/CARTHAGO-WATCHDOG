@@ -180,7 +180,9 @@ int main(int argc, char** argv) {
         carthago_shutdown();
         return 1;
     }
-    std::string hello = "TOKEN " + token + "\n", reply;
+    // The account this connection signs in as goes with the token: the game server
+    // accepts the token only for the player it was issued to.
+    std::string hello = "TOKEN " + token + " " + player + "\n", reply;
     send(s, hello.data(), (int)hello.size(), 0);
     if (!read_line(s, reply) || reply.rfind("OK ", 0) != 0) {
         std::printf("[game] game server rejected us: %s\n", reply.c_str());
