@@ -107,7 +107,7 @@ func main() {
 			Honest []validate.HonestResult `json:"honest"`
 			Cheats []validate.CheatResult  `json:"cheats"`
 		}{*seed, honest, cheats}, "", "  ")
-		if err := os.WriteFile(*jsonOut, append(b, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(*jsonOut, append(b, '\n'), 0o600); err != nil {
 			fmt.Fprintln(os.Stderr, "carthago-validate:", err)
 			os.Exit(1)
 		}

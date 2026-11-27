@@ -267,7 +267,7 @@ func (s Scenario) honest(r *rng, slot uint32) person {
 			p.pressCV = r.between(0.06, 0.16) // a very even hand
 		}
 	}
-	p.epochUs = uint64(r.intn(1 << 40))
+	p.epochUs = r.next() % (1 << 40)
 	return p
 }
 

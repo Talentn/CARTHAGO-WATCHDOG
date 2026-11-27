@@ -23,7 +23,7 @@ type Baseline struct {
 	// by a difference, so they are compared on a logarithmic scale.
 	reaction map[int]*reactionRing
 	// headshots: per weapon and tier, hits and headshots.
-	headshots map[weaponTier]*[2]uint64
+	headshots map[weaponTier]*[2]int
 }
 
 type reactionRing struct {
@@ -49,7 +49,7 @@ const (
 )
 
 func NewBaseline() *Baseline {
-	return &Baseline{reaction: map[int]*reactionRing{}, headshots: map[weaponTier]*[2]uint64{}}
+	return &Baseline{reaction: map[int]*reactionRing{}, headshots: map[weaponTier]*[2]int{}}
 }
 
 // SkillTier puts a rating into a band 500 wide; 0 is "no rating".
@@ -90,10 +90,10 @@ func (b *Baseline) addHits(weapon string, tier int, hits, headshots int) {
 		if len(b.headshots) >= baselineWeapons {
 			return
 		}
-		c = &[2]uint64{}
+		c = &[2]int{}
 		b.headshots[k] = c
 	}
-	c[0], c[1] = c[0]+uint64(hits), c[1]+uint64(headshots)
+	c[0], c[1] = c[0]+hits, c[1]+headshots
 	if c[0] > baselineHitsCap {
 		c[0], c[1] = c[0]/2, c[1]/2
 	}
@@ -130,14 +130,14 @@ func (b *Baseline) headshotRate(weapon string, tier int, min int) (rate float64,
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	c := b.headshots[weaponTier{weapon, tier}]
-	if c == nil || c[0] < uint64(min) || c[0] == 0 {
+	if c == nil || c[0] < min || c[0] == 0 {
 		return 0, false
 	}
 	return float64(c[1]) / float64(c[0]), true
 }
 
 // Size reports what the baseline holds: players with a reaction time, and hits.
-func (b *Baseline) Size() (players int, hits uint64) {
+func (b *Baseline) Size() (players, hits int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, r := range b.reaction {
