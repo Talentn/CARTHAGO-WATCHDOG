@@ -89,14 +89,14 @@ the source.
 | CLT-10 | Medium | The software device key is a plain file | Phase 4 | open |
 | CLT-11 | Low | The heartbeat rate limiter discards findings | Phase 4 | partly 61e96a0 (the dropped heartbeats are counted and shown; their findings are still lost) |
 | CLT-12 | Medium | The kick channel fails open | Phase 5 | open |
-| ATT-01 | High | Attestation never expires in a session; the token does not date it | Phase 2 | open |
-| ATT-02 | Medium | Trust levels do not say what they do not prove | Phase 2 | open |
+| ATT-01 | High | Attestation never expires in a session; the token does not date it | Phase 2 | fixed 481e966, 08264c4 (the device key signs a fresh nonce every 5 minutes; without a valid answer for 15 the session is at level 1; the token carries `attested_at`). The boot measurements are not quoted again (ATT-09). The signing code in the Windows client was not run |
+| ATT-02 | Medium | Trust levels do not say what they do not prove | Phase 2 | fixed d6dff5d (table with a "does not show" column in `docs/SECURITY-ARCHITECTURE.md`; the dashboard texts say it too) |
 | ATT-03 | Medium | No reference values for firmware PCRs | Phase 5 | open |
 | ATT-04 | Medium | No EK revocation check; TPM firmware version unused | Phase 5 | open |
-| ATT-05 | Low | A new AK replaces the stored one before the device key is certified by it | Phase 2 | open |
-| ATT-06 | Info | Attestation can be relayed from another machine (user-mode limit) | Phase 2 (documented) | open |
+| ATT-05 | Low | A new AK replaces the stored one before the device key is certified by it | Phase 2 | fixed 08264c4; no automated test, it needs a solved EK challenge from a TPM or a simulator |
+| ATT-06 | Info | Attestation can be relayed from another machine (user-mode limit) | Phase 2 (documented) | documented d6dff5d; the limit stays. Renewal keeps the attested PC in the loop for the whole session and nothing more |
 | ATT-07 | Low | The spike's HTTP verifier keeps enrollments without bound | Phase 4 | open |
-| ATT-08 | Low | Trust level 1 is a claim, and reads like a grade | Phase 2 (documented) | open |
+| ATT-08 | Low | Trust level 1 is a claim, and reads like a grade | Phase 2 (documented) | documented d6dff5d (level 1 is described as a claim in the documents and on the dashboard; its number is unchanged) |
 | DOC-01 | Critical | README: "No false-ban defaults", "automatic action is opt-in" | Phase 2 | fixed 8656ab0 |
 | DOC-02 | High | README names the wrong evidence as what acts automatically | Phase 2 | fixed 8656ab0 |
 | DOC-03 | High | README says hardware and DMA cheats "are caught" | Phase 2 | fixed 8656ab0 |
@@ -105,7 +105,7 @@ the source.
 | DOC-06 | Low | `dashboard-security.md`: "every form carries a token" | Phase 4 | open |
 | DOC-07 | Low | `proto/README.md` says the gateway checks the client timestamp | Phase 2 | fixed 4b60c1d |
 | DOC-08 | Low | Stale comments: dashboard "read-only", store "Postgres follows", session "obfuscated" key | Phase 4 | open |
-| DOC-09 | Medium | README: attestation "proves" boot state, with no word on what it leaves unproven | Phase 2 | partly 8656ab0 (README; the trust-level table is set 3) |
+| DOC-09 | Medium | README: attestation "proves" boot state, with no word on what it leaves unproven | Phase 2 | fixed 8656ab0, d6dff5d |
 | DET-01 | High | Time-to-damage baseline is the same lobby | Phase 3 | open |
 | DET-02 | Medium | Headshot rule: repeated testing, crude MMR curve, no weapon or mode | Phase 3 | open |
 | DET-03 | Medium | Snap rule: no sensitivity, FOV, device or high-tick normalisation | Phase 3 | open |
@@ -155,11 +155,13 @@ the source.
 | OPS-02 | Medium | Player identifiers in logs, with no retention guidance | Phase 5 | open |
 | OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | open |
 | OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | open |
-| CLT-13 | Medium | The process hardening a game can switch on itself is unfinished | Phase 2, set 3 if it fits | open |
-| CI-04 | Medium | gosec reports 301 findings (334 at checkpoint 2); the job is red until they are triaged | Phase 4 | open |
+| CLT-13 | Medium | The process hardening a game can switch on itself is unfinished | Phase 4 | open: it did not fit set 3. Every part is Windows-only and needs tests per title (overlays, input methods, engines with a JIT), none of which could be run here |
+| CI-04 | Medium | gosec reports 301 findings (334 at checkpoint 2, 335 at checkpoint 3); the job is red until they are triaged | Phase 4 | open |
 | CLT-14 | Low | Scan challenges are authenticated by the session channel only; the kinds a client answers are fixed in the SDK, not a signed list | Phase 4 | open |
 | CLT-15 | Medium | Scan challenges cover the SDK's own module only, not the game's code; no honey values; the companion does not check the SDK from outside | Phase 4 | open |
 | CLT-16 | Medium | The limits of the health signals (staleness, challenge deadlines, stall time) are chosen, not measured on real PCs | Phase 3 | open |
+| ATT-09 | Medium | Renewal proves the TPM-held key is at hand, not the boot state: PCRs are quoted at the handshake only, and a client from before the request falls to level 1 after 15 minutes | Phase 5 | open |
+| ATT-10 | Low | Nothing on the gateway acts on a trust level that dropped (queues and bans do not read it), and the client is told only by its new token: the SDK's own status calls keep the handshake's level and flags | Phase 4 | open |
 | CI-05 | Low | Documents and plans assume Microsoft's signing service, which does not accept Tunisia | Phase 5 | open |
 
 ## 4. Documents against code
@@ -515,6 +517,47 @@ grace period.
 
 ## 7. Attestation (brief, section 3)
 
+**Status after checkpoint 3 (`d6dff5d`).** ATT-01, ATT-02 and ATT-05 are closed, ATT-06
+and ATT-08 are documented. How it works now is in `docs/SECURITY-ARCHITECTURE.md` ("Trust
+levels", "Expiry and renewal") and `proto/README.md` ("Renewal during the session"). In
+short:
+
+- Every five minutes (`-reattest-every`) the gateway sends a session with a TPM device key
+  a fresh 32-byte nonce. The device key signs a digest of the session id and the nonce.
+  One nonce is open at a time, it is used once, it has a deadline, and an answer to a
+  nonce that is not open is not looked at.
+- The token carries `attested_at`. When no valid answer has come for fifteen minutes
+  (`-attest-max-age`), or an answer's signature is not the device key's, the session gets
+  the flag `attestation_expired`, which caps it at level 1, a new token at once, a new
+  state on the dashboard and a `TrustUpdate` to the game servers watching it. A later
+  valid answer restores the level the same way. A game server can set its own limit
+  (`Verifier::with_max_attestation_age`).
+- A PC without a TPM is at level 0 as before and is never asked. A TPM that cannot sign
+  says so and is asked again after a pause. Neither fails the session.
+- The lapse is evidence of class `health` at tier advisory (`attestation_expired`,
+  `reattest_failed`): no risk, no kick, no ban, proven by
+  `TestScannerHealthNeverReachesEnforcement` and `TestHealthRulesAreAdviceInTheTable`.
+- A newly enrolled AK is written to the device row only once it has certified the device
+  key (ATT-05).
+
+What it does not do, and what stays open:
+
+- ATT-09: the renewal is a signature by the TPM-held key, not a new quote. The boot
+  measurements are from the handshake; they describe the boot, and a reboot ends the
+  session, but nothing later in the session is measured. A client built before the
+  request does not answer and is at level 1 after fifteen minutes.
+- ATT-06: the request can be forwarded to a clean PC with a TPM, which has to stay online
+  for the whole session. Nothing in user mode prevents that.
+- ATT-10: nothing on the gateway acts on a level that dropped. The studio sees it on the
+  dashboard and the game server is told; queues and bans do not read it. The client gets
+  the new token, but the level and flags the SDK reports to the game are still those of
+  the handshake.
+- ATT-03, ATT-04, ATT-07 are unchanged.
+- The five and fifteen minutes are chosen, not measured: how long a TPM signature takes
+  under load on real PCs is unknown here (CLT-16 applies to these limits as well).
+- No trust level says that a player is not cheating, and attestation does not show that a
+  running user-mode process is uncompromised.
+
 What is sound: the quote and the device-key certification are bound to
 `SHA-256("carthago/v1/quote" || transcript)`, and the transcript covers a fresh 32-byte
 server nonce and the session id, so evidence from another handshake does not verify
@@ -827,7 +870,18 @@ erase a player.
   test of the code digest against a module loaded by the Windows loader.
 - No test of attestation age; no test that a missing TPM gives level 0 or 1 through the
   whole handshake with a P-256 software key labelled as TPM beyond
-  `TestTPMKeyWithoutAttestationGetsTrustLevel1`.
+  `TestTPMKeyWithoutAttestationGetsTrustLevel1`. *Added at checkpoint 3:*
+  `TestReattestKeepsAnAnsweringSessionAtItsLevel`,
+  `TestReattestExpiresWithoutAnAnswerAndRecovers`,
+  `TestReattestRefusesWhatIsNotTheDeviceKeysAnswer` (a replayed, foreign, late or wrongly
+  signed answer), `TestReattestPausesAfterARefusal`, `TestReattestByKindOfKey` (a software
+  key is never asked and stays at 0; a TPM key without attestation stays at 1),
+  `TestReattestOverTheWire` (token, stored session, game-server channel and evidence),
+  `TestReattestAnswerLimits`, `TestAttestRenewalFlags`,
+  `TestSessionPageShowsAttestationRenewal`; in Rust `attestation_age_and_expiry` and the
+  `reattest_digest` vector.
+- Still missing: a test of the AK binding (ATT-05) and of the whole TPM path, which need a
+  TPM or a simulator; any run of the Windows client's signing with a TPM key.
 - No test file for `backend/internal/gateway/sessions.go`, `keys.go`, `ingest.go`.
 - No test that the C header matches the Rust ABI.
 - No migration test that walks every numbered migration from an empty database and from
@@ -975,3 +1029,54 @@ The full race run was not repeated after `b1e400f`; that commit changes one comp
 - The coverage block of the session page in a browser. It is tested over HTTP.
 - No measurement of how often the health signals fire for honest players on real PCs
   (CLT-16).
+
+### Checkpoint 3: attestation (`d6dff5d`)
+
+**Commits.** `481e966` the wire messages, the digest, the token claim and the flag, in Go
+and Rust with their vectors, and the client's answer; `08264c4` the gateway's renewal, the
+expiry, the health rules, the dashboard, the flags of the command line, and ATT-05;
+`d6dff5d` documents.
+
+**Fixed.** ATT-01, ATT-02, ATT-05 (without a test), DOC-09; ATT-06 and ATT-08 documented.
+New and open: ATT-09, ATT-10. CLT-13 (process hardening by the game) did not fit and is
+open for phase 4. See the index and the status paragraph of section 7.
+
+**Run on Linux x86-64, Go 1.27.4, Rust 1.100.0, at `d6dff5d`:**
+
+| Command | Result |
+| --- | --- |
+| `gofmt -l .`, `go mod verify`, `go vet ./...`, `go build ./...` | clean |
+| `go test -count=1 ./...` | 29 packages pass, none fails; 544 tests and subtests pass, 1 skipped, 0 fail |
+| `go test -race -count=1 -timeout 30m ./...` | 29 packages pass, no data race reported, 10 min 15 s |
+| `govulncheck ./...` | no vulnerability in code that is called |
+| `gosec -exclude-generated ./...` | **fails**: 335 findings (CI-04). The one new finding is the conversion of the request's deadline to milliseconds in `internal/gateway/reattest.go` (G115); the deadline is one minute or three heartbeat intervals. Not judged a defect |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy` with the Linux exclusions, and for `--target x86_64-pc-windows-gnu`, `-D warnings` | clean |
+| `cargo test --workspace --locked` with the Linux exclusions | 114 pass, 0 fail |
+| `cargo audit` | no advisory |
+| golden vectors regenerated, `git diff --exit-code` | no change |
+| Go and Rust vector tests, with the renewal digest and the token with `attested_at` on both sides | pass |
+| 5 migration tests, 4 restart tests | pass |
+| `tools/carthago-e2e.sh` | PASS |
+| `tools/carthago-oracle-check.sh` | PASS |
+| `carthago-cs16-bridge` built, `TestCSMatchesThroughTheBridge` | pass |
+| `carthago-demo -exit` | `RESULT: PASS, 10 of 10 chapters as expected, 17 of 17 dashboard pages show data` |
+| `carthago-econ-sim -exit` | `RESULT: 4 of 4 scenarios passed` |
+| `carthago-shadow-sim -exit` | `RESULT: 5 of 5 scenes passed` |
+
+**Not run.**
+
+- The client's answer to a renewal request (`carthago-core`, Windows-only): type-checked
+  and linted for `x86_64-pc-windows-gnu` and nothing more. The gateway's tests answer with
+  a P-256 key in software, which the gateway cannot tell from a TPM key by its type or
+  its signature. No renewal has been made by a physical TPM, so how long it takes and how
+  it behaves while the TPM is busy are not known.
+- The change to the AK binding (ATT-05) has no test: reaching it needs a solved EK
+  challenge, which needs a TPM or a simulator.
+- The workflows on GitHub Actions, the PowerShell scripts, the scripts that need Wine,
+  the dashboard in a browser: as at checkpoints 1 and 2.
+
+**Open after phase 2.** Everything marked open in the index. Of what phase 2 touched:
+CLT-13 (process hardening), CLT-14 to CLT-16, the rest of CLT-01 and CLT-11, CLT-08,
+CLT-10, CLT-12, ATT-03, ATT-04, ATT-07, ATT-09, ATT-10, ENF-11 (documented, unchanged),
+ENF-12, and the gosec findings (CI-04).
