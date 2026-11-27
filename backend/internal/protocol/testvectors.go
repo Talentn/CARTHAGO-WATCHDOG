@@ -252,7 +252,7 @@ var deterministic = proto.MarshalOptions{Deterministic: true}
 
 func BuildHandshakeVectors() (*HandshakeVectors, error) {
 	v := &HandshakeVectors{
-		Description: "Hello/Challenge/Prove. Encode hello and challenge_body from their fields and compare bytes; recompute every derived value from the secrets.",
+		Description:     "Hello/Challenge/Prove. Encode hello and challenge_body from their fields and compare bytes; recompute every derived value from the secrets.",
 		ClientEphSecret: seed("client ephemeral"), ServerEphSecret: seed("server ephemeral"),
 		ServerIdentitySeed: seed("server identity"), DeviceSeed: seed("device key ed25519"),
 	}
