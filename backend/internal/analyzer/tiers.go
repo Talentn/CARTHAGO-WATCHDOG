@@ -79,6 +79,12 @@ const (
 	// ClassHealth: whether the scanner and its telemetry are working. A scanner that is
 	// unavailable is not evidence that its player cheats.
 	ClassHealth Class = "health"
+	// ClassTrial: evidence that is recorded flag-only. Either its rule is on trial
+	// (Config.Trial), or the rule has not been validated for this kind of player
+	// (Evidence.Trial). The row is written with what the rule found so that the rule can be
+	// compared with the others before it counts; it adds nothing to risk, raises no
+	// notice, never kicks and is never read by a ban decision.
+	ClassTrial Class = "trial"
 )
 
 // Enforceable reports whether evidence of this class can count toward a ban that the
@@ -89,7 +95,7 @@ func (c Class) Enforceable() bool { return c == ClassIntegrity || c == ClassLedg
 // Risk reports whether evidence of this class adds to a player's risk on the dashboard.
 // Advice and the scanner's health do not: they are shown, and they say nothing about
 // whether the player cheats.
-func (c Class) Risk() bool { return c != ClassAdvisory && c != ClassHealth }
+func (c Class) Risk() bool { return c != ClassAdvisory && c != ClassHealth && c != ClassTrial }
 
 // Lifetime is how long evidence of this class counts after it was observed. After that
 // the row is history: it is shown, and it adds nothing to risk or to a decision.
@@ -97,7 +103,7 @@ func (c Class) Lifetime() time.Duration {
 	switch c {
 	case ClassHealth:
 		return 7 * 24 * time.Hour
-	case ClassStatistical, ClassBehavioural, ClassAdvisory:
+	case ClassStatistical, ClassBehavioural, ClassAdvisory, ClassTrial:
 		return 30 * 24 * time.Hour
 	}
 	return 90 * 24 * time.Hour
@@ -230,6 +236,29 @@ var StatisticalRules = []string{
 	"macro_interval", "command_rate", "injected_input", "oracle_score", "oracle_opinion", "economy_over_limit",
 }
 
+// TrialByDefault are the rules that run flag-only until an operator promotes them
+// (Config.Trial, the gateway's -promote-rules). A rule that is new goes here first: it is
+// recorded and compared before it adds to anybody's risk. The test of this package holds
+// the list of rules that existed before the trial mode did; a rule that is in neither
+// fails it.
+var TrialByDefault = map[string]bool{}
+
+// Triable reports whether a rule can be put on trial: it is a rule of the table whose
+// evidence the pipeline writes. The economy ledger, the driver list read at the handshake
+// and the Oracle write their own rows and do not consult the trial list, so naming one of
+// their rules would silently do nothing.
+func Triable(rule string) bool {
+	info, ok := ruleTable[rule]
+	if !ok || info.Class == ClassLedger || info.Class == ClassAdvisory {
+		return false
+	}
+	switch rule {
+	case "driver_vulnerable", "driver_unsigned", "driver_test_signing", "economy_over_limit":
+		return false
+	}
+	return true
+}
+
 // Rules lists every rule of the table.
 func Rules() []string {
 	out := make([]string, 0, len(ruleTable))
@@ -259,12 +288,16 @@ func TierOf(rule string) Tier { return InfoOf(rule).Tier }
 // nobody.
 func (e Evidence) Strong() bool {
 	return TierOf(e.Rule) == TierStrong && e.Integrity && e.Severity >= SeverityHigh &&
-		e.Notice != pb.EnforcementCategory_ENFORCEMENT_CATEGORY_UNSPECIFIED && !e.NoticeOptIn && !e.engineCode
+		e.Notice != pb.EnforcementCategory_ENFORCEMENT_CATEGORY_UNSPECIFIED && !e.NoticeOptIn && !e.engineCode && e.Trial == ""
 }
 
 // Tier is the tier of this one piece of evidence: strong when Strong says so, otherwise
-// what the rule's row in the table allows, and never above suspicious then.
+// what the rule's row in the table allows, and never above suspicious then. Flag-only
+// evidence is advisory whatever its rule.
 func (e Evidence) Tier() Tier {
+	if e.Trial != "" {
+		return TierAdvisory
+	}
 	if e.Strong() {
 		return TierStrong
 	}

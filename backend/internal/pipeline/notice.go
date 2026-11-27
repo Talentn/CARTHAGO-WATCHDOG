@@ -108,7 +108,8 @@ func legacyClientNotice(e analyzer.Evidence, f *pb.Finding) (pb.EnforcementCateg
 	return cat, noticeSeverity(e.Severity), true
 }
 
-// gameplayNotice decides for one slot of a match from the rules reported for it so far.
+// gameplayNotice decides for one slot of a match from the rules reported for it so far,
+// flag-only ones left out.
 func gameplayNotice(reported map[string]bool, slot uint32) bool {
 	if !reported[fmt.Sprintf("%d|%s", slot, noticeAimRule)] {
 		return false

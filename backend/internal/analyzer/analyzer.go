@@ -71,9 +71,22 @@ type Evidence struct {
 	// job's name). It is not shown.
 	Subject string
 
+	// Trial, when not empty, says why this evidence is recorded flag-only (ClassTrial):
+	// the rule is on trial, or it has not been validated for this kind of player. Set by
+	// a rule for the second case and by Config.Mark for the first.
+	Trial string
+
 	// engineCode: code_changed about a library other than the renderer and the client
 	// library. See Certain.
 	engineCode bool
+}
+
+// Mark returns e as the configuration has it: flag-only when its rule is on trial.
+func (c Config) Mark(e Evidence) Evidence {
+	if e.Trial == "" && c.Trial[e.Rule] {
+		e.Trial = "the rule is on trial"
+	}
+	return e
 }
 
 // Config carries every threshold a rule uses. Defaults() gives values tuned for the Phase 1
@@ -114,6 +127,11 @@ type Config struct {
 
 	ClockToleranceRatio float64 // allowed |client/server elapsed - 1| before a clock divergence
 	CoverageMinRuns     uint64  // a job completing fewer passes than this is "blind"
+
+	// Trial names the rules that run flag-only: their evidence is recorded as ClassTrial,
+	// with what the rule found, and has no other effect (no risk, no notice, no kick, no
+	// part in a ban decision). Defaults() starts it from TrialByDefault.
+	Trial map[string]bool
 }
 
 // Default overlay allowlist: common overlays and capture tools that legitimately inject into or
@@ -139,7 +157,12 @@ var defaultOverlayAllow = map[string]bool{
 }
 
 func Defaults() Config {
+	trial := map[string]bool{}
+	for r := range TrialByDefault {
+		trial[r] = true
+	}
 	return Config{
+		Trial:               trial,
 		OverlayAllow:        defaultOverlayAllow,
 		SnapDeg:             35,
 		SnapSettleDeg:       1.5,
