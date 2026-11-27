@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"carthago/backend/internal/protocol"
+	"carthago/backend/internal/sdkref"
 )
 
 func main() {
@@ -30,11 +31,14 @@ func main() {
 	must(err)
 	notice, err := protocol.BuildNoticeVectors()
 	must(err)
+	self, err := sdkref.BuildVector()
+	must(err)
 	must(os.MkdirAll(*out, 0o755))
 	write(*out, "token.json", tok)
 	write(*out, "handshake.json", hs)
 	write(*out, "aead.json", aead)
 	write(*out, "notice.json", notice)
+	write(*out, "selfcheck.json", self)
 }
 
 func write(dir, name string, v any) {
