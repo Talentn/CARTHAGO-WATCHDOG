@@ -237,3 +237,23 @@ fn oversized_gateway_message_is_refused() {
         ),
     }
 }
+
+#[test]
+fn an_interrupted_read_is_not_a_lost_connection() {
+    let io = |kind: std::io::ErrorKind| tungstenite::Error::Io(kind.into());
+    for kind in [
+        std::io::ErrorKind::WouldBlock,
+        std::io::ErrorKind::TimedOut,
+        std::io::ErrorKind::Interrupted,
+    ] {
+        assert!(is_timeout(&io(kind)), "{kind:?}");
+    }
+    for kind in [
+        std::io::ErrorKind::ConnectionReset,
+        std::io::ErrorKind::UnexpectedEof,
+        std::io::ErrorKind::BrokenPipe,
+    ] {
+        assert!(!is_timeout(&io(kind)), "{kind:?}");
+    }
+    assert!(!is_timeout(&tungstenite::Error::ConnectionClosed));
+}

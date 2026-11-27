@@ -335,9 +335,19 @@ pub fn connect_observed<R: IntoClientRequest>(
     Ok(ws)
 }
 
-/// True for read-timeout errors that only mean "no frame yet".
+/// True for read errors that only mean "no frame yet": the read timed out, or a signal
+/// interrupted it (a process that was stopped and continued gets that on every blocked
+/// read). The connection is intact in both cases and the read is to be repeated.
 pub fn is_timeout(e: &tungstenite::Error) -> bool {
-    matches!(e, tungstenite::Error::Io(io) if matches!(io.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
+    matches!(e, tungstenite::Error::Io(io) if no_frame_yet(io.kind()))
+}
+
+/// See [`is_timeout`].
+pub fn no_frame_yet(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
 }
 
 #[cfg(test)]

@@ -292,11 +292,7 @@ fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEven
                 }
                 Ok(WsMessage::Close(_)) => ok = false,
                 Ok(_) => {}
-                Err(tungstenite::Error::Io(e))
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) => {}
+                Err(tungstenite::Error::Io(e)) if carthago_net::no_frame_yet(e.kind()) => {}
                 Err(_) => ok = false,
             }
         }

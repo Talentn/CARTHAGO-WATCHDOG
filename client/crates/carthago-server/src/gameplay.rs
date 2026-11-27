@@ -778,11 +778,7 @@ fn deliver(ws: &mut WebSocket<Stream>, b: &pb::GameplayBatch, ev: &Sender<Ingest
             }
             Ok(WsMessage::Close(_)) => return Outcome::Lost("closed by gateway".into()),
             Ok(_) => {}
-            Err(tungstenite::Error::Io(e))
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
+            Err(tungstenite::Error::Io(e)) if carthago_net::no_frame_yet(e.kind()) => {}
             Err(e) => return Outcome::Lost(e.to_string()),
         }
     }
