@@ -63,7 +63,14 @@ impl Default for Histogram {
 #[derive(Debug, Clone, Default)]
 pub struct JobStats {
     pub name: &'static str,
+    /// Passes that ran to their end and observed.
     pub runs_completed: u64,
+    /// Passes that ran to their end and said they could not observe ([`crate::Ctx::fail`]).
+    pub runs_failed: u64,
+    /// The reason of the latest failed pass, a [`crate::FailReason`]; 0 when none failed.
+    pub last_fail: u32,
+    /// The latest pass said the job cannot work on this system.
+    pub unavailable: bool,
     /// Passes cut off because they exceeded `max_cpu_per_run`.
     pub runs_aborted_budget: u64,
     /// Steps that exceeded the declared `max_step` (with grace) or the slice hard cap.
@@ -100,6 +107,9 @@ pub struct SchedStats {
     /// Worker-side startup (thread config + cycle calibration), wall and CPU.
     pub worker_init_ns: u64,
     pub worker_init_cpu_ns: u64,
+    /// Turns of the worker's loop. The worker wakes at least every `idle_max_sleep`, so a
+    /// value that stands still for longer means the worker is not running.
+    pub worker_ticks: u64,
     pub jobs: Vec<JobStats>,
 }
 

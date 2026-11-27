@@ -1,7 +1,7 @@
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::bucket::TokenBucket;
 use crate::clock::{self, cycles_to_ns, thread_cycles};
-use crate::job::{Activity, Ctx, Finding, Job, JobBudget, Step};
+use crate::job::{Activity, Ctx, FailReason, Finding, Job, JobBudget, Step};
 use crate::stats::{JobStats, SchedStats};
 use crate::sys;
 
@@ -71,8 +71,64 @@ impl Config {
     }
 }
 
+/// The challenge kind the scheduler answers itself: run a named job's next pass now and
+/// say how it ended. Every other kind goes to the [`Responder`].
+pub const CHALLENGE_RUN_JOB: u32 = 1;
+
+/// A check the gateway asked for. It is data, never code: the scheduler and the
+/// [`Responder`] decide what each kind means, and an unknown kind is answered as
+/// unsupported.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Challenge {
+    pub id: u64,
+    pub kind: u32,
+    pub nonce: Vec<u8>,
+    /// [`CHALLENGE_RUN_JOB`]: the job's name.
+    pub job: String,
+    pub offset: u64,
+    pub length: u64,
+}
+
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerStatus {
+    Ok = 1,
+    /// This client has no such check, or no such job.
+    Unsupported = 2,
+    /// The check ran and could not observe.
+    Failed = 3,
+    /// The job is quarantined or does not run in the current activity.
+    Unavailable = 4,
+}
+
+/// The answer to one [`Challenge`], made on the worker thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub id: u64,
+    pub kind: u32,
+    pub status: AnswerStatus,
+    pub digest: Vec<u8>,
+    /// [`CHALLENGE_RUN_JOB`]: the job's completed passes after the one that answered.
+    pub runs_completed: u64,
+    /// The worker's tick counter when it answered.
+    pub ticks: u64,
+}
+
+/// Answers the challenge kinds the scheduler does not know. It runs on the worker thread,
+/// so a worker that is not running cannot answer. Its CPU is charged to the global budget.
+pub trait Responder: Send {
+    fn answer(&mut self, c: &Challenge) -> (AnswerStatus, Vec<u8>);
+}
+
+/// Challenges waiting for the worker, at most this many: more are answered as unavailable
+/// rather than queued without bound.
+const MAX_PENDING_CHALLENGES: usize = 16;
+
 struct Shared {
     stop: AtomicBool,
+    ticks: AtomicU64,
+    challenges: Mutex<Vec<Challenge>>,
+    answers: Mutex<Vec<Answer>>,
     activity: AtomicU8,
     hitch_until_ns: AtomicU64,
     frames: AtomicU64,
@@ -103,6 +159,16 @@ pub struct Scheduler {
 
 impl Scheduler {
     pub fn start(cfg: Config, jobs: Vec<Box<dyn Job>>) -> std::io::Result<Self> {
+        Self::start_with(cfg, jobs, None)
+    }
+
+    /// [`Scheduler::start`] with a [`Responder`] for the challenge kinds that are not the
+    /// scheduler's own.
+    pub fn start_with(
+        cfg: Config,
+        jobs: Vec<Box<dyn Job>>,
+        responder: Option<Box<dyn Responder>>,
+    ) -> std::io::Result<Self> {
         let (tx, rx) = sync_channel(cfg.findings_capacity);
         let tick_capacity = cfg.findings_capacity;
         let stats = SchedStats {
@@ -117,6 +183,9 @@ impl Scheduler {
         };
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
+            ticks: AtomicU64::new(0),
+            challenges: Mutex::new(Vec::new()),
+            answers: Mutex::new(Vec::new()),
             activity: AtomicU8::new(Activity::Gameplay as u8),
             hitch_until_ns: AtomicU64::new(0),
             frames: AtomicU64::new(0),
@@ -129,7 +198,7 @@ impl Scheduler {
         let worker = std::thread::Builder::new()
             .name("carthago-sched".into())
             .stack_size(256 * 1024)
-            .spawn(move || worker_main(cfg, jobs, sh, tx))?;
+            .spawn(move || worker_main(cfg, jobs, sh, tx, responder))?;
         Ok(Self {
             shared,
             rx,
@@ -204,7 +273,42 @@ impl Scheduler {
     pub fn stats(&self) -> SchedStats {
         let mut s = self.shared.stats().clone();
         s.findings_dropped = self.shared.dropped.load(Relaxed);
+        s.worker_ticks = self.shared.ticks.load(Relaxed);
         s
+    }
+
+    /// Turns of the worker's loop so far. See [`SchedStats::worker_ticks`].
+    pub fn worker_ticks(&self) -> u64 {
+        self.shared.ticks.load(Relaxed)
+    }
+
+    /// Hands a challenge to the worker. Only the worker answers, with
+    /// [`Scheduler::take_answers`]: a worker that is suspended, blocked or gone leaves the
+    /// challenge unanswered, and that is what the gateway is meant to see.
+    pub fn challenge(&self, c: Challenge) {
+        let mut q = lock(&self.shared.challenges);
+        if q.len() >= MAX_PENDING_CHALLENGES {
+            drop(q);
+            lock(&self.shared.answers).push(Answer {
+                id: c.id,
+                kind: c.kind,
+                status: AnswerStatus::Unavailable,
+                digest: Vec::new(),
+                runs_completed: 0,
+                ticks: self.shared.ticks.load(Relaxed),
+            });
+            return;
+        }
+        q.push(c);
+        drop(q);
+        if let Some(w) = &self.worker {
+            w.thread().unpark();
+        }
+    }
+
+    /// The answers made since the last call.
+    pub fn take_answers(&self) -> Vec<Answer> {
+        std::mem::take(&mut *lock(&self.shared.answers))
     }
 
     /// Slice sequence counter for overhead attribution: odd while a slice runs; a frame
@@ -238,8 +342,21 @@ impl Drop for Scheduler {
     }
 }
 
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A run-job challenge waiting on a slot. It is answered by a pass that began after the
+/// challenge arrived (`armed`), never by one that was already under way.
+struct Pending {
+    id: u64,
+    armed: bool,
+}
+
 struct Slot {
     job: Box<dyn Job>,
+    failed: AtomicU32,
+    pending: Vec<Pending>,
     name: &'static str,
     budget: JobBudget,
     bucket: TokenBucket,
@@ -288,7 +405,24 @@ fn park_ns(ns: u64) {
     std::thread::park_timeout(Duration::from_nanos(ns.max(100_000)));
 }
 
-fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSender<Finding>) {
+fn answer(sh: &Shared, id: u64, kind: u32, status: AnswerStatus, digest: Vec<u8>, runs: u64) {
+    lock(&sh.answers).push(Answer {
+        id,
+        kind,
+        status,
+        digest,
+        runs_completed: runs,
+        ticks: sh.ticks.load(Relaxed),
+    });
+}
+
+fn worker_main(
+    cfg: Config,
+    jobs: Vec<Box<dyn Job>>,
+    sh: Arc<Shared>,
+    tx: SyncSender<Finding>,
+    mut responder: Option<Box<dyn Responder>>,
+) {
     let t0 = clock::now_ns();
     sys::configure_worker(
         cfg.below_normal_priority,
@@ -329,6 +463,8 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
             Slot {
                 name: job.name(),
                 job,
+                failed: AtomicU32::new(0),
+                pending: Vec::new(),
                 budget,
                 bucket: TokenBucket::new(
                     budget.share * cfg.cpu_fraction(activity),
@@ -351,6 +487,7 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
             break;
         }
         now = clock::now_ns();
+        sh.ticks.fetch_add(1, Relaxed);
         sh.stats().worker_cpu_ns = cycles_to_ns(thread_cycles());
 
         let a = Activity::from_u8(sh.activity.load(Relaxed));
@@ -367,6 +504,37 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
         global.refill(now);
         for s in &mut slots {
             s.bucket.refill(now);
+        }
+
+        let asked = std::mem::take(&mut *lock(&sh.challenges));
+        for c in asked {
+            if c.kind != CHALLENGE_RUN_JOB {
+                let c0 = thread_cycles();
+                let (status, digest) = match responder.as_mut() {
+                    Some(r) => catch_unwind(AssertUnwindSafe(|| r.answer(&c)))
+                        .unwrap_or((AnswerStatus::Failed, Vec::new())),
+                    None => (AnswerStatus::Unsupported, Vec::new()),
+                };
+                global.charge(cycles_to_ns(thread_cycles().saturating_sub(c0)));
+                answer(&sh, c.id, c.kind, status, digest, 0);
+                continue;
+            }
+            let Some(s) = slots.iter_mut().find(|s| s.name == c.job) else {
+                answer(&sh, c.id, c.kind, AnswerStatus::Unsupported, Vec::new(), 0);
+                continue;
+            };
+            if s.quarantined || s.budget.period(activity).is_none() {
+                answer(&sh, c.id, c.kind, AnswerStatus::Unavailable, Vec::new(), 0);
+                continue;
+            }
+            // The pass is brought forward; the job's CPU budget still applies to it.
+            s.pending.push(Pending {
+                id: c.id,
+                armed: false,
+            });
+            if !s.in_run {
+                s.next_due_ns = now;
+            }
         }
 
         let hitch_until = sh.hitch_until_ns.load(Relaxed);
@@ -431,6 +599,7 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
             job: s.name,
             tx: &tx,
             dropped: &sh.dropped,
+            failed: &s.failed,
         };
 
         sh.slice_seq.fetch_add(1, Relaxed);
@@ -443,6 +612,10 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
         // A panic in one job must not end the worker thread and with it every other scan:
         // the job is quarantined and the others keep running.
         if !s.in_run {
+            s.failed.store(0, Relaxed);
+            for p in &mut s.pending {
+                p.armed = true;
+            }
             if catch_unwind(AssertUnwindSafe(|| s.job.begin())).is_err() {
                 end = SliceEnd::Panicked;
             }
@@ -498,12 +671,30 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
         js.cpu_ns += slice_cpu;
         js.max_step_cpu_ns = js.max_step_cpu_ns.max(max_step_seen);
         let period = s.budget.period(activity).unwrap_or(cfg.max_backoff);
+        let mut outcome = None;
         match end {
             SliceEnd::Yield => {}
             SliceEnd::Done => {
                 s.in_run = false;
                 s.strikes = s.strikes.saturating_sub(1);
-                js.runs_completed += 1;
+                // A pass that said it could not observe is not coverage.
+                match FailReason::from_u32(s.failed.load(Relaxed)) {
+                    Some(why) => {
+                        js.runs_failed += 1;
+                        js.last_fail = why as u32;
+                        js.unavailable = why == FailReason::Unavailable;
+                        outcome = Some(if js.unavailable {
+                            AnswerStatus::Unavailable
+                        } else {
+                            AnswerStatus::Failed
+                        });
+                    }
+                    None => {
+                        js.runs_completed += 1;
+                        js.unavailable = false;
+                        outcome = Some(AnswerStatus::Ok);
+                    }
+                }
                 js.last_pass_cpu_ns = s.run_cpu_ns;
                 js.last_pass_wall_ns = w1.saturating_sub(s.run_start_ns);
                 s.next_due_ns = w1 + jittered(period, &mut rng);
@@ -511,10 +702,12 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
             SliceEnd::RunBudget => {
                 s.in_run = false;
                 js.runs_aborted_budget += 1;
+                outcome = Some(AnswerStatus::Failed);
                 s.next_due_ns = w1 + jittered(period, &mut rng);
             }
             SliceEnd::Overrun => {
                 s.in_run = false;
+                outcome = Some(AnswerStatus::Failed);
                 s.strikes += 1;
                 js.overruns += 1;
                 if s.strikes >= cfg.quarantine_strikes {
@@ -528,10 +721,36 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
                 s.in_run = false;
                 s.quarantined = true;
                 js.panics += 1;
+                outcome = Some(AnswerStatus::Failed);
             }
         }
         js.strikes = s.strikes;
         js.quarantined = s.quarantined;
+        let runs = js.runs_completed;
+        drop(st);
+        if let Some(status) = outcome {
+            // A pass that began before a challenge arrived does not answer it: the next
+            // pass does, and it is due at once. A quarantined job has no next pass.
+            let quarantined = s.quarantined;
+            let mut waiting = false;
+            s.pending.retain(|p| {
+                if p.armed || quarantined {
+                    let status = if p.armed {
+                        status
+                    } else {
+                        AnswerStatus::Unavailable
+                    };
+                    answer(&sh, p.id, CHALLENGE_RUN_JOB, status, Vec::new(), runs);
+                    false
+                } else {
+                    waiting = true;
+                    true
+                }
+            });
+            if waiting {
+                s.next_due_ns = w1;
+            }
+        }
     }
     sh.stats().worker_cpu_ns = cycles_to_ns(thread_cycles());
 }
