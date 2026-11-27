@@ -186,6 +186,20 @@ var ruleTable = map[string]RuleInfo{
 	// load, an antivirus or a crash produces every one of these.
 	"scanner_stalled": {TierAdvisory, ClassHealth, MechScanner}, "scan_quarantined": {TierAdvisory, ClassHealth, MechScanner},
 	"scan_coverage": {TierAdvisory, ClassHealth, MechScanner}, "evidence_flood": {TierAdvisory, ClassHealth, MechTelem},
+	"scanner_unavailable": {TierAdvisory, ClassHealth, MechScanner}, "scanner_suspended": {TierAdvisory, ClassHealth, MechScanner},
+	"scan_job_unavailable": {TierAdvisory, ClassHealth, MechScanner}, "scan_job_failing": {TierAdvisory, ClassHealth, MechScanner},
+	"coverage_regressed": {TierAdvisory, ClassHealth, MechScanner},
+	// Continuity and freshness of the heartbeats, as the gateway saw them.
+	"telemetry_gap": {TierAdvisory, ClassHealth, MechTelem}, "telemetry_dropped": {TierAdvisory, ClassHealth, MechTelem},
+	"telemetry_replay": {TierAdvisory, ClassHealth, MechTelem}, "telemetry_stale": {TierAdvisory, ClassHealth, MechTelem},
+	"clock_restarted": {TierAdvisory, ClassHealth, MechTelem},
+	// Scan challenges and the SDK's checks of itself. They raise what it costs to switch
+	// the scanner off unseen. A cheat with the privilege of the game can answer them from
+	// an untouched copy, and security software trips them, so they are advice whatever
+	// they say: never on the way to a ban.
+	"scan_challenge_late": {TierAdvisory, ClassHealth, MechScanner}, "scan_challenge_missed": {TierAdvisory, ClassHealth, MechScanner},
+	"scan_challenge_mismatch": {TierAdvisory, ClassHealth, MechScanner}, "scan_challenge_declined": {TierAdvisory, ClassHealth, MechScanner},
+	"sdk_self_check": {TierAdvisory, ClassHealth, MechScanner}, "sdk_unknown_build": {TierAdvisory, ClassHealth, MechScanner},
 }
 
 // RuleKnownCheat is the rule of KnownCheat evidence.

@@ -98,6 +98,12 @@ type Telemetry struct {
 	MitigationsApplied uint64
 	MitigationsFailed  uint64
 	Coverage           string // JSON list of per-job coverage
+	// CoverageLevel is analyzer.CoverageLevel: how much of what the scanner is there to
+	// see this session's heartbeats account for. CoverageNote says why. Link is a JSON
+	// object with what the gateway saw of the connection. None of it is evidence.
+	CoverageLevel string
+	CoverageNote  string
+	Link          string
 }
 
 // SessionRow is a session as the dashboard lists it.

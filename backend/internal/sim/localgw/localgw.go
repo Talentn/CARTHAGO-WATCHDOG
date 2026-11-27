@@ -179,6 +179,7 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	gw = gateway.New(gateway.Config{
 		Tenants: map[string]string{Tenant: ServerKey}, HeartbeatInterval: cfg.HeartbeatInterval, HeartbeatTimeout: 30 * time.Second, EKRoots: roots,
 		Detections: detections, Bans: g.Bans, Appeals: g.Bans, Pool: g.Bans, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: g.Review,
+		SDKBuilds: st,
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	g.Bans.SetEnder(gw.Sessions())

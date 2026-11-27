@@ -173,6 +173,86 @@ type clientState struct {
 	// that draw a transparent window over the game, by process id.
 	holders  map[uint64]analyzer.Holder
 	overlays map[uint64]bool
+	// What the gateway saw of the connection so far, for the session's page.
+	link linkTotals
+}
+
+// linkTotals is the JSON kept with a session's telemetry (store.Telemetry.Link): the
+// heartbeat numbering, staleness, scan challenges and the client's scanner state, summed
+// over the session. It describes how far the telemetry can be relied on and is not
+// evidence about the player.
+type linkTotals struct {
+	Seq      uint64 `json:"seq,omitempty"`
+	Missing  uint64 `json:"missing,omitempty"`
+	Ignored  uint64 `json:"ignored,omitempty"`
+	Repeated uint64 `json:"repeated,omitempty"`
+	Stale    uint64 `json:"stale,omitempty"`
+	// Scanner is running, unavailable or empty when the client does not say.
+	Scanner   string `json:"scanner,omitempty"`
+	Ticks     uint64 `json:"ticks,omitempty"`
+	Suspended uint32 `json:"suspended,omitempty"`
+	// SDK is the build the client names; SDKBuild is registered, unregistered or empty
+	// when the studio registered none.
+	SDK      string `json:"sdk,omitempty"`
+	SDKBuild string `json:"sdk_build,omitempty"`
+	Answers  bool   `json:"answers,omitempty"`
+	Asked    int    `json:"asked,omitempty"`
+	OK       int    `json:"ok,omitempty"`
+	Late     int    `json:"late,omitempty"`
+	Missed   int    `json:"missed,omitempty"`
+	Mismatch int    `json:"mismatch,omitempty"`
+	Declined int    `json:"declined,omitempty"`
+}
+
+func (t *linkTotals) add(hb *pb.Heartbeat, link analyzer.Link) {
+	if hb.Seq > t.Seq {
+		t.Seq = hb.Seq
+	}
+	t.Missing += link.Missing
+	t.Ignored += link.Ignored
+	if link.Repeated {
+		t.Repeated++
+	}
+	if link.Echo == analyzer.EchoStale || link.Echo == analyzer.EchoUnknown {
+		t.Stale++
+	}
+	t.Asked += link.Asked
+	for _, o := range link.Challenges {
+		switch o.Result {
+		case analyzer.ChallengeOK:
+			t.OK++
+		case analyzer.ChallengeLate:
+			t.Late++
+		case analyzer.ChallengeMissed:
+			t.Missed++
+		case analyzer.ChallengeMismatch:
+			t.Mismatch++
+		case analyzer.ChallengeDeclined:
+			t.Declined++
+		}
+	}
+	switch link.SDKBuild {
+	case analyzer.SDKBuildKnown:
+		t.SDKBuild = "registered"
+	case analyzer.SDKBuildUnknown:
+		t.SDKBuild = "unregistered"
+	}
+	if link.Repeated || link.Echo == analyzer.EchoStale || link.Echo == analyzer.EchoUnknown {
+		return
+	}
+	s := hb.Scanner
+	switch pb.ScannerState(s.GetState()) {
+	case pb.ScannerState_SCANNER_STATE_RUNNING:
+		t.Scanner = "running"
+	case pb.ScannerState_SCANNER_STATE_UNAVAILABLE:
+		t.Scanner = "unavailable"
+	default:
+		t.Scanner = ""
+	}
+	t.Ticks, t.Suspended, t.Answers = s.GetWorkerTicks(), s.GetWorkerSuspended(), s.GetAnswersChallenges()
+	if id := s.GetSdkCodeId(); len(id) > 0 {
+		t.SDK = hex.EncodeToString(id)
+	}
 }
 
 type matchState struct {
@@ -322,10 +402,19 @@ func (p *Pipeline) enqueue(f func()) bool {
 
 // Heartbeat queues analysis of one heartbeat. It never blocks.
 func (p *Pipeline) Heartbeat(sess store.Session, hb *pb.Heartbeat) {
+	p.HeartbeatFrom(sess, hb, analyzer.Link{})
+}
+
+// HeartbeatFrom is Heartbeat with what the gateway saw of the connection the heartbeat
+// arrived on. It never blocks, and reports false when the queue was full and the
+// heartbeat was dropped.
+func (p *Pipeline) HeartbeatFrom(sess store.Session, hb *pb.Heartbeat, link analyzer.Link) bool {
 	at := p.cfg.Now()
-	if !p.enqueue(func() { p.heartbeat(sess, hb, at) }) {
+	if !p.enqueue(func() { p.heartbeat(sess, hb, link, at) }) {
 		p.dropped.Add(1)
+		return false
 	}
+	return true
 }
 
 // Gameplay records and analyses one batch. accepted=false with a nil error means the batch
@@ -356,7 +445,7 @@ func (p *Pipeline) Gameplay(ctx context.Context, tenant string, b *pb.GameplayBa
 	}
 }
 
-func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time) {
+func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer.Link, at time.Time) {
 	ctx := context.Background()
 	cs := p.clients[sess.SessionID]
 	if cs == nil {
@@ -374,6 +463,9 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 	var notices []notice
 	// quiet: the evidence being added raises no notice of its own.
 	quiet := false
+	// observer: who saw what is being added. The client says what its scanner found; the
+	// gateway itself sees whether heartbeats are missing, stale or wrongly answered.
+	observer := store.ObserverClient
 	add := func(key string, e analyzer.Evidence, raw string, f *pb.Finding) {
 		if cs.seen[key] {
 			return
@@ -408,7 +500,7 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 		if f != nil {
 			about = f.Detail + "|" + hex.EncodeToString(f.FileSha256)
 		}
-		provenance.Stamp(&row, e.Tier(), store.ObserverClient, int(sess.TrustLevel), about, key)
+		provenance.Stamp(&row, e.Tier(), observer, int(sess.TrustLevel), about, key)
 		evs = append(evs, row)
 	}
 
@@ -419,6 +511,9 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 			continue
 		}
 		e, ok := p.cfg.Rules.ClassifyFinding(f.Code, f.A, f.B, f.Detail)
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_SELF_CHECK {
+			cs.an.SelfChanged()
+		}
 		cheat, sum := p.knownCheat(ctx, sess.TenantID, f)
 		if !ok && cheat == nil {
 			continue
@@ -473,9 +568,27 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 			add(fmt.Sprintf("o|%x", f.A), analyzer.OverlayReader(h), string(raw), nil)
 		}
 	}
-	for _, e := range p.cfg.Rules.Heartbeat(&cs.an, hb, at) {
-		add("h|"+e.Rule, e, "", nil)
+	// A heartbeat that repeats an earlier one or was made from an old state of the
+	// session is not a sample of the present: the rules that compare one heartbeat with
+	// the next leave it out. Its findings above are still observations and are kept.
+	current := !link.Repeated && link.Echo != analyzer.EchoStale && link.Echo != analyzer.EchoUnknown
+	if current {
+		for _, e := range p.cfg.Rules.Heartbeat(&cs.an, hb, at) {
+			add("h|"+e.Rule, e, "", nil)
+		}
 	}
+	health, coverage := p.cfg.Rules.Health(&cs.an, hb, link, at)
+	for _, e := range health {
+		observer = store.ObserverClient
+		switch e.Rule {
+		case "telemetry_gap", "telemetry_dropped", "telemetry_replay", "telemetry_stale",
+			"scan_challenge_late", "scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_declined", "sdk_unknown_build":
+			observer = store.ObserverGateway
+		}
+		add("h|"+e.Rule+"|"+e.Subject, e, "", nil)
+	}
+	observer = store.ObserverClient
+	cs.link.add(hb, link)
 
 	// strong: this heartbeat added strong evidence that is on record now. Only then is
 	// the player's evidence put before the ban policy.
@@ -525,7 +638,19 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 			p.log.Warn("ban policy", "session", sess.SessionID, "err", err)
 		}
 	}
-	if err := p.st.PutTelemetry(ctx, telemetry(sess.SessionID, hb, cs, at)); err != nil {
+	t := telemetry(sess.SessionID, hb, cs, at)
+	t.CoverageLevel, t.CoverageNote = string(coverage.Level), coverage.Note
+	if b, err := json.Marshal(cs.link); err == nil {
+		t.Link = string(b)
+	}
+	if !current {
+		// The counters of such a heartbeat do not replace the ones on record.
+		if old, err := p.st.GetTelemetry(ctx, sess.TenantID, sess.SessionID); err == nil {
+			old.CoverageLevel, old.CoverageNote, old.Link, old.UpdatedAt = t.CoverageLevel, t.CoverageNote, t.Link, at
+			t = old
+		}
+	}
+	if err := p.st.PutTelemetry(ctx, t); err != nil {
 		p.log.Warn("persist telemetry", "session", sess.SessionID, "err", err)
 	}
 	if p.cfg.Observer != nil {
@@ -573,10 +698,15 @@ func telemetry(id string, hb *pb.Heartbeat, cs *clientState, at time.Time) *stor
 			Runs        uint64 `json:"runs"`
 			Overruns    uint64 `json:"overruns"`
 			Quarantined bool   `json:"quarantined,omitempty"`
+			Failed      uint64 `json:"failed,omitempty"`
+			LastFail    uint32 `json:"last_fail,omitempty"`
+			Unavailable bool   `json:"unavailable,omitempty"`
+			Aborted     uint64 `json:"aborted,omitempty"`
+			Panics      uint64 `json:"panics,omitempty"`
 		}
 		c := make([]cov, 0, len(hb.Coverage))
 		for _, j := range hb.Coverage {
-			c = append(c, cov{j.Job, j.RunsCompleted, j.Overruns, j.Quarantined})
+			c = append(c, cov{j.Job, j.RunsCompleted, j.Overruns, j.Quarantined, j.RunsFailed, j.LastFail, j.Unavailable, j.RunsAborted, j.Panics})
 		}
 		b, _ := json.Marshal(c)
 		t.Coverage = string(b)

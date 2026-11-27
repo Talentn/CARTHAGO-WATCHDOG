@@ -67,6 +67,9 @@ type sealedConn struct {
 	recvSeq   uint64
 	g         *Gateway
 	sessionID string
+	// The server timestamps of the first and the latest message sent on this channel: a
+	// heartbeat echoes one from between them.
+	firstSentMS, lastSentMS uint64
 }
 
 func (s *sealedConn) send(ctx context.Context, m *pb.ServerMsg) error {
@@ -79,6 +82,10 @@ func (s *sealedConn) send(ctx context.Context, m *pb.ServerMsg) error {
 	if err != nil {
 		return err
 	}
+	if s.sendSeq == 0 {
+		s.firstSentMS = m.ServerTsMs
+	}
+	s.lastSentMS = m.ServerTsMs
 	s.sendSeq++
 	return s.ws.Write(ctx, websocket.MessageBinary, frame)
 }
@@ -543,6 +550,7 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 
 	limiter := newHeartbeatLimiter(g.cfg.HeartbeatInterval, g.cfg.Now())
 	skipped := 0
+	link := g.newLink(sess.claims.Tenant, g.cfg.Now())
 	frames := make(chan []byte)
 	readErr := make(chan error, 1)
 	go func() {
@@ -606,7 +614,9 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 			// A heartbeat within the allowed rate refreshed the deadline moments ago, so an
 			// excess one is acknowledged and otherwise ignored: no store write, no token
 			// signature, no analysis.
+			repeated := link.received(hbm)
 			if !limiter.allow(g.cfg.Now()) {
+				link.ignored++
 				if skipped++; skipped == 1 {
 					g.log.Warn("heartbeats arriving faster than negotiated; extra ones are ignored", "session", id)
 				}
@@ -630,9 +640,11 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 			if !g.sessions.Heartbeat(id, newExpiry) {
 				continue // already kicked; the kicked channel delivers the notice
 			}
+			seen := link.observe(ctx, sc, hbm, repeated, ack, now)
 			if d := g.cfg.Detections; d != nil {
-				if rec, ok := g.sessions.Get(id); ok {
-					d.Heartbeat(rec, hbm)
+				if rec, ok := g.sessions.Get(id); ok && !d.HeartbeatFrom(rec, hbm, seen) {
+					// Not analysed: the pipeline was busy. The next heartbeat says so.
+					link.ignored++
 				}
 			}
 			if s := hbm.Sched; s != nil {

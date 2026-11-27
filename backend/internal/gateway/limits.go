@@ -203,6 +203,17 @@ func validateHeartbeat(hb *pb.Heartbeat) error {
 			return fmt.Errorf("coverage entry with a %d-byte job name", len(c.GetJob()))
 		}
 	}
+	if len(hb.Answers) > maxHeartbeatAnswers {
+		return fmt.Errorf("%d scan answers in one heartbeat (limit %d)", len(hb.Answers), maxHeartbeatAnswers)
+	}
+	for _, a := range hb.Answers {
+		if len(a.GetDigest()) > maxAnswerDigest {
+			return fmt.Errorf("scan answer with a %d-byte digest", len(a.GetDigest()))
+		}
+	}
+	if n := len(hb.GetScanner().GetSdkCodeId()); n != 0 && n != sha256.Size {
+		return fmt.Errorf("scanner status with a %d-byte SDK build id", n)
+	}
 	return nil
 }
 

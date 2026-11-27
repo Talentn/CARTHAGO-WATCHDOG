@@ -26,6 +26,7 @@ type Memory struct {
 	reports          *memReports
 	outlines         map[[2]string]MapOutline
 	review           *memReview
+	sdkBuilds        []SDKBuild
 }
 
 func NewMemory() *Memory {

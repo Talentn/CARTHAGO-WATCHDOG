@@ -47,6 +47,7 @@ type evidenceStore interface {
 	store.ReportStore
 	store.MapOutlineStore
 	store.ReviewStore
+	store.SDKStore
 }
 
 type tenantFlag map[string]string
@@ -73,6 +74,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "drivers" {
 		os.Exit(driversCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "sdk" {
+		os.Exit(sdkCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "cheats" {
 		os.Exit(cheatsCommand(os.Args[2:], os.Stdout, os.Stderr))
@@ -116,6 +120,7 @@ func main() {
 	banMinTier := flag.String("ban-min-tier", "corroborated", "the evidence tier the ban policy acts on: corroborated (strong evidence from two independent mechanisms), conclusive (corroborated, one of them a file on the list of known cheats) or strong (one strong observation; more wrong bans, not recommended)")
 	banDuration := flag.Duration("ban-duration", bans.DefaultDuration, "how long a ban the gateway makes by itself lasts under -ban-policy=enforce; at most 720h")
 	autoBan := flag.Bool("auto-ban", false, "kept for older scripts: -auto-ban is -ban-policy=enforce when -ban-policy is not given, and -auto-ban=false is the default")
+	scanChallenge := flag.Duration("scan-challenge-every", time.Minute, "how often a client that answers scan challenges is asked for one (0 = never); what comes of them is shown as scan coverage and never counts toward a ban")
 	testNotice := flag.Duration("test-notice-after", 0, "development: send every session a notice of category test this long after its client connected (0 = never)")
 	oracleCfg := oracleFlagSet(flag.CommandLine)
 	flag.Parse()
@@ -242,9 +247,15 @@ func main() {
 	// evidence, labels the account's recent sessions for the Oracle's training data;
 	// lifting it takes the labels away.
 	banning.AddHook(learning.NewLabeler(st, log))
+	// The gateway's own zero means its default; on the command line 0 switches them off.
+	challengeEvery := *scanChallenge
+	if challengeEvery <= 0 {
+		challengeEvery = -1
+	}
 	gw = gateway.New(gateway.Config{
 		Tenants: tenants, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
+		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())

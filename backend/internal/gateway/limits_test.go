@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "carthago/backend/gen/carthago/v1"
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/store"
 )
@@ -189,6 +190,10 @@ func TestStalledHandshakesAreBounded(t *testing.T) {
 type countingDetections struct{ n atomic.Int32 }
 
 func (c *countingDetections) Heartbeat(store.Session, *pb.Heartbeat) { c.n.Add(1) }
+func (c *countingDetections) HeartbeatFrom(store.Session, *pb.Heartbeat, analyzer.Link) bool {
+	c.n.Add(1)
+	return true
+}
 func (c *countingDetections) Gameplay(context.Context, string, *pb.GameplayBatch) (bool, string, error) {
 	return true, "", nil
 }

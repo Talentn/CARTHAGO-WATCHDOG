@@ -44,16 +44,18 @@ func (s *SQLite) AddEvidence(ctx context.Context, evs []Evidence) error {
 
 func (s *SQLite) PutTelemetry(ctx context.Context, t *Telemetry) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO session_telemetry (session_id, updated_ms, activity, worker_cpu_ns, slices, slice_cpu_max_ns, slice_overruns, frames,
-			jobs_quarantined, findings_dropped, findings_total, input_thread_cpu_ns, mouse_events, injected_events, mitigations_applied, mitigations_failed, coverage)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			jobs_quarantined, findings_dropped, findings_total, input_thread_cpu_ns, mouse_events, injected_events, mitigations_applied, mitigations_failed, coverage,
+			coverage_level, coverage_note, link)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (session_id) DO UPDATE SET updated_ms = excluded.updated_ms, activity = excluded.activity, worker_cpu_ns = excluded.worker_cpu_ns,
 			slices = excluded.slices, slice_cpu_max_ns = excluded.slice_cpu_max_ns, slice_overruns = excluded.slice_overruns, frames = excluded.frames,
 			jobs_quarantined = excluded.jobs_quarantined, findings_dropped = excluded.findings_dropped, findings_total = excluded.findings_total,
 			input_thread_cpu_ns = excluded.input_thread_cpu_ns, mouse_events = excluded.mouse_events, injected_events = excluded.injected_events,
-			mitigations_applied = excluded.mitigations_applied, mitigations_failed = excluded.mitigations_failed, coverage = excluded.coverage`,
+			mitigations_applied = excluded.mitigations_applied, mitigations_failed = excluded.mitigations_failed, coverage = excluded.coverage,
+			coverage_level = excluded.coverage_level, coverage_note = excluded.coverage_note, link = excluded.link`,
 		t.SessionID, ms(t.UpdatedAt), t.Activity, i64(t.WorkerCPUNs), i64(t.Slices), i64(t.SliceCPUMaxNs), i64(t.SliceOverruns), i64(t.Frames),
 		t.JobsQuarantined, i64(t.FindingsDropped), i64(t.FindingsTotal), i64(t.InputThreadCPUNs), i64(t.MouseEvents), i64(t.InjectedEvents),
-		i64(t.MitigationsApplied), i64(t.MitigationsFailed), t.Coverage)
+		i64(t.MitigationsApplied), i64(t.MitigationsFailed), t.Coverage, t.CoverageLevel, t.CoverageNote, t.Link)
 	return err
 }
 
@@ -164,9 +166,9 @@ func (s *SQLite) GetTelemetry(ctx context.Context, tenant, sessionID string) (*T
 	t := Telemetry{SessionID: sessionID}
 	var upd, cpu, slices, smax, over, frames, dropped, total, icpu, mouse, inj, mapp, mfail int64
 	err := s.db.QueryRowContext(ctx, `SELECT t.updated_ms, t.activity, t.worker_cpu_ns, t.slices, t.slice_cpu_max_ns, t.slice_overruns, t.frames, t.jobs_quarantined,
-			t.findings_dropped, t.findings_total, t.input_thread_cpu_ns, t.mouse_events, t.injected_events, t.mitigations_applied, t.mitigations_failed, t.coverage
+			t.findings_dropped, t.findings_total, t.input_thread_cpu_ns, t.mouse_events, t.injected_events, t.mitigations_applied, t.mitigations_failed, t.coverage, t.coverage_level, t.coverage_note, t.link
 		FROM session_telemetry t JOIN sessions s ON s.session_id = t.session_id WHERE t.session_id = ? AND s.tenant_id = ?`, sessionID, tenant).
-		Scan(&upd, &t.Activity, &cpu, &slices, &smax, &over, &frames, &t.JobsQuarantined, &dropped, &total, &icpu, &mouse, &inj, &mapp, &mfail, &t.Coverage)
+		Scan(&upd, &t.Activity, &cpu, &slices, &smax, &over, &frames, &t.JobsQuarantined, &dropped, &total, &icpu, &mouse, &inj, &mapp, &mfail, &t.Coverage, &t.CoverageLevel, &t.CoverageNote, &t.Link)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

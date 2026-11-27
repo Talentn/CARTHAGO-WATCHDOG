@@ -63,6 +63,8 @@ type testClient struct {
 	recvSeq uint64
 	session *pb.Session
 	last    []byte
+	// serverTS is the timestamp of the latest server message read.
+	serverTS uint64
 }
 
 type deviceKey struct {
@@ -176,7 +178,11 @@ func (c *testClient) recv() (*pb.ServerMsg, error) {
 	}
 	c.recvSeq++
 	var m pb.ServerMsg
-	return &m, proto.Unmarshal(pt, &m)
+	if err := proto.Unmarshal(pt, &m); err != nil {
+		return nil, err
+	}
+	c.serverTS = m.ServerTsMs
+	return &m, nil
 }
 
 func (c *testClient) heartbeat() *pb.ServerMsg {

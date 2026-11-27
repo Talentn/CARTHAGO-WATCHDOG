@@ -17,6 +17,7 @@ type ClientState struct {
 	lastFrame     uint64
 	stalled       int
 	stalledSince  time.Time
+	health        healthState
 }
 
 type clockPoint struct {

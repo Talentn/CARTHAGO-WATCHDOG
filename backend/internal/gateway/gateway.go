@@ -11,14 +11,17 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	pb "carthago/backend/gen/carthago/v1"
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/attest/ekroots"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/reports"
 	"carthago/backend/internal/review"
+	"carthago/backend/internal/sdkref"
 	"carthago/backend/internal/store"
 )
 
@@ -81,6 +84,13 @@ type Config struct {
 	// after its client connected, to try a game's alert screen. Zero disables it.
 	TestNoticeAfter time.Duration
 
+	// ScanChallengeEvery is how often a client that answers scan challenges is asked for
+	// one (link.go). Zero means once a minute; a negative value asks for none.
+	ScanChallengeEvery time.Duration
+	// SDKBuilds holds the SDK builds the studios registered. With it the gateway also
+	// asks about the SDK's own code; nil leaves the challenges to passes of scan jobs.
+	SDKBuilds SDKBuilds
+
 	Now func() time.Time
 }
 
@@ -92,10 +102,16 @@ type BanChecker interface {
 // Detections is the analysis pipeline (internal/pipeline). Heartbeat must not block.
 type Detections interface {
 	Heartbeat(sess store.Session, hb *pb.Heartbeat)
+	// HeartbeatFrom is Heartbeat with what the gateway itself saw of the connection. It
+	// reports false when the heartbeat was not taken for analysis.
+	HeartbeatFrom(sess store.Session, hb *pb.Heartbeat, link analyzer.Link) bool
 	Gameplay(ctx context.Context, tenant string, b *pb.GameplayBatch) (accepted bool, warning string, err error)
 }
 
 func (c *Config) defaults() {
+	if c.ScanChallengeEvery == 0 {
+		c.ScanChallengeEvery = time.Minute
+	}
 	if c.HeartbeatInterval == 0 {
 		c.HeartbeatInterval = 15 * time.Second
 	}
@@ -139,6 +155,9 @@ type Gateway struct {
 	sessions   *Manager
 	log        *slog.Logger
 	handshakes *handshakeGate
+
+	buildMu sync.Mutex
+	builds  map[string]*sdkref.Ref // decoded SDK builds by tenant and build id
 }
 
 func New(cfg Config, keys *Keys, st store.Store, log *slog.Logger) *Gateway {

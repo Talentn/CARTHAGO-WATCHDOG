@@ -66,6 +66,9 @@ var sqliteCommunityReview string
 //go:embed sqlite/0033_enforcement.sql
 var sqliteEnforcement string
 
+//go:embed sqlite/0034_client_trust.sql
+var sqliteClientTrust string
+
 // SQLiteNumbered lists the numbered migrations in ascending order. They run after every
 // migration in SQLite.
 var SQLiteNumbered = []Numbered{
@@ -84,4 +87,5 @@ var SQLiteNumbered = []Numbered{
 	{Number: 31, Name: "map_outlines", SQL: sqliteMapOutlines},
 	{Number: 32, Name: "community_review", SQL: sqliteCommunityReview},
 	{Number: 33, Name: "enforcement", SQL: sqliteEnforcement},
+	{Number: 34, Name: "client_trust", SQL: sqliteClientTrust},
 }

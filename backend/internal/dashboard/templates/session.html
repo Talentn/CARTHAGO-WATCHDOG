@@ -31,6 +31,15 @@
     <dt>Mitigations</dt><dd><span class="tags">{{range mitig .MitigationsApplied}}<span class="tag">{{.}}</span>{{else}}<span class="muted">none applied</span>{{end}}{{range mitig .MitigationsFailed}}<span class="tag bad">{{.}} refused</span>{{end}}</span></dd>
     <dt>Updated</dt><dd>{{ago .UpdatedAt}}</dd>
   </dl>
+  <h2>What the scanner accounts for</h2>
+  <dl class="kv">
+    <dt>Scan coverage</dt><dd>{{if eq .CoverageLevel "full"}}<b>full</b>{{else if eq .CoverageLevel "degraded"}}<b class="bad">degraded</b>{{else if eq .CoverageLevel "none"}}<b class="bad">none</b>{{else}}<b>unknown</b>{{end}}{{if .CoverageNote}} <small class="muted">{{.CoverageNote}}</small>{{end}}</dd>
+    <dt>Scanner</dt><dd>{{with $d.Link}}{{if eq .Scanner "running"}}running{{if .Suspended}} · <span class="bad">worker suspended</span>{{end}}{{else if eq .Scanner "unavailable"}}<span class="bad">could not be started</span>{{else}}<span class="muted">not reported by this client</span>{{end}}{{end}}</dd>
+    <dt>Heartbeats</dt><dd>{{with $d.Link}}{{if .Seq}}numbered to {{.Seq}} · {{.Missing}} missing · {{.Repeated}} repeated · {{.Stale}} stale{{if .Ignored}} · {{.Ignored}} not analysed by the gateway{{end}}{{else}}<span class="muted">not numbered by this client</span>{{end}}{{end}}</dd>
+    <dt>Scan challenges</dt><dd>{{with $d.Link}}{{if .Asked}}{{.Asked}} asked · {{.OK}} answered as expected{{if .Bad}} · <span class="bad">{{.Late}} late, {{.Missed}} missed, {{.Mismatch}} wrong, {{.Declined}} declined</span>{{end}}{{else if .Answers}}<span class="muted">none asked yet</span>{{else}}<span class="muted">this client does not answer them</span>{{end}}{{end}}</dd>
+    <dt>SDK build</dt><dd>{{with $d.Link}}{{if .SDK}}<span class="mono">{{short .SDK}}</span> {{if eq .SDKBuild "registered"}}registered{{else if eq .SDKBuild "unregistered"}}<span class="bad">not a registered build</span>{{else}}<small class="muted">no build registered to compare with</small>{{end}}{{else}}<span class="muted">not reported</span>{{end}}{{end}}</dd>
+  </dl>
+  <p class="muted"><small>This says how much the scanner could see, not what the player did. Missing coverage, a late answer or a scanner that cannot run is never counted toward a ban.</small></p>
   {{else}}<p class="empty">No heartbeat telemetry recorded</p>{{end}}
 </section>
 </div>
@@ -42,9 +51,9 @@
 <section class="card">
   <h2>Scan coverage</h2>
   <table class="compact">
-    <thead><tr><th>Job</th><th class="num">Passes completed</th><th class="num">Overruns</th><th>Status</th></tr></thead>
-    <tbody>{{range $d.Coverage}}<tr><td class="mono">{{.Job}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Overruns}}</td>
-      <td>{{if .Quarantined}}<span class="bad">quarantined</span>{{else if .Runs}}covering{{else}}<span class="muted">first pass pending</span>{{end}}</td></tr>{{end}}</tbody>
+    <thead><tr><th>Job</th><th class="num">Passes completed</th><th class="num">Could not observe</th><th class="num">Overruns</th><th>Status</th></tr></thead>
+    <tbody>{{range $d.Coverage}}<tr><td class="mono">{{.Job}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Overruns}}</td>
+      <td>{{if .Quarantined}}<span class="bad">quarantined</span>{{else if .Unavailable}}<span class="bad">cannot work on this PC</span>{{else if .Runs}}covering{{if .Failed}} <small class="muted">({{.Failed}} failed{{with .Why}}: {{.}}{{end}})</small>{{end}}{{else if .Failed}}<span class="bad">no pass observed{{with .Why}}: {{.}}{{end}}</span>{{else}}<span class="muted">first pass pending</span>{{end}}{{if .Panics}} <small class="bad">{{.Panics}} crashed</small>{{end}}</td></tr>{{end}}</tbody>
   </table>
 </section>
 {{end}}

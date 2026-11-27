@@ -416,16 +416,19 @@ type sessionData struct {
 	S         *store.Session
 	Telemetry *store.Telemetry
 	Coverage  []coverage
-	Evidence  []store.Evidence
-	CPUShare  float64 // worker CPU as a fraction of one core over the session
-	Gameplay  []store.GameplaySummary
-	Leaks     []*leakView
-	Decoys    []*decoyView
-	Oracle    *oracleView
-	Label     labelCard
-	Ban       banCard
-	Drivers   *driverCard
-	Replays   []store.MatchReplay
+	// Link is what the gateway saw of the connection: heartbeat numbering, staleness, scan
+	// challenges and the client's scanner state (pipeline: linkTotals).
+	Link     linkView
+	Evidence []store.Evidence
+	CPUShare float64 // worker CPU as a fraction of one core over the session
+	Gameplay []store.GameplaySummary
+	Leaks    []*leakView
+	Decoys   []*decoyView
+	Oracle   *oracleView
+	Label    labelCard
+	Ban      banCard
+	Drivers  *driverCard
+	Replays  []store.MatchReplay
 }
 
 type labelCard struct {
@@ -439,7 +442,51 @@ type coverage struct {
 	Runs        uint64 `json:"runs"`
 	Overruns    uint64 `json:"overruns"`
 	Quarantined bool   `json:"quarantined"`
+	Failed      uint64 `json:"failed"`
+	LastFail    uint32 `json:"last_fail"`
+	Unavailable bool   `json:"unavailable"`
+	Aborted     uint64 `json:"aborted"`
+	Panics      uint64 `json:"panics"`
 }
+
+// Why is the reason of the job's latest failed pass, in words.
+func (c coverage) Why() string {
+	switch c.LastFail {
+	case 1:
+		return "not available on this system"
+	case 2:
+		return "the system refused access"
+	case 3:
+		return "a read failed"
+	case 4:
+		return "an internal error"
+	}
+	return ""
+}
+
+// linkView is the session's link totals as the page shows them.
+type linkView struct {
+	Seq       uint64 `json:"seq"`
+	Missing   uint64 `json:"missing"`
+	Ignored   uint64 `json:"ignored"`
+	Repeated  uint64 `json:"repeated"`
+	Stale     uint64 `json:"stale"`
+	Scanner   string `json:"scanner"`
+	Ticks     uint64 `json:"ticks"`
+	Suspended uint32 `json:"suspended"`
+	SDK       string `json:"sdk"`
+	SDKBuild  string `json:"sdk_build"`
+	Answers   bool   `json:"answers"`
+	Asked     int    `json:"asked"`
+	OK        int    `json:"ok"`
+	Late      int    `json:"late"`
+	Missed    int    `json:"missed"`
+	Mismatch  int    `json:"mismatch"`
+	Declined  int    `json:"declined"`
+}
+
+// Bad is the number of challenges that were not answered as expected.
+func (l linkView) Bad() int { return l.Late + l.Missed + l.Mismatch + l.Declined }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request, tenant string) {
 	ctx := r.Context()
@@ -456,6 +503,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request, tenant string) 
 	if t, err := s.st.GetTelemetry(ctx, tenant, id); err == nil {
 		d.Telemetry = t
 		_ = json.Unmarshal([]byte(t.Coverage), &d.Coverage)
+		_ = json.Unmarshal([]byte(t.Link), &d.Link)
 		if span := t.UpdatedAt.Sub(sess.CreatedAt); span > 0 {
 			d.CPUShare = float64(t.WorkerCPUNs+t.InputThreadCPUNs) / float64(span.Nanoseconds())
 		}

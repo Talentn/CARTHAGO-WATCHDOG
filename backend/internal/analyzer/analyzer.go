@@ -67,6 +67,10 @@ type Evidence struct {
 	NoticeOptIn bool
 	Held        string
 
+	// Subject tells apart several pieces of evidence of one rule in one session (a scan
+	// job's name). It is not shown.
+	Subject string
+
 	// engineCode: code_changed about a library other than the renderer and the client
 	// library. See Certain.
 	engineCode bool
@@ -249,6 +253,16 @@ func (c Config) ClassifyFinding(code uint32, a, b uint64, detail string) (Eviden
 		// reviewer and carries no risk until build ground truth exists to compare against.
 		return ev("external_exec_regions", SeverityInfo, 0.1, false,
 			fmt.Sprintf("%d executable regions without a backing file (%d KB), seen from outside the process", a, b&(1<<48-1)>>10)), true
+	case pb.FindingCode_FINDING_CODE_SELF_CHECK:
+		what := "code"
+		if pb.SelfCheckKind(b) == pb.SelfCheckKind_SELF_CHECK_KIND_EXPORTS {
+			what = "export table"
+		}
+		// What the SDK says about itself. Security software and overlays change code in a
+		// process too, and a cheat that can change the SDK can also silence this check, so
+		// it is a note about the scanner (class health), not a finding against the player.
+		return Evidence{Rule: "sdk_self_check", Severity: SeverityLow, Score: 0.3,
+			Summary: fmt.Sprintf("the SDK's own %s in memory differs from its file at %#x; a signal about the scanner and never proof", what, a)}, true
 	case pb.FindingCode_FINDING_CODE_MITIGATIONS, pb.FindingCode_FINDING_CODE_MODULE_LOADED, pb.FindingCode_FINDING_CODE_THREAD_START_LOADER,
 		pb.FindingCode_FINDING_CODE_MODULE_FILE:
 		// A module's file hash is evidence only when the pipeline finds it on the studio's

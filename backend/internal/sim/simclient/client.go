@@ -18,6 +18,7 @@ import (
 
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/protocol"
+	"carthago/backend/internal/sdkref"
 )
 
 // A PC's device key. An account that signs in on the same PC presents the same key.
@@ -53,12 +54,68 @@ type Player struct {
 	acks, notices int
 	kicked        string
 	closed        bool
+
+	// Legacy, set before the first heartbeat, makes this a client from before heartbeats
+	// were numbered and the scanner reported its state: it sends neither.
+	Legacy bool
+	// What an honest client keeps for its heartbeats: their number, the timestamp of the
+	// latest server message, the simulated scanner's pass counts and the scan challenges
+	// it has not answered yet.
+	beats     uint64
+	serverTS  uint64
+	started   time.Time
+	runs      map[string]uint64
+	challenge []*pb.ScanChallenge
+}
+
+// simJobs are the scan jobs the simulated scanner reports passes of.
+var simJobs = []string{"modules", "memory", "threads", "hooks", "handles"}
+
+// fill makes hb what an honest client of the current SDK sends: numbered, dated by the
+// latest server message, with the scanner's state and the answers to the gateway's scan
+// challenges. The simulated scanner has no code of its own to check, so it names no SDK
+// build and is asked only for passes of its jobs. Called with p.mu held.
+func (p *Player) fill(hb *pb.Heartbeat) {
+	if p.Legacy || hb.Seq != 0 {
+		return
+	}
+	if p.started.IsZero() {
+		p.started = time.Now()
+		p.runs = map[string]uint64{}
+	}
+	p.beats++
+	hb.Seq, hb.EchoServerTsMs = p.beats, p.serverTS
+	for _, j := range simJobs {
+		p.runs[j]++
+	}
+	for _, c := range p.challenge {
+		a := &pb.ScanAnswer{Id: c.Id, Status: uint32(pb.ScanAnswerStatus_SCAN_ANSWER_STATUS_UNSUPPORTED)}
+		if _, ok := p.runs[c.Job]; ok && pb.ScanChallengeKind(c.Kind) == pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_RUN_JOB {
+			p.runs[c.Job]++
+			a.Status, a.RunsCompleted = uint32(pb.ScanAnswerStatus_SCAN_ANSWER_STATUS_OK), p.runs[c.Job]
+			a.Digest = sdkref.RunJobAnswer(c.Nonce, c.Id, c.Job, a.RunsCompleted)
+		}
+		hb.Answers = append(hb.Answers, a)
+	}
+	p.challenge = nil
+	if hb.Scanner == nil {
+		hb.Scanner = &pb.ScannerStatus{State: uint32(pb.ScannerState_SCANNER_STATE_RUNNING), Jobs: uint32(len(simJobs)), AnswersChallenges: true,
+			WorkerTicks: 1 + uint64(time.Since(p.started)/(50*time.Millisecond)) + p.beats}
+	}
+	if len(hb.Coverage) == 0 {
+		for _, j := range simJobs {
+			hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: p.runs[j]})
+		}
+	}
 }
 
 func (p *Player) Send(ctx context.Context, m *pb.ClientMsg) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	m.Seq, m.SessionId, m.ClientTsMs = p.sendSeq, p.SID, uint64(time.Now().UnixMilli())
+	if hb := m.GetHeartbeat(); hb != nil {
+		p.fill(hb)
+	}
 	pt, err := proto.Marshal(m)
 	if err != nil {
 		return err
@@ -81,7 +138,16 @@ func (p *Player) recv(ctx context.Context, seq uint64) (*pb.ServerMsg, error) {
 		return nil, err
 	}
 	var m pb.ServerMsg
-	return &m, proto.Unmarshal(pt, &m)
+	if err := proto.Unmarshal(pt, &m); err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	p.serverTS = m.ServerTsMs
+	if c := m.GetHeartbeatAck().GetChallenge(); c != nil && len(p.challenge) < 16 {
+		p.challenge = append(p.challenge, c)
+	}
+	p.mu.Unlock()
+	return &m, nil
 }
 
 // report sends one heartbeat with what the client's scans found.
