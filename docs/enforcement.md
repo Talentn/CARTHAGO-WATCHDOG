@@ -147,11 +147,13 @@ all evidence of class `health` at tier advisory: `scanner_unavailable`, `scanner
 `scan_quarantined`, `coverage_regressed`, `telemetry_gap`, `telemetry_replay`,
 `telemetry_stale`, `telemetry_dropped`, `clock_restarted`, `scan_challenge_late`,
 `scan_challenge_missed`, `scan_challenge_mismatch`, `scan_challenge_declined`,
-`sdk_self_check`, `sdk_unknown_build`, `evidence_flood`.
+`sdk_self_check`, `sdk_unknown_build`, `evidence_flood`, and, for the renewal of a
+session's attestation, `attestation_expired` and `reattest_failed`.
 
 They set the session's scan coverage (full, degraded, none, unknown) on its page. They add
 nothing to a player's risk, are never read by the ban policy in any amount, raise no
-notice to the player and never kick. A scanner that cannot run is missing coverage, not
+notice to the player and never kick. An attestation that is not renewed lowers the
+session's trust level, which the studio's own queues may act on, and nothing else. A scanner that cannot run is missing coverage, not
 proof of cheating; a wrong answer to a challenge is a reason for a reviewer to look, not a
 verdict. See [`SECURITY-ARCHITECTURE.md`](SECURITY-ARCHITECTURE.md) for what these checks
 can and cannot establish.

@@ -156,6 +156,47 @@ show that the game process, or any user-mode process, is untouched**: a cheat st
 after boot changes none of the measurements. The trust level is recorded with every piece
 of evidence so that a reviewer sees it; the ban decision does not weigh it.
 
+### Trust levels: what each establishes and what it does not
+
+| Level | The gateway verified | It does not show |
+| --- | --- | --- |
+| 0 software key | The client holds the private half of a key kept in a file. | Anything about the PC. The file can be copied to another PC or deleted for a new identity. |
+| 1 TPM key claimed | The client holds a P-256 key and says it is in a TPM. Either nothing more was verified, or a check failed, or the TPM's certificate does not chain to a known manufacturer, or the attestation was not renewed in time (flag `attestation_expired`). | That a TPM exists. Any client can say this; level 1 is a claim, not a grade above 0. |
+| 2 attested | The device key cannot leave a TPM whose endorsement key a known manufacturer certified, the attestation key is in the same TPM, and a quote over this handshake's nonce matches the boot log. During the session the key has answered a fresh request within the allowed age. | How Windows was configured at boot beyond what the flags say. What runs now. That the PC answering is the PC playing. |
+| 3 ranked boot | Level 2, and the boot log shows Secure Boot on, HVCI on, code integrity on, and test signing, kernel debugging and boot debugging off. | **That the player is not cheating.** That no driver was loaded later, that no user-mode cheat runs, that firmware is honest (PCRs 0, 2 and 4 are replayed, not compared with reference values), that the TPM's certificate was not revoked. |
+
+At every level: attestation can be relayed. A cheater can let a clean PC with a TPM answer
+the handshake and the later requests while playing on another PC. Nothing in user mode
+prevents that. Renewal during the session means the clean PC has to stay online and in the
+loop for as long as the session lasts, and that session keys copied off the PC stop being
+renewed.
+
+### Expiry and renewal
+
+A session's attestation is not verified once and believed for good. Every five minutes
+(`-reattest-every`) the gateway sends the client a fresh 32-byte nonce in a heartbeat
+acknowledgement. The device key signs `SHA-256("carthago/v1/reattest" ‖ session id ‖
+nonce)`; for a TPM key the TPM makes that signature. The answer has to arrive within the
+deadline (one minute, or three heartbeat intervals if longer), a nonce is used once, and an
+answer to a nonce that is not open is not looked at.
+
+- The token carries `attested_at`: when the device key last answered. A game server can
+  apply its own limit (`Verifier::with_max_attestation_age`).
+- When no valid answer has come for fifteen minutes (`-attest-max-age`), or an answer
+  carries a signature that is not the device key's, the gateway sets the flag
+  `attestation_expired`, which caps the level at 1, issues a new token at once, updates the
+  session on the dashboard and tells the game servers watching the session (`TrustUpdate`
+  on the game-server channel). When the key answers again, the level comes back the same
+  way.
+- A client from before this request does not answer and is at level 1 after fifteen
+  minutes. A software key is never asked.
+- The lapse is recorded as advisory evidence (`attestation_expired`, `reattest_failed`,
+  class `health`). It lowers the trust level and does nothing else: no risk, no kick, no
+  ban.
+
+The boot measurements are not quoted again during the session. They describe the boot, and
+a reboot ends the session. What is renewed is the proof that the TPM-held key is at hand.
+
 ## What this design does not protect against
 
 - A kernel-mode cheat, a hypervisor under Windows, or hardware that reads memory over DMA.

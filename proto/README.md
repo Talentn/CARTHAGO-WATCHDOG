@@ -105,8 +105,11 @@ heartbeat echoing the gateway's own timestamp (see "Heartbeat continuity and fre
 
 PASETO **v4.public** (Ed25519) of the form `v4.public.<b64url(claims_json || sig)>.<b64url(footer)>`,
 where the footer is `{"kid":"<hex(SHA-256(pub)[..8])>"}` and the implicit assertion is empty. Claims (in
-this order): `iss, tenant, player_hash, device_id, session_id, iat, exp, trust_level, attest_flags`.
-`iat` and `exp` are RFC 3339 UTC strings in whole seconds. Verifiers allow 30 s of clock-skew
+this order): `iss, tenant, player_hash, device_id, session_id, iat, exp, trust_level, attest_flags`,
+and `attested_at` for a TPM device key (when the gateway last verified a fresh signature by
+that key, at the handshake or in a renewal; left out for a software key). A verifier that
+does not know `attested_at` ignores it.
+`iat`, `exp` and `attested_at` are RFC 3339 UTC strings in whole seconds. Verifiers allow 30 s of clock-skew
 leeway on `iat` and `exp`. The TTL is 15 minutes, and the gateway renews the token in a
 `HeartbeatAck` once less than 5 minutes remain.
 
@@ -122,17 +125,39 @@ leeway on `iat` and `exp`. The TTL is 15 minutes, and the gateway renews the tok
 | 12 `ek_chain_unknown_vendor` | an EK certificate exists, but no issuer path reaches a bundled root (unbundled vendor, self-issued, or missing intermediate) |
 | 13 `ek_chain_invalid` | the EK certificate does not certify this EK, or a signature, CA constraint or validity period on its chain fails |
 
+| 14 `attestation_expired` | the device key did not answer the gateway again within `-attest-max-age`, or answered with a signature that is not its own; set and cleared during the session |
+
 No bit among 10-13 set means no EK certificate was available.
 
 `trust_level`: 0 software key; 1 TPM key claimed, but attestation is missing or failed, or the EK
 chain is not verified; 2 attested (bits 0-3 plus 10 and 11); 3 attested and the ranked boot policy
-holds (bits 0-11). Bit 13 caps the level at 1 whatever else is set. A software key is always 0.
+holds (bits 0-11). Bits 13 and 14 cap the level at 1 whatever else is set. A software key is always 0.
+
+No level says that the player is not cheating. Level 3 says how the PC booted and that a
+TPM-held key answered recently; what each level does and does not establish is listed in
+[`docs/SECURITY-ARCHITECTURE.md`](../docs/SECURITY-ARCHITECTURE.md).
+
+### Renewal during the session
+
+A `HeartbeatAck` may carry a `ReattestRequest` (a 32-byte nonce and a deadline). The client
+answers in its next heartbeat with a `ReattestAnswer`: the nonce and the device key's
+signature over `SHA-256("carthago/v1/reattest" || session_id(16) || nonce)`, made like the
+handshake's signature (Ed25519 over the 32 bytes as the message; ECDSA P-256 over them as
+the digest, raw `r || s`), or an `error` of at most 128 bytes when it cannot sign. Only
+sessions with a TPM device key are asked, every `-reattest-every` (5 minutes). A nonce is
+open until its deadline plus one heartbeat interval and is used once. When the last valid
+answer is older than `-attest-max-age` (15 minutes), or an answer's signature is wrong, the
+gateway sets bit 14, renews the token at once with the lower level, and sends `TrustUpdate`
+to the game servers watching the session; a later valid answer clears the bit the same way.
+A client that does not know the request ignores it and is at level 1 once the age has
+passed. Golden vector: `reattest_nonce` and `reattest_digest` in `handshake.json`.
 
 ## Game-server channel
 
 `/v1/gs` WebSocket, authenticated with `Authorization: Bearer <tenant server key>`. It carries
-`GsClientMsg{Watch|Unwatch}` and `GsServerMsg{Kick|WatchAck}`, one protobuf message per binary
-frame. The gateway pushes `Kick` when a watched session misses its heartbeat deadline, breaks
+`GsClientMsg{Watch|Unwatch}` and `GsServerMsg{Kick|WatchAck|TrustUpdate}`, one protobuf message
+per binary frame. `TrustUpdate` says that a watched session's trust level changed after its
+token was issued (see "Renewal during the session"); a game server from before it ignores it. The gateway pushes `Kick` when a watched session misses its heartbeat deadline, breaks
 the protocol, or (with `-auto-kick`, off by default) produces critical integrity evidence.
 `-auto-kick` acts on a single finding reported by the client; a kick ends the session and
 is not a ban.
@@ -237,7 +262,8 @@ The gateway refuses what exceeds these; the SDKs stay well inside them.
   and 16 chain certificates of at most 16 KiB each.
 - Heartbeat: at most 128 findings with a `detail` of at most 64 bytes, 64 coverage
   entries, and 16 scan answers with a digest of at most 64 bytes; `sdk_code_id` is empty or
-  32 bytes. A session that sends more is ended.
+  32 bytes; a re-attestation answer has a nonce of at most 32 bytes, a signature of at most
+  128 and an error of at most 128. A session that sends more is ended.
 - Gameplay batch: `tick_rate` at most 1000; slots 0-255; `session_id` and `player_hash` at
   most 128 bytes; yaw and pitch tracks of equal length. A batch that breaks these is
   refused in its `IngestAck` and does not advance the match.

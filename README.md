@@ -194,6 +194,8 @@ Useful flags: `-tenant id=server-key` and `-dashboard-key id=demo-key` (both rep
 dashboard key is the demo login described above),
 `-store memory`, `-auto-kick` (critical integrity evidence only),
 `-scan-challenge-every 1m` (how often a client is asked to prove its scanner runs; 0 never),
+`-reattest-every 5m` and `-attest-max-age 15m` (renewal of a TPM session's attestation; 0
+switches each off),
 `-client-notices` (tell a
 client when its session is flagged, see [Enforcement notice](#enforcement-notice); off by
 default), `-client-notices-strict` (also send the notices that are held back because an
@@ -588,6 +590,14 @@ cheating, and none of these signals counts toward a ban.
   handshake; an invalid or expired chain caps the session at trust 1.
 - TPM evidence raises the session's trust level. Studios gate ranked queues on the trust
   level carried in the token.
+- The attestation is renewed during the session: every five minutes the device key signs a
+  fresh nonce from the gateway (`-reattest-every`), and a session whose key has not answered
+  for fifteen (`-attest-max-age`) drops to level 1 in a new token, on the dashboard and on
+  the game-server channel. The token says when the key last answered (`attested_at`).
+- No trust level says that a player is not cheating. Level 3 says how the PC booted and
+  that a TPM-held key answered recently, and the answer can be relayed from another PC.
+  What each level does and does not establish:
+  [`docs/SECURITY-ARCHITECTURE.md`](docs/SECURITY-ARCHITECTURE.md).
 
 **Transport.** rustls TLS 1.3 only, with SPKI pinning in place of hostname and CA checks;
 `wss://` requires at least one pin, and plain `ws://` is allowed only to loopback.
