@@ -29,6 +29,11 @@ const (
 	// MaxPerHour and MaxPerDay are how many reports one reporter may make.
 	MaxPerHour = 6
 	MaxPerDay  = 20
+	// MaxPerStudioHour is how many new reports one studio may make in an hour, whoever
+	// the reporters are. The reporter's id is whatever the game server says it is, so the
+	// limits per reporter do not hold against a server, or a stolen server key, that
+	// makes ids up; this one does. Service.PerStudioHour replaces it.
+	MaxPerStudioHour = 3000
 	// MaxMatchMs is the latest moment of a match a report can name: a day.
 	MaxMatchMs = 24 * 60 * 60 * 1000
 	// Retention is how long a report is kept.
@@ -69,9 +74,16 @@ func (e *InvalidError) Error() string { return e.Msg }
 
 // RateError: the reporter has made as many reports as allowed. RetryAfter is how long
 // until the next one is taken.
-type RateError struct{ RetryAfter time.Duration }
+type RateError struct {
+	RetryAfter time.Duration
+	// Studio: it is the studio's limit that was reached, not the reporter's.
+	Studio bool
+}
 
 func (e *RateError) Error() string {
+	if e.Studio {
+		return "this studio has made as many reports as it may in an hour; reports are taken again later"
+	}
 	return fmt.Sprintf("this reporter has made as many reports as allowed (%d an hour, %d a day)", MaxPerHour, MaxPerDay)
 }
 
@@ -148,8 +160,35 @@ type Service struct {
 	st  store.ReportStore
 	now func() time.Time
 
+	// PerStudioHour is the studio's limit; 0 means MaxPerStudioHour. Set it before use.
+	PerStudioHour int
+
 	mu     sync.Mutex // one submission at a time, so the limits hold under concurrency
 	pruned time.Time
+	// taken holds, per studio, when each report of the last hour was accepted, oldest
+	// first. It is in memory: a restart forgets it, the limits per reporter are in the store.
+	taken map[string][]time.Time
+}
+
+// studioLimit refuses a new report of a studio that reached its hourly limit.
+func (s *Service) studioLimit(tenant string, now time.Time) error {
+	limit := s.PerStudioHour
+	if limit <= 0 {
+		limit = MaxPerStudioHour
+	}
+	at := s.taken[tenant]
+	for len(at) > 0 && !at[0].After(now.Add(-time.Hour)) {
+		at = at[1:]
+	}
+	if len(at) == 0 {
+		delete(s.taken, tenant)
+	} else {
+		s.taken[tenant] = at
+	}
+	if len(at) >= limit {
+		return &RateError{RetryAfter: at[0].Add(time.Hour).Sub(now), Studio: true}
+	}
+	return nil
 }
 
 func New(st store.ReportStore, now func() time.Time) *Service {
@@ -196,6 +235,9 @@ func (s *Service) Submit(ctx context.Context, tenant string, in Submission) (Out
 			return Outcome{}, &RateError{RetryAfter: recent[len(recent)-1].CreatedAt.Add(lim.window).Sub(now)}
 		}
 	}
+	if err := s.studioLimit(tenant, now); err != nil {
+		return Outcome{}, err
+	}
 	added, err := s.st.AddPlayerReport(ctx, r)
 	if err != nil {
 		return Outcome{}, err
@@ -203,6 +245,10 @@ func (s *Service) Submit(ctx context.Context, tenant string, in Submission) (Out
 	if !added {
 		return Outcome{ID: r.ID, Status: StatusDuplicate}, nil
 	}
+	if s.taken == nil {
+		s.taken = map[string][]time.Time{}
+	}
+	s.taken[tenant] = append(s.taken[tenant], now)
 	return Outcome{ID: r.ID, Status: StatusAccepted}, nil
 }
 

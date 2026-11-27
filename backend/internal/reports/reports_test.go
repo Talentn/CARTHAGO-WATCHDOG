@@ -215,3 +215,53 @@ func TestWeight(t *testing.T) {
 		}
 	}
 }
+
+// BE-12. A game server chooses the reporter's id, so one that makes ids up is not held
+// by the limits per reporter. The studio's own limit holds whoever the reporters are, is
+// per studio, and lets reports through again as the hour moves on.
+func TestSubmitLimitsEachStudio(t *testing.T) {
+	st := store.NewMemory()
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+	svc := New(st, func() time.Time { return now })
+	svc.PerStudioHour = 5
+	ctx := context.Background()
+	submit := func(tenant string, i int) (Outcome, error) {
+		in := good()
+		in.Reporter, in.Match = fmt.Sprintf("invented-%d", i), fmt.Sprintf("m%d", i)
+		return svc.Submit(ctx, tenant, in)
+	}
+	for i := 0; i < 5; i++ {
+		if out, err := submit("t1", i); err != nil || out.Status != StatusAccepted {
+			t.Fatalf("report %d: %+v %v", i, out, err)
+		}
+		now = now.Add(10 * time.Minute)
+	}
+	_, err := submit("t1", 5)
+	var rate *RateError
+	if !errors.As(err, &rate) || !rate.Studio || rate.RetryAfter != 10*time.Minute {
+		t.Fatalf("the sixth report of the hour: %v (%+v), want the studio's limit with 10 minutes to wait", err, rate)
+	}
+	if !strings.Contains(rate.Error(), "studio") {
+		t.Errorf("the message does not name the studio: %s", rate.Error())
+	}
+	// A repeat of a report already made is still answered as a duplicate.
+	if out, err := submit("t1", 0); err != nil || out.Status != StatusDuplicate {
+		t.Errorf("a repeat while the studio is limited: %+v %v", out, err)
+	}
+	// Another studio is not held by it.
+	if out, err := submit("t2", 5); err != nil || out.Status != StatusAccepted {
+		t.Errorf("another studio: %+v %v", out, err)
+	}
+	// Refused reports do not count: after the ten minutes exactly one more is taken.
+	now = now.Add(10 * time.Minute)
+	if out, err := submit("t1", 6); err != nil || out.Status != StatusAccepted {
+		t.Fatalf("after the wait: %+v %v", out, err)
+	}
+	if _, err := submit("t1", 7); !errors.As(err, &rate) || !rate.Studio {
+		t.Fatalf("the limit did not hold after the wait: %v", err)
+	}
+	// The default is in force when nothing is set.
+	if d := New(st, nil); d.studioLimit("t1", now) != nil || MaxPerStudioHour < MaxPerHour {
+		t.Error("default studio limit")
+	}
+}

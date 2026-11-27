@@ -65,6 +65,9 @@ func TestOpsFlags(t *testing.T) {
 		{"no time to shut down", []string{"-shutdown-timeout", "0s"}, "", "-shutdown-timeout"},
 		{"negative grace", []string{"-restart-grace", "-1s"}, "", "-restart-grace"},
 		{"negative queue", []string{"-analysis-queue", "-5"}, "", "-analysis-queue"},
+		{"negative report limit", []string{"-reports-per-hour", "-1"}, "", "-reports-per-hour"},
+		{"a retention shorter than evidence lasts", []string{"-retention-days", "30"}, "", "-retention-days"},
+		{"a retention of a year", []string{"-retention-days", "365"}, "", ""},
 	} {
 		t.Setenv(envOpsToken, c.env)
 		err := parseOps(t, c.args...).check()
