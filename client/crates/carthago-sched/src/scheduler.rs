@@ -146,6 +146,31 @@ impl Shared {
     }
 }
 
+/// Sets the scheduler's activity from any thread: one atomic store and a wake-up of the
+/// worker. It takes no lock and does not allocate.
+#[derive(Clone)]
+pub struct ActivityHandle {
+    shared: Arc<Shared>,
+    worker: Option<std::thread::Thread>,
+}
+
+impl ActivityHandle {
+    /// Wakes the worker only when the activity changed, so a game that sets the same
+    /// activity every frame pays one atomic swap and causes no wake-up.
+    pub fn set(&self, a: Activity) {
+        if self.shared.activity.swap(a as u8, Relaxed) == a as u8 {
+            return;
+        }
+        if let Some(w) = &self.worker {
+            w.unpark();
+        }
+    }
+
+    pub fn get(&self) -> Activity {
+        Activity::from_u8(self.shared.activity.load(Relaxed))
+    }
+}
+
 /// Handle owned by the game thread. `tick()` is the only per-frame call.
 pub struct Scheduler {
     shared: Arc<Shared>,
@@ -248,9 +273,16 @@ impl Scheduler {
     }
 
     pub fn set_activity(&self, a: Activity) {
-        self.shared.activity.store(a as u8, Relaxed);
-        if let Some(w) = &self.worker {
-            w.thread().unpark();
+        self.activity_handle().set(a);
+    }
+
+    /// A handle that sets the activity without the scheduler itself: an owner that keeps
+    /// the scheduler behind a lock gives this to the game thread, which then never waits
+    /// for that lock.
+    pub fn activity_handle(&self) -> ActivityHandle {
+        ActivityHandle {
+            shared: self.shared.clone(),
+            worker: self.worker.as_ref().map(|w| w.thread().clone()),
         }
     }
 

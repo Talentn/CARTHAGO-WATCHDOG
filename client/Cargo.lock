@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "abi-check"
+version = "0.0.1"
+dependencies = [
+ "carthago-crypto",
+ "carthago-gameserver",
+ "carthago-sentinel",
+ "cc",
+]
+
+[[package]]
 name = "aead"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -171,6 +181,7 @@ dependencies = [
  "carthago-proto",
  "carthago-scan",
  "carthago-sched",
+ "carthago-testgw",
  "ed25519-dalek",
  "hex",
  "prost",
@@ -223,6 +234,16 @@ dependencies = [
  "hex",
  "serde_json",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "carthago-gameserver"
+version = "0.0.1"
+dependencies = [
+ "carthago-crypto",
+ "carthago-net",
+ "carthago-server",
+ "carthago-testgw",
 ]
 
 [[package]]
@@ -296,6 +317,7 @@ dependencies = [
  "carthago-crypto",
  "carthago-net",
  "carthago-sched",
+ "carthago-testgw",
  "hex",
 ]
 
@@ -306,11 +328,25 @@ dependencies = [
  "carthago-crypto",
  "carthago-net",
  "carthago-proto",
+ "carthago-testgw",
  "hex",
  "prost",
  "serde",
  "serde_json",
  "thiserror",
+ "tungstenite",
+]
+
+[[package]]
+name = "carthago-testgw"
+version = "0.0.1"
+dependencies = [
+ "carthago-crypto",
+ "carthago-proto",
+ "ed25519-dalek",
+ "hex",
+ "prost",
+ "sha2",
  "tungstenite",
 ]
 

@@ -65,7 +65,6 @@ jobs:
         run: >-
           cargo clippy --workspace --all-targets --locked
           --exclude sched-spike --exclude carthago-attest --exclude attest-spike
-          --exclude carthago-core --exclude carthago-sentinel
           -- -D warnings
       - name: clippy, whole workspace for the Windows target
         if: ${{ !cancelled() }}
@@ -89,10 +88,10 @@ jobs:
           key: test
       - name: cargo test
         # The excluded crates only build for Windows; the README leaves them out on Linux.
+        # abi-check compiles the SDK's headers with the runner's C and C++ compilers.
         run: >-
           cargo test --workspace --locked
           --exclude sched-spike --exclude carthago-attest --exclude attest-spike
-          --exclude carthago-core --exclude carthago-sentinel
 
   audit:
     name: cargo audit

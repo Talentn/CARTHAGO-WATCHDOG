@@ -1,13 +1,17 @@
 //! Device identity: a non-exportable PCP (TPM) P-256 key with an attestation key, or a
-//! software Ed25519 fallback that earns a lower trust level (plan §5.4 step 1).
+//! software Ed25519 fallback that earns a lower trust level (plan §5.4 step 1). The TPM
+//! identity exists on Windows only; on other systems (where the runtime is built for its
+//! tests) the software key is the only identity.
 
 use std::path::PathBuf;
 
+#[cfg(windows)]
 use carthago_attest::{ek_chain, AttestationKey, Key, SigningAlg, Tpm, ALG_SHA256};
 use carthago_crypto::SigningKey;
 use carthago_proto::v1 as pb;
 use sha2::{Digest, Sha256};
 
+#[cfg(windows)]
 const AK_NAME: &str = "carthago-ak";
 
 fn data_dir() -> PathBuf {
@@ -22,6 +26,7 @@ fn tenant_tag(tenant: &str) -> String {
     hex::encode(&Sha256::digest(format!("carthago tenant key name: {tenant}"))[..6])
 }
 
+#[cfg(windows)]
 pub struct TpmDevice {
     tpm: Tpm,
     ak: AttestationKey,
@@ -31,10 +36,12 @@ pub struct TpmDevice {
 }
 
 pub enum DeviceIdentity {
+    #[cfg(windows)]
     Tpm(Box<TpmDevice>),
     Software(Box<SigningKey>),
 }
 
+#[cfg(windows)]
 /// `BCRYPT_ECCPUBLIC_BLOB` ("ECS1", cbKey = 32, X, Y) to an uncompressed SEC1 point.
 fn ecs1_to_sec1(blob: &[u8]) -> Result<Vec<u8>, String> {
     if blob.len() != 8 + 64
@@ -49,6 +56,7 @@ fn ecs1_to_sec1(blob: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+#[cfg(windows)]
 impl TpmDevice {
     fn open(tenant: &str) -> Result<Self, String> {
         let tpm = Tpm::open().map_err(|e| format!("open PCP: {e}"))?;
@@ -185,6 +193,7 @@ fn software_key(tenant: &str) -> Result<SigningKey, String> {
     Ok(SigningKey::from_bytes(&seed))
 }
 
+#[cfg(windows)]
 pub(crate) fn getrandom(buf: &mut [u8]) -> Result<(), String> {
     use windows_sys::Win32::Security::Cryptography::{
         BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
@@ -203,15 +212,26 @@ pub(crate) fn getrandom(buf: &mut [u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(windows))]
+pub(crate) fn getrandom(buf: &mut [u8]) -> Result<(), String> {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .map_err(|e| format!("/dev/urandom: {e}"))
+}
+
 impl DeviceIdentity {
     /// Opens the TPM identity, or falls back to the software key. The second value says why
     /// the TPM was not used.
     pub fn open(tenant: &str, allow_tpm: bool) -> Result<(Self, Option<String>), String> {
         let why = if allow_tpm {
+            #[cfg(windows)]
             match TpmDevice::open(tenant) {
                 Ok(d) => return Ok((Self::Tpm(Box::new(d)), None)),
                 Err(e) => e,
             }
+            #[cfg(not(windows))]
+            "no TPM identity on this system".to_owned()
         } else {
             "TPM disabled by configuration".to_owned()
         };
@@ -220,6 +240,7 @@ impl DeviceIdentity {
 
     pub fn device_key(&self) -> pb::DeviceKey {
         match self {
+            #[cfg(windows)]
             Self::Tpm(d) => pb::DeviceKey {
                 alg: pb::DeviceKeyAlg::EcdsaP256Tpm as i32,
                 public_key: d.sec1.clone(),
@@ -232,11 +253,16 @@ impl DeviceIdentity {
     }
 
     pub fn is_tpm(&self) -> bool {
-        matches!(self, Self::Tpm(_))
+        match self {
+            #[cfg(windows)]
+            Self::Tpm(_) => true,
+            Self::Software(_) => false,
+        }
     }
 
     pub fn enrollment(&self) -> Option<pb::TpmEnrollment> {
         match self {
+            #[cfg(windows)]
             Self::Tpm(d) => Some(d.enrollment.clone()),
             Self::Software(_) => None,
         }
@@ -244,6 +270,7 @@ impl DeviceIdentity {
 
     pub fn tpm_manufacturer(&self) -> String {
         match self {
+            #[cfg(windows)]
             Self::Tpm(d) => d.enrollment.tpm_manufacturer.clone(),
             Self::Software(_) => String::new(),
         }
@@ -252,6 +279,7 @@ impl DeviceIdentity {
     /// Signs the handshake `prove_digest`.
     pub fn sign_prove(&self, digest: &[u8; 32]) -> Result<Vec<u8>, String> {
         match self {
+            #[cfg(windows)]
             Self::Tpm(d) => d
                 .key
                 .sign_sha256(digest)
@@ -272,8 +300,12 @@ impl DeviceIdentity {
 
     pub fn evidence(&self, req: &pb::AttestRequest, nonce: &[u8; 32]) -> Option<pb::TpmEvidence> {
         match self {
+            #[cfg(windows)]
             Self::Tpm(d) => Some(d.evidence(req, nonce)),
-            Self::Software(_) => None,
+            Self::Software(_) => {
+                let _ = (req, nonce);
+                None
+            }
         }
     }
 }

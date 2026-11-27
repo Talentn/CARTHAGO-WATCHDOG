@@ -56,7 +56,7 @@ if (-not $SkipBuild) {
     Pop-Location
 
     Step "build C++ sample (cmake)"
-    cmake -S (Join-Path $root "sdk\native\sample") -B $sampleBuild "-DCARTHAGO_SENTINEL_LIB_DIR=$($rel -replace '\\','/')" | Out-Null
+    cmake -S (Join-Path $root "sdk\native\sample") -B $sampleBuild "-DCARTHAGO_SENTINEL_LIB_DIR=$($rel -replace '\\','/')" "-DCARTHAGO_SENTINEL_DEV_HOOKS=ON" | Out-Null
     if ($LASTEXITCODE) { Die "cmake configure" }
     cmake --build $sampleBuild --config Release
     if ($LASTEXITCODE) { Die "cmake build" }

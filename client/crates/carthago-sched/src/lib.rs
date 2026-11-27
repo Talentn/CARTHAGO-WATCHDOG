@@ -16,6 +16,7 @@ pub use job::{
     drive, drive_report, Activity, Ctx, Detail, FailReason, Finding, Job, JobBudget, Step,
 };
 pub use scheduler::{
-    Answer, AnswerStatus, Challenge, Config, Responder, Scheduler, CHALLENGE_RUN_JOB,
+    ActivityHandle, Answer, AnswerStatus, Challenge, Config, Responder, Scheduler,
+    CHALLENGE_RUN_JOB,
 };
 pub use stats::{Histogram, JobStats, SchedStats};

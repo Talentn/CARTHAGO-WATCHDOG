@@ -1,0 +1,17 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.0.1",
+  "FriendlyName": "Carthago Watchdog",
+  "Description": "Client and dedicated-server integration of the Carthago Watchdog SDK through its C ABI.",
+  "Category": "Networking",
+  "CanContainContent": false,
+  "Modules": [
+    {
+      "Name": "CarthagoWatchdog",
+      "Type": "Runtime",
+      "LoadingPhase": "Default",
+      "PlatformAllowList": [ "Win64", "Linux" ]
+    }
+  ]
+}

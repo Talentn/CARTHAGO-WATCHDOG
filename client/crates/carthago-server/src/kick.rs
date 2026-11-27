@@ -2,9 +2,11 @@
 //! kicks (heartbeat timeout, protocol violation). Reconnects with backoff and re-watches.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use carthago_net::{Pin, Stream};
 use carthago_proto::v1 as pb;
@@ -44,9 +46,38 @@ enum Cmd {
     Unwatch(String),
 }
 
+/// Whether the listener is connected to the gateway, and since when it is not.
+pub(crate) struct Link {
+    connected: AtomicBool,
+    down_since: Mutex<Instant>,
+}
+
+impl Link {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            connected: AtomicBool::new(false),
+            down_since: Mutex::new(Instant::now()),
+        })
+    }
+
+    fn up(&self) {
+        self.connected.store(true, Relaxed);
+    }
+
+    fn down(&self) {
+        if self.connected.swap(false, Relaxed) {
+            *self
+                .down_since
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        }
+    }
+}
+
 pub struct KickListener {
     cmd: Option<Sender<Cmd>>,
     thread: Option<JoinHandle<()>>,
+    link: Arc<Link>,
 }
 
 impl KickListener {
@@ -55,10 +86,10 @@ impl KickListener {
     /// keys (SHA-256 of the SPKI), required for `wss://`.
     pub fn start(url: &str, server_key: &str, tls_pins: &[Pin]) -> (Self, Receiver<GsEvent>) {
         let (url, key, pins) = (url.to_owned(), server_key.to_owned(), tls_pins.to_vec());
-        Self::start_with(move |cmd_rx, ev_tx| {
+        Self::start_with(move |cmd_rx, ev_tx, link| {
             std::thread::Builder::new()
                 .name("carthago-gs-kick".into())
-                .spawn(move || run(&url, &key, &pins, cmd_rx, ev_tx))
+                .spawn(move || run(&url, &key, &pins, cmd_rx, ev_tx, &link))
         })
     }
 
@@ -66,15 +97,17 @@ impl KickListener {
     /// memory) reports [`GsEvent::Disconnected`] once and stays disconnected; it does not
     /// take the game server down.
     fn start_with(
-        spawn: impl FnOnce(Receiver<Cmd>, Sender<GsEvent>) -> std::io::Result<JoinHandle<()>>,
+        spawn: impl FnOnce(Receiver<Cmd>, Sender<GsEvent>, Arc<Link>) -> std::io::Result<JoinHandle<()>>,
     ) -> (Self, Receiver<GsEvent>) {
         let (cmd_tx, cmd_rx) = channel();
         let (ev_tx, ev_rx) = channel();
-        match spawn(cmd_rx, ev_tx.clone()) {
+        let link = Link::new();
+        match spawn(cmd_rx, ev_tx.clone(), link.clone()) {
             Ok(thread) => (
                 Self {
                     cmd: Some(cmd_tx),
                     thread: Some(thread),
+                    link,
                 },
                 ev_rx,
             ),
@@ -86,6 +119,7 @@ impl KickListener {
                     Self {
                         cmd: None,
                         thread: None,
+                        link,
                     },
                     ev_rx,
                 )
@@ -103,6 +137,28 @@ impl KickListener {
         if let Some(c) = &self.cmd {
             let _ = c.send(Cmd::Unwatch(session_id.to_owned()));
         }
+    }
+
+    /// Whether the channel to the gateway is up right now. While it is down this server
+    /// receives no kick and no trust change; they arrive when the sessions are watched
+    /// again after the reconnect.
+    pub fn connected(&self) -> bool {
+        self.link.connected.load(Relaxed)
+    }
+
+    /// How long the channel has been down: `None` while it is up. A listener that never
+    /// connected has been down since it was started.
+    pub fn down_for(&self) -> Option<Duration> {
+        if self.connected() {
+            return None;
+        }
+        Some(
+            self.link
+                .down_since
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .elapsed(),
+        )
     }
 }
 
@@ -136,7 +192,7 @@ fn send(ws: &mut WebSocket<Stream>, body: pb::gs_client_msg::Body) -> tungstenit
     ))
 }
 
-fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEvent>) {
+fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEvent>, link: &Link) {
     let mut watched: HashSet<String> = HashSet::new();
     let mut backoff = Duration::from_millis(250);
     loop {
@@ -163,6 +219,7 @@ fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEven
             }
         };
         backoff = Duration::from_millis(250);
+        link.up();
         let _ = ev.send(GsEvent::Connected);
         let mut ok = watched.iter().all(|s| {
             send(
@@ -235,14 +292,11 @@ fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEven
                 }
                 Ok(WsMessage::Close(_)) => ok = false,
                 Ok(_) => {}
-                Err(tungstenite::Error::Io(e))
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) => {}
+                Err(tungstenite::Error::Io(e)) if carthago_net::no_frame_yet(e.kind()) => {}
                 Err(_) => ok = false,
             }
         }
+        link.down();
         let _ = ev.send(GsEvent::Disconnected("connection lost".into()));
     }
 }
@@ -254,13 +308,15 @@ mod tests {
     #[test]
     fn a_listener_without_a_thread_reports_it_and_stays_usable() {
         let (listener, events) =
-            KickListener::start_with(|_, _| Err(std::io::Error::other("no threads left")));
+            KickListener::start_with(|_, _, _| Err(std::io::Error::other("no threads left")));
         match events.try_recv() {
             Ok(GsEvent::Disconnected(why)) => assert!(why.contains("no threads left"), "{why}"),
             other => panic!("expected a Disconnected event, got {other:?}"),
         }
         listener.watch("session");
         listener.unwatch("session");
+        assert!(!listener.connected());
+        assert!(listener.down_for().is_some());
         drop(listener);
         assert!(events.try_recv().is_err());
     }

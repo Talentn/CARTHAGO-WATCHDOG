@@ -1,0 +1,19 @@
+[package]
+name = "abi-check"
+description = "Compiles the SDK's C headers and compares them with the Rust side of the ABI"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+carthago-crypto = { path = "../../crates/carthago-crypto" }
+carthago-gameserver = { path = "../../crates/carthago-gameserver" }
+carthago-sentinel = { path = "../../crates/carthago-sentinel", features = ["dev-hooks"] }

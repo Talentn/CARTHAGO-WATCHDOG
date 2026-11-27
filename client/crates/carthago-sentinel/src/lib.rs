@@ -25,8 +25,27 @@ pub const CARTHAGO_ERR_NO_NOTICE: i32 = 8;
 /// because the account or this device's key is banned.
 pub const CARTHAGO_ERR_BANNED: i32 = 9;
 pub const CARTHAGO_ERR_NOT_BANNED: i32 = 10;
+pub const CARTHAGO_STATE_IDLE: u32 = carthago_core::State::Idle as u32;
+pub const CARTHAGO_STATE_CONNECTING: u32 = carthago_core::State::Connecting as u32;
+pub const CARTHAGO_STATE_ACTIVE: u32 = carthago_core::State::Active as u32;
+pub const CARTHAGO_STATE_KICKED: u32 = carthago_core::State::Kicked as u32;
+pub const CARTHAGO_STATE_FAILED: u32 = carthago_core::State::Failed as u32;
+pub const CARTHAGO_STATE_DISCONNECTED: u32 = carthago_core::State::Disconnected as u32;
 pub const CARTHAGO_STATE_BANNED: u32 = carthago_core::State::Banned as u32;
+pub const CARTHAGO_STATE_RECONNECTING: u32 = carthago_core::State::Reconnecting as u32;
 pub const CARTHAGO_ERR_INTERNAL: i32 = 99;
+
+/// `CarthagoActivity`.
+pub const CARTHAGO_MENU: u32 = 0;
+pub const CARTHAGO_LOADING: u32 = 1;
+pub const CARTHAGO_IN_MATCH: u32 = 2;
+pub const CARTHAGO_IN_COMBAT: u32 = 3;
+
+/// Levels given to `CarthagoConfig.log`.
+pub const CARTHAGO_LOG_DEBUG: i32 = carthago_core::LOG_DEBUG as i32;
+pub const CARTHAGO_LOG_INFO: i32 = carthago_core::LOG_INFO as i32;
+pub const CARTHAGO_LOG_WARN: i32 = carthago_core::LOG_WARN as i32;
+pub const CARTHAGO_LOG_ERROR: i32 = carthago_core::LOG_ERROR as i32;
 
 pub const CARTHAGO_FLAG_NO_TPM: u32 = 1;
 pub const CARTHAGO_FLAG_NO_MITIGATIONS: u32 = 2;
@@ -49,6 +68,50 @@ pub type CarthagoSessionCb =
     unsafe extern "C" fn(result: i32, trust_level: u32, attest_flags: u64, user: *mut c_void);
 pub type CarthagoKickCb = unsafe extern "C" fn(reason: *const c_char, user: *mut c_void);
 pub type CarthagoNoticeCb = unsafe extern "C" fn(notice: *const CarthagoNotice, user: *mut c_void);
+pub type CarthagoSessionEventCb =
+    unsafe extern "C" fn(event: *const CarthagoSessionEvent, user: *mut c_void);
+
+pub const CARTHAGO_SESSION_RECONNECTING: u32 = 1;
+pub const CARTHAGO_SESSION_RESTORED: u32 = 2;
+pub const CARTHAGO_SESSION_LOST: u32 = 3;
+pub const CARTHAGO_SESSION_TRUST_CHANGED: u32 = 4;
+
+/// What happened to the session after it was first established.
+#[repr(C)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CarthagoSessionEvent {
+    pub struct_size: u32,
+    /// `CARTHAGO_SESSION_*`; ignore values not known.
+    pub kind: u32,
+    /// The session's trust level (restored, trust changed); otherwise 0.
+    pub trust_level: u32,
+    /// Which attempt is about to start (reconnecting); otherwise 0.
+    pub attempt: u32,
+    pub attest_flags: u64,
+}
+
+fn c_session_event(e: &carthago_core::SessionEvent) -> CarthagoSessionEvent {
+    use carthago_core::SessionEvent as E;
+    let (kind, trust_level, attempt, attest_flags) = match *e {
+        E::Reconnecting { attempt } => (CARTHAGO_SESSION_RECONNECTING, 0, attempt, 0),
+        E::Restored {
+            trust_level,
+            attest_flags,
+        } => (CARTHAGO_SESSION_RESTORED, trust_level, 0, attest_flags),
+        E::Lost => (CARTHAGO_SESSION_LOST, 0, 0, 0),
+        E::TrustChanged {
+            trust_level,
+            attest_flags,
+        } => (CARTHAGO_SESSION_TRUST_CHANGED, trust_level, 0, attest_flags),
+    };
+    CarthagoSessionEvent {
+        struct_size: size_of::<CarthagoSessionEvent>() as u32,
+        kind,
+        trust_level,
+        attempt,
+        attest_flags,
+    }
+}
 
 pub const CARTHAGO_NOTICE_TEST: u32 = carthago_core::notice::CATEGORY_TEST;
 pub const CARTHAGO_NOTICE_GAME_INTEGRITY: u32 = carthago_core::notice::CATEGORY_GAME_INTEGRITY;
@@ -110,6 +173,9 @@ pub struct CarthagoConfig {
     /// required for a wss:// `gateway_url`. Callers built before this field existed pass a
     /// smaller `struct_size` and are limited to ws:// on loopback.
     pub tls_pins_hex: *const c_char,
+    /// Attempts to open a new session after an established one lost its connection;
+    /// 0 (and every caller built before this field existed) ends the session instead.
+    pub reconnect_max_attempts: u32,
 }
 
 /// The smallest `CarthagoConfig` accepted: the layout before `tls_pins_hex` was added.
@@ -121,7 +187,8 @@ pub struct CarthagoStatus {
     pub struct_size: u32,
     pub state: u32,
     pub trust_level: u32,
-    pub reserved: u32,
+    /// Sessions established so far. It was a reserved field that read 0.
+    pub session_epoch: u32,
     pub attest_flags: u64,
     pub heartbeats_sent: u64,
     pub heartbeats_acked: u64,
@@ -149,6 +216,26 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 const MAX_ID: usize = 128;
 const MAX_URL: usize = 2048;
 const MAX_PINS: usize = 2048;
+/// More attempts than this are not more patience, they are a loop: with the waits capped
+/// at 30 s this is about half an hour.
+const MAX_RECONNECT_ATTEMPTS: u32 = 64;
+
+/// NUL-terminated for `carthago_sdk_version`.
+static SDK_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "\0");
+
+/// The ABI version this library implements (`CARTHAGO_ABI_VERSION` of its header). A
+/// wrapper compares it with the header it was built against before anything else.
+#[no_mangle]
+pub extern "C" fn carthago_abi_version() -> u32 {
+    CARTHAGO_ABI_VERSION
+}
+
+/// The SDK's version as a NUL-terminated string that stays valid for the life of the
+/// library. For logs and support; compatibility is decided by the ABI version.
+#[no_mangle]
+pub extern "C" fn carthago_sdk_version() -> *const c_char {
+    SDK_VERSION.as_ptr().cast()
+}
 
 /// A NUL-terminated UTF-8 argument of at most `max` bytes; `None` if it is null, longer, or
 /// not UTF-8. At most `max + 1` bytes are read, so a missing terminator is not followed.
@@ -260,6 +347,11 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
             mitigations: mitigation_profile(cfg.flags),
             input_monitor: cfg.flags & CARTHAGO_FLAG_NO_INPUT_MONITOR == 0,
             jobs: None,
+            reconnect: (cfg.reconnect_max_attempts > 0).then(|| {
+                carthago_core::Reconnect::attempts(
+                    cfg.reconnect_max_attempts.min(MAX_RECONNECT_ATTEMPTS),
+                )
+            }),
         };
         match Runtime::start(config) {
             Ok(rt) => {
@@ -425,13 +517,13 @@ pub extern "C" fn carthago_tick() {
     })
 }
 
-/// 0 MENU, 1 LOADING, 2 IN_MATCH, 3 IN_COMBAT.
+/// `CarthagoActivity`; a value this library does not know counts as gameplay.
 #[no_mangle]
 pub extern "C" fn carthago_set_activity(activity: u32) {
     guard((), || {
         let a = match activity {
-            0 => Activity::Menu,
-            1 => Activity::Loading,
+            CARTHAGO_MENU => Activity::Menu,
+            CARTHAGO_LOADING => Activity::Loading,
             _ => Activity::Gameplay,
         };
         if let Some(rt) = runtime() {
@@ -472,7 +564,7 @@ pub unsafe extern "C" fn carthago_get_status(out: *mut CarthagoStatus) -> i32 {
             struct_size: size_of::<CarthagoStatus>() as u32,
             state: s.state,
             trust_level: s.trust_level,
-            reserved: 0,
+            session_epoch: s.session_epoch,
             attest_flags: s.attest_flags,
             heartbeats_sent: s.heartbeats_sent,
             heartbeats_acked: s.heartbeats_acked,
@@ -499,6 +591,28 @@ pub extern "C" fn carthago_set_kick_callback(cb: Option<CarthagoKickCb>, user: *
                     unsafe { f(c.as_ptr(), user.0) };
                 }
             }) as carthago_core::KickFn
+        }));
+    })
+}
+
+/// What happens to the session after it was established: the SDK is reconnecting, a new
+/// session with a new token replaced the lost one, the SDK gave up, or the gateway changed
+/// the trust level. `cb` runs on the SDK thread; `event` is valid for the duration of the
+/// call.
+#[no_mangle]
+pub extern "C" fn carthago_set_session_callback(
+    cb: Option<CarthagoSessionEventCb>,
+    user: *mut c_void,
+) {
+    guard((), || {
+        let Some(rt) = runtime() else { return };
+        let user = UserPtr(user);
+        rt.set_session_callback(cb.map(|f| {
+            Arc::new(move |e: &carthago_core::SessionEvent| {
+                let user = user;
+                let c = c_session_event(e);
+                unsafe { f(&c, user.0) };
+            }) as carthago_core::SessionEventFn
         }));
     })
 }
@@ -604,6 +718,7 @@ mod tests {
             log_user: std::ptr::null_mut(),
             flags: CARTHAGO_FLAG_NO_TPM,
             tls_pins_hex: std::ptr::null(),
+            reconnect_max_attempts: 0,
         }
     }
 

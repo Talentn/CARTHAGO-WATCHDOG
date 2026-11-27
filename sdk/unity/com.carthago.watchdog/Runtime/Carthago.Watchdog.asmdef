@@ -1,0 +1,9 @@
+{
+  "name": "Carthago.Watchdog",
+  "rootNamespace": "Carthago",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": true
+}

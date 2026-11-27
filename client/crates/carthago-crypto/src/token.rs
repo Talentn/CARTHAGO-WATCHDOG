@@ -107,6 +107,16 @@ pub fn sign_token(key: &SigningKey, claims: &Claims) -> String {
     )
 }
 
+/// The claims a token carries, without checking its signature, key or lifetime. Only for
+/// a holder that got the token over a channel it already trusts and has no token keys:
+/// the client SDK reads the trust level of the token the gateway sent it on the session
+/// channel. Never a substitute for [`TokenKeys::verify`] on a game server.
+pub fn unverified_claims(token: &str) -> Option<Claims> {
+    let (payload, _) = token.trim().strip_prefix(HEADER)?.split_once('.')?;
+    let body = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    serde_json::from_slice(body.get(..body.len().checked_sub(64)?)?).ok()
+}
+
 /// Trusted token keys, by key id. Game servers load these from the gateway's published
 /// key set ahead of time; verification never makes a network call.
 #[derive(Default, Clone)]

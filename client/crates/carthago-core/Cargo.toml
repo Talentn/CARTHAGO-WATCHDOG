@@ -6,6 +6,10 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Test hooks (Runtime::suppress_heartbeats). Never enabled in a shipped build.
+dev-hooks = []
+
 [dependencies]
 carthago-harden = { path = "../carthago-harden" }
 carthago-net = { path = "../carthago-net" }
@@ -14,13 +18,19 @@ ed25519-dalek = "3.0.0"
 hex = "0.4.3"
 prost = "0.14.4"
 sha2 = "0.11.1"
-carthago-attest = { path = "../carthago-attest" }
 carthago-crypto = { path = "../carthago-crypto" }
 carthago-proto = { path = "../carthago-proto" }
 carthago-sched = { path = "../carthago-sched" }
 thiserror = "2.0.21"
 tungstenite = "0.30.0"
+
+# The TPM identity, the driver list and the scanners exist on Windows only. Elsewhere the
+# runtime builds with the software device key and no scan jobs, so that its session,
+# lifecycle and C ABI tests run on every platform CI has.
+[target.'cfg(windows)'.dependencies]
+carthago-attest = { path = "../carthago-attest" }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Registry", "Win32_Security_Cryptography", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
+carthago-testgw = { path = "../carthago-testgw" }
 serde_json = "1.0.154"

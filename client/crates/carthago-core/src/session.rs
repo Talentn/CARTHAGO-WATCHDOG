@@ -145,7 +145,12 @@ pub fn handshake(
 
     let mut eph = [0u8; 32];
     crate::device::getrandom(&mut eph).map_err(SessionError::Device)?;
-    let token = carthago_attest::current_token();
+    #[cfg(windows)]
+    let elevated = carthago_attest::current_token()
+        .map(|t| t.elevated)
+        .unwrap_or(false);
+    #[cfg(not(windows))]
+    let elevated = false;
     let hello = pb::Hello {
         protocol_version: carthago_crypto::PROTOCOL_VERSION,
         sdk_version: SDK_VERSION.into(),
@@ -156,7 +161,7 @@ pub fn handshake(
         player_id_hash: p.player_id_hash.clone(),
         env: Some(pb::EnvReport {
             os_build: crate::os_build(),
-            elevated: token.map(|t| t.elevated).unwrap_or(false),
+            elevated,
             tpm_present: device.is_tpm(),
             tpm_manufacturer: device.tpm_manufacturer(),
         }),
@@ -218,9 +223,19 @@ pub fn handshake(
     let tpm_ms = t_tpm.elapsed().as_millis();
     // Windows' signed driver list, when this Windows has one. Without it the session is
     // opened all the same.
-    let list = carthago_attest::driver_list(&carthago_crypto::driver_list_nonce(&th));
-    log(1, &format!("driver list: {}", list.describe()));
-    let driver_list = Some(driver_list_message(list));
+    #[cfg(windows)]
+    let driver_list = {
+        let list = carthago_attest::driver_list(&carthago_crypto::driver_list_nonce(&th));
+        log(1, &format!("driver list: {}", list.describe()));
+        Some(driver_list_message(list))
+    };
+    // No such interface off Windows: said as plainly as on a Windows that lacks it.
+    #[cfg(not(windows))]
+    let driver_list = Some(pb::DriverList {
+        package: Vec::new(),
+        unavailable: pb::DriverListUnavailable::NoInterface as i32,
+        win32_error: 0,
+    });
     send_sealed(
         &mut ws,
         &mut chan,
@@ -267,6 +282,7 @@ pub fn handshake(
 }
 
 /// The driver list as Prove carries it: the package, or why there is none.
+#[cfg(windows)]
 pub fn driver_list_message(list: carthago_attest::DriverList) -> pb::DriverList {
     use carthago_attest::DriverList as L;
     use pb::DriverListUnavailable as U;

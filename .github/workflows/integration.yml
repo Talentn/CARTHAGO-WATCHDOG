@@ -149,7 +149,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [carthago-e2e, carthago-oracle-check]
+        check: [carthago-e2e, carthago-oracle-check, carthago-sdk-check]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,6 +166,11 @@ jobs:
         with:
           workspaces: client
           key: e2e
+      - name: Install Mono (the C# bindings step of the SDK check)
+        if: matrix.check == 'carthago-sdk-check'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends mono-devel
       - name: tools/${{ matrix.check }}.sh
         env:
           CHECK: ${{ matrix.check }}

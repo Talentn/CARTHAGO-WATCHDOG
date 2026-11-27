@@ -2,11 +2,13 @@
 //!
 //!   gs-stub serve  --keys public-keys.json [--tenant demo] [--listen 127.0.0.1:8760]
 //!                  [--gateway ws://127.0.0.1:8750/v1/gs] [--gateway-pin HEX[,HEX]]
-//!                  [--server-key demo-server-key] [--min-trust 0]
+//!                  [--server-key demo-server-key] [--min-trust 0] [--fail-closed-after SECS]
 //!       Players connect over TCP and send `TOKEN <token>\n`. The stub verifies it offline and
 //!       answers `OK <session_id> trust=<n> flags=<hex>` or `REJECT <reason>`. Admitted sessions
 //!       are watched on the gateway; a gateway kick is forwarded as `KICK <reason>` and the
-//!       player is disconnected.
+//!       player is disconnected. With --fail-closed-after, a new player is answered
+//!       `REJECT gateway_unreachable` once the kick channel has been down for longer than SECS;
+//!       without it the stub keeps admitting on the token while the gateway is away.
 //!
 //!   gs-stub verify --keys public-keys.json (--token T | --token-file F) [--tenant demo]
 //!                  [--skew SECS] [--tamper] [--min-trust N]
@@ -30,7 +32,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
 use carthago_crypto::time::now_unix;
-use carthago_server::{GsEvent, KickListener, PublicKeys, Verifier};
+use carthago_server::{Admission, GsEvent, KickListener, PublicKeys, Verifier};
 
 mod scenario;
 mod simulate;
@@ -146,12 +148,22 @@ type Players = Arc<Mutex<HashMap<String, TcpStream>>>;
 
 fn serve(a: &Args) -> i32 {
     let v = match verifier(a) {
-        Ok(v) => Arc::new(v),
+        Ok(v) => Admission::new(v),
         Err(e) => {
             eprintln!("gs-stub: {e}");
             return 1;
         }
     };
+    let v = Arc::new(match a.get("--fail-closed-after") {
+        None => v,
+        Some(secs) => match secs.parse() {
+            Ok(secs) => v.fail_closed_after(std::time::Duration::from_secs(secs)),
+            Err(_) => {
+                eprintln!("gs-stub: --fail-closed-after takes whole seconds");
+                return 1;
+            }
+        },
+    });
     let listen = a.get_or("--listen", "127.0.0.1:8760");
     let listener = match TcpListener::bind(&listen) {
         Ok(l) => l,
@@ -223,7 +235,7 @@ fn serve(a: &Args) -> i32 {
     0
 }
 
-fn handle_player(conn: TcpStream, v: &Verifier, kick: &KickListener, players: &Players) {
+fn handle_player(conn: TcpStream, v: &Admission, kick: &KickListener, players: &Players) {
     let peer = conn.peer_addr().map(|a| a.to_string()).unwrap_or_default();
     let Ok(mut out) = conn.try_clone() else {
         return;
@@ -241,8 +253,12 @@ fn handle_player(conn: TcpStream, v: &Verifier, kick: &KickListener, players: &P
     let mut fields = rest.split_whitespace();
     let token = fields.next().unwrap_or_default();
     let verified = match fields.next() {
-        Some(player) => v.verify_for_player(token, player),
-        None => v.verify(token),
+        Some(player) => v.admit(kick, token, player),
+        None => v
+            .verifier()
+            .verify(token)
+            .map_err(Into::into)
+            .and_then(|c| v.check_link(kick.down_for()).map(|()| c)),
     };
     let claims = match verified {
         Ok(c) => c,

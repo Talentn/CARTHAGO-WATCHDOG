@@ -1,0 +1,8 @@
+{
+  "name": "com.carthago.watchdog",
+  "version": "0.0.1",
+  "displayName": "Carthago Watchdog",
+  "description": "Bindings for the Carthago Watchdog client SDK (carthago_sentinel) and game-server SDK (carthago_gameserver). The native libraries are not part of this package: see README.md.",
+  "unity": "2021.3",
+  "author": { "name": "Carthago Watchdog" }
+}

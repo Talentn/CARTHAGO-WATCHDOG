@@ -12,7 +12,7 @@ use std::net::{Shutdown, TcpStream};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,45 @@ pub struct Config {
     /// Scan jobs to run instead of the in-process Phase 1 set. `None` for a game that links
     /// the SDK; a companion beside a game passes `carthago_scan::external::jobs`.
     pub jobs: Option<JobFactory>,
+    /// What to do when an established session loses its connection: `None` ends the
+    /// session (state [`State::Disconnected`]), as the SDK always did; a policy makes the
+    /// SDK open a new session for the same player by itself.
+    pub reconnect: Option<Reconnect>,
+}
+
+/// Automatic reconnection after an established session lost its connection to the gateway.
+/// Each attempt is a full handshake: the session that comes back is a new one, with a new
+/// id and a new token ([`SessionEvent::Restored`]), which the game hands to its server
+/// again. A kick, a ban and a shutdown are never followed by an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reconnect {
+    /// Attempts after one loss before the SDK gives up (state [`State::Disconnected`]).
+    pub max_attempts: u32,
+    /// Wait before the first attempt; doubled for each further one, up to `max_delay`.
+    /// Every wait is spread over 0.5 to 1.5 times its length, so that the clients of a
+    /// gateway that restarted do not all return in the same instant.
+    pub base_delay: Duration,
+    pub max_delay: Duration,
+}
+
+impl Reconnect {
+    pub fn attempts(max_attempts: u32) -> Self {
+        Self {
+            max_attempts,
+            base_delay: Duration::from_secs(1),
+            max_delay: Duration::from_secs(30),
+        }
+    }
+
+    /// The wait before attempt `attempt` (1 for the first), for a `roll` in 0..=1.
+    fn delay(&self, attempt: u32, roll: f64) -> Duration {
+        let doubled = self
+            .base_delay
+            .saturating_mul(1u32 << attempt.saturating_sub(1).min(16));
+        doubled
+            .min(self.max_delay)
+            .mul_f64(0.5 + roll.clamp(0.0, 1.0))
+    }
 }
 
 /// Builds the scheduler's job set on the SDK thread.
@@ -68,7 +107,30 @@ pub enum State {
     /// banned; [`Runtime::ban`] has the refusal. Asking again gives the same answer until
     /// the studio lifts the ban.
     Banned = 6,
+    /// The connection of an established session was lost and the SDK is opening a new
+    /// session by itself ([`Config::reconnect`]). The last token is still handed out; it
+    /// names a session the gateway is about to end.
+    Reconnecting = 7,
 }
+
+/// What happened to the session after it was first established. Delivered on the SDK
+/// thread to [`Runtime::set_session_callback`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEvent {
+    /// The connection was lost; attempt `attempt` to open a new session is about to start.
+    Reconnecting { attempt: u32 },
+    /// A new session replaced the lost one. [`Runtime::token`] and
+    /// [`Runtime::session_id`] are the new ones: the game sends the token to its server.
+    Restored { trust_level: u32, attest_flags: u64 },
+    /// The session is over and the SDK stopped trying: every attempt failed, or the
+    /// gateway now refuses the player as banned ([`Runtime::ban`]).
+    Lost,
+    /// The gateway changed the session's trust level or flags (an attestation that was
+    /// not renewed in time, or was renewed again). The token was replaced with it.
+    TrustChanged { trust_level: u32, attest_flags: u64 },
+}
+
+pub type SessionEventFn = Arc<dyn Fn(&SessionEvent) + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct SessionReady {
@@ -139,10 +201,21 @@ struct Inner {
     heartbeats_sent: AtomicU64,
     heartbeats_acked: AtomicU64,
     last_ack: Mutex<Option<Instant>>,
+    #[cfg(feature = "dev-hooks")]
     suppress_heartbeats: AtomicBool,
     heartbeat_now: AtomicBool,
     stop: AtomicBool,
     activity: AtomicU8,
+    /// Set once the scheduler runs: the game thread sets the activity through it without
+    /// taking the scheduler's lock.
+    activity_handle: OnceLock<carthago_sched::ActivityHandle>,
+    /// The scheduler's counters as of the last heartbeat or status call that could read
+    /// them, for a status call that finds the scheduler busy.
+    sched_cpu_ns: AtomicU64,
+    sched_slices: AtomicU64,
+    /// Counts the sessions established so far (the first one and every restored one).
+    session_epoch: AtomicU32,
+    session_cb: Mutex<Option<SessionEventFn>>,
     kick_cb: Mutex<Option<KickFn>>,
     /// The socket of the session in progress; shutdown closes it to end a blocked read.
     conn: Mutex<Option<TcpStream>>,
@@ -174,6 +247,15 @@ impl Inner {
     fn set_state(&self, s: State) {
         self.state.store(s as u32, Relaxed);
     }
+
+    /// Tells the game what happened to its session. Like the kick callback, it is called
+    /// without the lock held, so it may replace or clear itself, or shut the SDK down.
+    fn session_event(&self, e: SessionEvent) {
+        let cb = lock(&self.session_cb).clone();
+        if let Some(cb) = cb {
+            cb(&e);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -188,6 +270,8 @@ pub struct Status {
     pub sched_worker_cpu_ns: u64,
     pub sched_slices: u64,
     pub frames: u64,
+    /// Sessions established so far: it changes when a restored session brings a new token.
+    pub session_epoch: u32,
 }
 
 pub struct Runtime {
@@ -213,10 +297,16 @@ impl Runtime {
             heartbeats_sent: AtomicU64::new(0),
             heartbeats_acked: AtomicU64::new(0),
             last_ack: Mutex::new(None),
+            #[cfg(feature = "dev-hooks")]
             suppress_heartbeats: AtomicBool::new(false),
             heartbeat_now: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             activity: AtomicU8::new(Activity::Menu as u8),
+            activity_handle: OnceLock::new(),
+            sched_cpu_ns: AtomicU64::new(0),
+            sched_slices: AtomicU64::new(0),
+            session_epoch: AtomicU32::new(0),
+            session_cb: Mutex::new(None),
             kick_cb: Mutex::new(None),
             conn: Mutex::new(None),
             notice_cb: Mutex::new(None),
@@ -271,10 +361,14 @@ impl Runtime {
         }
     }
 
+    /// Safe on the game thread: two atomic stores and a wake-up of the scan worker. It
+    /// does not take the scheduler's lock, which the SDK thread holds while it puts a
+    /// heartbeat together.
+    #[inline]
     pub fn set_activity(&self, a: Activity) {
         self.inner.activity.store(a as u8, Relaxed);
-        if let Some(s) = lock(&self.inner.sched).as_ref() {
-            s.set_activity(a);
+        if let Some(h) = self.inner.activity_handle.get() {
+            h.set(a);
         }
     }
 
@@ -300,9 +394,16 @@ impl Runtime {
 
     pub fn status(&self) -> Status {
         let i = &self.inner;
-        let (cpu, slices) = try_lock(&i.sched)
+        // The scheduler is busy while a heartbeat is put together: the counters of the
+        // last reading are reported then, not zeros.
+        if let Some(s) = try_lock(&i.sched)
+            .as_ref()
             .and_then(|g| g.as_ref().map(|s| s.stats()))
-            .map_or((0, 0), |s| (s.worker_cpu_ns, s.slices));
+        {
+            i.sched_cpu_ns.store(s.worker_cpu_ns, Relaxed);
+            i.sched_slices.store(s.slices, Relaxed);
+        }
+        let (cpu, slices) = (i.sched_cpu_ns.load(Relaxed), i.sched_slices.load(Relaxed));
         Status {
             state: i.state.load(Relaxed),
             trust_level: i.trust_level.load(Relaxed),
@@ -313,6 +414,7 @@ impl Runtime {
             sched_worker_cpu_ns: cpu,
             sched_slices: slices,
             frames: i.frames.load(Relaxed),
+            session_epoch: i.session_epoch.load(Relaxed),
         }
     }
 
@@ -321,13 +423,21 @@ impl Runtime {
     }
 
     /// Test hook: stop sending heartbeats while staying connected (simulates a client whose
-    /// anti-cheat traffic is blocked), so the gateway's deadline fires.
+    /// anti-cheat traffic is blocked), so the gateway's deadline fires. It exists only in a
+    /// build with the feature `dev-hooks`, which is never shipped.
+    #[cfg(feature = "dev-hooks")]
     pub fn suppress_heartbeats(&self, on: bool) {
         self.inner.suppress_heartbeats.store(on, Relaxed);
     }
 
     pub fn set_kick_callback(&self, cb: Option<KickFn>) {
         *lock(&self.inner.kick_cb) = cb;
+    }
+
+    /// Called on the SDK thread when the session reconnects, is restored with a new token,
+    /// is given up, or changes its trust level.
+    pub fn set_session_callback(&self, cb: Option<SessionEventFn>) {
+        *lock(&self.inner.session_cb) = cb;
     }
 
     /// Called on the SDK thread when the gateway reports that this session was flagged. The
@@ -467,7 +577,10 @@ fn sdk_thread(inner: Arc<Inner>, rx: Receiver<Cmd>) {
     let responder: Option<Box<dyn carthago_sched::Responder>> = None;
     match Scheduler::start_with(sched_config(), jobs, responder) {
         Ok(s) => {
-            s.set_activity(Activity::from_u8(inner.activity.load(Relaxed)));
+            // The handle first, the game's latest value second: a call of set_activity
+            // that comes in between is then applied by one side or the other.
+            let handle = inner.activity_handle.get_or_init(|| s.activity_handle());
+            handle.set(Activity::from_u8(inner.activity.load(Relaxed)));
             *lock(&inner.sched) = Some(s);
         }
         Err(e) => {
@@ -604,6 +717,8 @@ fn heartbeat(inner: &Inner) -> pb::Heartbeat {
         let rest: Vec<carthago_sched::Finding> = taken.collect();
         s.requeue_findings(rest);
         let st = s.stats();
+        inner.sched_cpu_ns.store(st.worker_cpu_ns, Relaxed);
+        inner.sched_slices.store(st.slices, Relaxed);
         hb.sched = Some(pb::SchedSummary {
             worker_cpu_ns: st.worker_cpu_ns,
             slices: st.slices,
@@ -680,18 +795,35 @@ fn notify_kick(inner: &Inner, reason: &str) {
     }
 }
 
-fn run_session(
+/// How an established session ended.
+enum End {
+    /// The game shut the SDK down.
+    Stop,
+    /// The gateway ended the session. Never followed by a new one.
+    Kicked,
+    /// The connection was lost, or the gateway closed it without a kick.
+    Lost,
+}
+
+/// Why a handshake gave no session.
+enum OpenError {
+    /// The gateway refused the player as banned; the refusal is stored for [`Runtime::ban`].
+    Banned(String),
+    Failed(String),
+}
+
+/// One handshake with the gateway. On success the session's token, id, trust level and
+/// flags are the runtime's current ones and the state is [`State::Active`].
+fn open_session(
     inner: &Inner,
     device: &DeviceIdentity,
-    player_id_hash: String,
-    on_ready: &mut Ready,
-) {
-    inner.set_state(State::Connecting);
+    player_id_hash: &str,
+) -> Result<session::Established, OpenError> {
     let params = session::Params {
         gateway_url: inner.cfg.gateway_url.clone(),
         tenant_id: inner.cfg.tenant_id.clone(),
         build_id: inner.cfg.build_id.clone(),
-        player_id_hash,
+        player_id_hash: player_id_hash.to_owned(),
         server_identity: inner.cfg.server_identity,
         tls_pins: inner.cfg.tls_pins.clone(),
     };
@@ -702,7 +834,7 @@ fn run_session(
             let _ = tcp.shutdown(Shutdown::Both);
         }
     };
-    let mut est = match session::handshake(&params, device, &log, &on_tcp) {
+    let est = match session::handshake(&params, device, &log, &on_tcp) {
         Ok(e) => e,
         Err(session::SessionError::Banned(refusal)) => {
             inner.log(
@@ -714,16 +846,9 @@ fn run_session(
             );
             let msg = format!("banned (reference {})", refusal.reference);
             *lock(&inner.ban) = Some(refusal);
-            inner.set_state(State::Banned);
-            on_ready.call(Err(msg));
-            return;
+            return Err(OpenError::Banned(msg));
         }
-        Err(e) => {
-            inner.set_state(State::Failed);
-            inner.log(LOG_ERROR, &format!("handshake failed: {e}"));
-            on_ready.call(Err(e.to_string()));
-            return;
-        }
+        Err(e) => return Err(OpenError::Failed(e.to_string())),
     };
     *lock(&inner.ban) = None;
     *lock(&inner.token) = est.session.session_token.clone();
@@ -740,6 +865,7 @@ fn run_session(
     if let Some(s) = lock(&inner.sched).as_ref() {
         s.take_answers();
     }
+    inner.session_epoch.fetch_add(1, Relaxed);
     inner.set_state(State::Active);
     inner.log(LOG_INFO, &format!(
         "session established in {} ms (TPM evidence {} ms): trust_level {} attest_flags {:#x} [{}]; heartbeat every ~{:?}, deadline {:?}",
@@ -748,20 +874,187 @@ fn run_session(
     for n in &est.session.notes {
         inner.log(LOG_INFO, &format!("gateway note: {n}"));
     }
+    Ok(est)
+}
+
+/// The trust level and flags the SDK reports follow the token the gateway renewed: the
+/// gateway lowers a session whose attestation was not renewed in time, and raises it
+/// again. The token came over the session channel, which is authenticated under the pinned
+/// identity key, so its claims are the gateway's; the client has no token keys and needs
+/// none here. A token about another session changes nothing.
+fn trust_follows_token(inner: &Inner, token: &str) {
+    let Some(claims) = carthago_crypto::token::unverified_claims(token) else {
+        return;
+    };
+    if claims.session_id != *lock(&inner.session_id) {
+        inner.log(
+            LOG_WARN,
+            "the renewed token names another session: trust level left as it was",
+        );
+        return;
+    }
+    let old = (
+        inner.trust_level.swap(claims.trust_level, Relaxed),
+        inner.attest_flags.swap(claims.attest_flags, Relaxed),
+    );
+    if old != (claims.trust_level, claims.attest_flags) {
+        inner.log(
+            LOG_WARN,
+            &format!(
+                "the gateway changed this session's trust level: {} -> {}, attest_flags {:#x} [{}]",
+                old.0,
+                claims.trust_level,
+                claims.attest_flags,
+                carthago_crypto::trust::flag_names(claims.attest_flags).join(",")
+            ),
+        );
+        inner.session_event(SessionEvent::TrustChanged {
+            trust_level: claims.trust_level,
+            attest_flags: claims.attest_flags,
+        });
+    }
+}
+
+/// A number in 0..1 from the session loop's generator.
+fn roll(rng: &mut u64) -> f64 {
+    *rng ^= *rng << 13;
+    *rng ^= *rng >> 7;
+    *rng ^= *rng << 17;
+    (*rng % 10_001) as f64 / 10_000.0
+}
+
+/// Opens a new session for the same player after the connection was lost. `None` when
+/// the SDK was shut down meanwhile, the player is now banned, or every attempt failed;
+/// the state says which, and the game is told with [`SessionEvent::Lost`] unless it is
+/// the one that shut the SDK down.
+fn reopen(
+    inner: &Inner,
+    device: &DeviceIdentity,
+    player_id_hash: &str,
+    policy: Reconnect,
+    rng: &mut u64,
+) -> Option<session::Established> {
+    for attempt in 1..=policy.max_attempts {
+        inner.set_state(State::Reconnecting);
+        inner.log(
+            LOG_WARN,
+            &format!(
+                "reconnecting to the gateway: attempt {attempt} of {}",
+                policy.max_attempts
+            ),
+        );
+        inner.session_event(SessionEvent::Reconnecting { attempt });
+        let until = Instant::now() + policy.delay(attempt, roll(rng));
+        loop {
+            if inner.stop.load(Relaxed) {
+                inner.set_state(State::Disconnected);
+                return None;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(20)));
+        }
+        match open_session(inner, device, player_id_hash) {
+            Ok(est) => return Some(est),
+            Err(OpenError::Banned(_)) => {
+                inner.set_state(State::Banned);
+                inner.session_event(SessionEvent::Lost);
+                return None;
+            }
+            Err(OpenError::Failed(e)) => inner.log(
+                LOG_WARN,
+                &format!("reconnect attempt {attempt} failed: {e}"),
+            ),
+        }
+        lock(&inner.conn).take();
+    }
+    if inner.stop.load(Relaxed) {
+        inner.set_state(State::Disconnected);
+        return None;
+    }
+    inner.log(
+        LOG_ERROR,
+        &format!(
+            "no session after {} reconnect attempts: giving up",
+            policy.max_attempts
+        ),
+    );
+    inner.set_state(State::Disconnected);
+    inner.session_event(SessionEvent::Lost);
+    None
+}
+
+fn run_session(
+    inner: &Inner,
+    device: &DeviceIdentity,
+    player_id_hash: String,
+    on_ready: &mut Ready,
+) {
+    inner.set_state(State::Connecting);
+    let mut est = match open_session(inner, device, &player_id_hash) {
+        Ok(e) => e,
+        Err(OpenError::Banned(msg)) => {
+            inner.set_state(State::Banned);
+            on_ready.call(Err(msg));
+            return;
+        }
+        Err(OpenError::Failed(e)) => {
+            inner.set_state(State::Failed);
+            inner.log(LOG_ERROR, &format!("handshake failed: {e}"));
+            on_ready.call(Err(e));
+            return;
+        }
+    };
     on_ready.call(Ok(SessionReady {
         trust_level: est.session.trust_level,
         attest_flags: est.session.attest_flags,
         notes: est.session.notes.clone(),
     }));
+    let mut rng = (Instant::now().elapsed().as_nanos() as u64)
+        ^ 0x9e37_79b9_7f4a_7c15
+        ^ std::process::id() as u64;
+    loop {
+        match serve(inner, device, &mut est, &mut rng) {
+            End::Stop => {
+                inner.set_state(State::Disconnected);
+                return;
+            }
+            End::Kicked => return,
+            End::Lost => {}
+        }
+        lock(&inner.conn).take();
+        let Some(policy) = inner.cfg.reconnect.filter(|p| p.max_attempts > 0) else {
+            inner.set_state(State::Disconnected);
+            inner.session_event(SessionEvent::Lost);
+            return;
+        };
+        let Some(restored) = reopen(inner, device, &player_id_hash, policy, &mut rng) else {
+            return;
+        };
+        est = restored;
+        inner.session_event(SessionEvent::Restored {
+            trust_level: est.session.trust_level,
+            attest_flags: est.session.attest_flags,
+        });
+    }
+}
 
+/// Runs an established session: heartbeats out, the gateway's messages in, until the game
+/// shuts the SDK down, the gateway kicks, or the connection is lost.
+fn serve(
+    inner: &Inner,
+    device: &DeviceIdentity,
+    est: &mut session::Established,
+    rng: &mut u64,
+) -> End {
     est.ws
         .get_ref()
         .set_read_timeout(Some(Duration::from_millis(50)))
         .ok();
-    let mut rng = (Instant::now().elapsed().as_nanos() as u64)
-        ^ 0x9e37_79b9_7f4a_7c15
-        ^ std::process::id() as u64;
-    let mut next_hb = Instant::now() + jitter(est.heartbeat_interval, &mut rng);
+    let mut next_hb = Instant::now() + jitter(est.heartbeat_interval, rng);
+    #[cfg(feature = "dev-hooks")]
     let mut suppressed_logged = false;
     // The answer to the gateway's latest request for a new device-key signature.
     let mut reattest: Option<pb::ReattestAnswer> = None;
@@ -769,13 +1062,17 @@ fn run_session(
         if inner.stop.load(Relaxed) {
             let _ = est.ws.close(None);
             let _ = est.ws.flush();
-            inner.set_state(State::Disconnected);
-            return;
+            return End::Stop;
         }
         let now = Instant::now();
         if now >= next_hb || inner.heartbeat_now.swap(false, Relaxed) {
-            next_hb = now + jitter(est.heartbeat_interval, &mut rng);
-            if inner.suppress_heartbeats.load(Relaxed) {
+            next_hb = now + jitter(est.heartbeat_interval, rng);
+            #[cfg(feature = "dev-hooks")]
+            let suppressed = inner.suppress_heartbeats.load(Relaxed);
+            #[cfg(not(feature = "dev-hooks"))]
+            let suppressed = false;
+            if suppressed {
+                #[cfg(feature = "dev-hooks")]
                 if !suppressed_logged {
                     inner.log(LOG_WARN, "heartbeats suppressed (test hook)");
                     suppressed_logged = true;
@@ -785,8 +1082,7 @@ fn run_session(
                 hb.reattest = reattest.take();
                 if let Err(e) = session::send_heartbeat(&mut est.ws, &mut est.chan, hb) {
                     inner.log(LOG_WARN, &format!("heartbeat send failed: {e}"));
-                    inner.set_state(State::Disconnected);
-                    return;
+                    return End::Lost;
                 }
                 inner.heartbeats_sent.fetch_add(1, Relaxed);
             }
@@ -800,8 +1096,9 @@ fn run_session(
                             inner.heartbeats_acked.fetch_add(1, Relaxed);
                             *lock(&inner.last_ack) = Some(Instant::now());
                             if !ack.renewed_token.is_empty() {
-                                *lock(&inner.token) = ack.renewed_token;
+                                *lock(&inner.token) = ack.renewed_token.clone();
                                 inner.log(LOG_INFO, "session token renewed");
+                                trust_follows_token(inner, &ack.renewed_token);
                             }
                             if let Some(c) = ack.challenge {
                                 take_challenge(inner, c);
@@ -840,7 +1137,7 @@ fn run_session(
                                 &format!("gateway ended the session: {}", k.reason),
                             );
                             notify_kick(inner, &k.reason);
-                            return;
+                            return End::Kicked;
                         }
                         Some(pb::server_msg::Body::EnforcementNotice(n)) => {
                             accept_notice(inner, &n, est.chan.session_id())
@@ -854,8 +1151,7 @@ fn run_session(
                 }
                 Err(e) => {
                     inner.log(LOG_ERROR, &format!("bad frame from gateway: {e}"));
-                    inner.set_state(State::Disconnected);
-                    return;
+                    return End::Lost;
                 }
             },
             Ok(WsMessage::Close(f)) => {
@@ -866,19 +1162,18 @@ fn run_session(
                         f.map(|f| f.reason.to_string()).unwrap_or_default()
                     ),
                 );
-                inner.set_state(State::Disconnected);
-                return;
+                return End::Lost;
             }
             Ok(_) => {}
             Err(e) if session::is_timeout(&e) => {}
             Err(e) => {
                 // shutdown() cuts the socket under a read that outlasted its wait; that is
                 // the game leaving, not a lost connection.
-                if !inner.stop.load(Relaxed) {
-                    inner.log(LOG_WARN, &format!("connection lost: {e}"));
+                if inner.stop.load(Relaxed) {
+                    return End::Stop;
                 }
-                inner.set_state(State::Disconnected);
-                return;
+                inner.log(LOG_WARN, &format!("connection lost: {e}"));
+                return End::Lost;
             }
         }
     }
@@ -919,6 +1214,13 @@ fn accept_notice(inner: &Inner, n: &pb::EnforcementNotice, session_id: &[u8]) {
 }
 
 /// Windows build number (`CurrentBuildNumber`), for the Hello environment report.
+#[cfg(not(windows))]
+pub fn os_build() -> String {
+    String::new()
+}
+
+/// Windows build number (`CurrentBuildNumber`), for the Hello environment report.
+#[cfg(windows)]
 pub fn os_build() -> String {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
     let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
@@ -946,6 +1248,7 @@ pub fn os_build() -> String {
 }
 
 /// Windows build with its update revision, such as `26100.7705`, for a person to read.
+#[cfg(windows)]
 pub fn os_build_full() -> String {
     use windows_sys::Win32::System::Registry::{
         RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
@@ -974,6 +1277,7 @@ pub fn os_build_full() -> String {
 
 /// Asks Windows for its signed driver list once, outside a session, and says in one line
 /// whether this PC has it and what came back. Read-only.
+#[cfg(windows)]
 pub fn driver_list_probe() -> (bool, String) {
     let nonce = carthago_crypto::driver_list_nonce(&[0x5a; 32]);
     let list = carthago_attest::driver_list(&nonce);
@@ -989,6 +1293,7 @@ pub fn driver_list_probe() -> (bool, String) {
     (list.supported(), line)
 }
 
+#[cfg(windows)]
 fn capitalised(s: &str) -> String {
     let mut c = s.chars();
     c.next()
@@ -1017,6 +1322,7 @@ mod tests {
                 mitigations: MitigationProfile::Off,
                 input_monitor: false,
                 jobs: None,
+                reconnect: None,
             })
             .unwrap(),
         )
@@ -1035,6 +1341,383 @@ mod tests {
             Ok(v) => v,
             Err(RecvTimeoutError::Timeout) => panic!("{what}: still blocked after {limit:?}"),
             Err(RecvTimeoutError::Disconnected) => panic!("{what}: panicked"),
+        }
+    }
+
+    /// A runtime for a test gateway, and what its session callback was told.
+    fn session_runtime(
+        gw: &carthago_testgw::TestGateway,
+        reconnect: Option<Reconnect>,
+    ) -> (Arc<Runtime>, Receiver<SessionEvent>) {
+        let rt = Arc::new(
+            Runtime::start(Config {
+                tenant_id: "demo".into(),
+                build_id: "test".into(),
+                gateway_url: gw.url(),
+                server_identity: gw.identity(),
+                tls_pins: Vec::new(),
+                allow_tpm: false,
+                log: None,
+                mitigations: MitigationProfile::Off,
+                input_monitor: false,
+                jobs: Some(Box::new(Vec::new)),
+                reconnect,
+            })
+            .unwrap(),
+        );
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        rt.set_session_callback(Some(Arc::new(move |e: &SessionEvent| {
+            let _ = lock(&tx).send(e.clone());
+        })));
+        (rt, rx)
+    }
+
+    fn begin(rt: &Runtime, player: &str) -> SessionReady {
+        let (tx, rx) = channel();
+        assert!(rt.begin_session(
+            player.into(),
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            })
+        ));
+        rx.recv_timeout(Duration::from_secs(20))
+            .expect("on_ready was never called")
+            .expect("no session")
+    }
+
+    fn wait_for(what: &str, cond: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !cond() {
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "{what}: not within 20 s"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn next(events: &Receiver<SessionEvent>) -> SessionEvent {
+        events
+            .recv_timeout(Duration::from_secs(20))
+            .expect("no session event within 20 s")
+    }
+
+    const FAST: Reconnect = Reconnect {
+        max_attempts: 3,
+        base_delay: Duration::from_millis(20),
+        max_delay: Duration::from_millis(60),
+    };
+
+    #[test]
+    fn a_session_runs_against_the_test_gateway() {
+        let gw = carthago_testgw::TestGateway::start();
+        let (rt, events) = session_runtime(&gw, None);
+        let ready = begin(&rt, "player-1");
+        assert_eq!((ready.trust_level, ready.attest_flags), (0, 0));
+        let st = rt.status();
+        assert_eq!((st.state, st.session_epoch), (State::Active as u32, 1));
+        assert_eq!(rt.session_id().unwrap(), gw.session_ids()[0]);
+        let token = rt.token().expect("no token");
+        let claims = carthago_crypto::token::unverified_claims(&token).unwrap();
+        assert_eq!(claims.player_hash, "player-1");
+        assert_eq!(claims.session_id, gw.session_ids()[0]);
+        rt.heartbeat_now();
+        let rt2 = rt.clone();
+        wait_for("a heartbeat ack", move || {
+            rt2.status().heartbeats_acked >= 1
+        });
+        assert!(gw.heartbeats() >= 1);
+        assert!(rt.status().last_ack_age_ms < 20_000);
+        rt.shutdown();
+        assert_eq!(rt.status().state, State::Disconnected as u32);
+        assert!(
+            events.try_recv().is_err(),
+            "a shutdown is not a lost session"
+        );
+    }
+
+    /// RS-02: with a policy, a connection that drops is followed by a new session for the
+    /// same player, with a new id and a new token, and the game is told.
+    #[test]
+    fn a_lost_connection_is_followed_by_a_new_session() {
+        let gw = carthago_testgw::TestGateway::start();
+        let (rt, events) = session_runtime(&gw, Some(FAST));
+        begin(&rt, "player-1");
+        let first = (rt.token().unwrap(), rt.session_id().unwrap());
+        gw.set_session_trust(1, carthago_crypto::trust::TPM_DEVICE_KEY);
+        gw.drop_connections();
+        assert_eq!(next(&events), SessionEvent::Reconnecting { attempt: 1 });
+        assert_eq!(
+            next(&events),
+            SessionEvent::Restored {
+                trust_level: 1,
+                attest_flags: carthago_crypto::trust::TPM_DEVICE_KEY
+            }
+        );
+        let st = rt.status();
+        assert_eq!(
+            (st.state, st.session_epoch, st.trust_level),
+            (State::Active as u32, 2, 1)
+        );
+        let second = (rt.token().unwrap(), rt.session_id().unwrap());
+        assert_ne!(first.0, second.0, "the token of the lost session was kept");
+        assert_ne!(first.1, second.1);
+        assert_eq!(gw.players(), ["player-1", "player-1"]);
+        assert_eq!(gw.session_ids(), [first.1, second.1.clone()]);
+        // The new session works: its heartbeats are acknowledged.
+        let acked = rt.status().heartbeats_acked;
+        rt.heartbeat_now();
+        let rt2 = rt.clone();
+        wait_for("a heartbeat ack on the restored session", move || {
+            rt2.status().heartbeats_acked > acked
+        });
+        // And it is restored again after a second loss: the attempts start over.
+        gw.drop_connections();
+        assert_eq!(next(&events), SessionEvent::Reconnecting { attempt: 1 });
+        assert!(matches!(next(&events), SessionEvent::Restored { .. }));
+        assert_eq!(rt.status().session_epoch, 3);
+        rt.shutdown();
+    }
+
+    #[test]
+    fn reconnecting_gives_up_after_the_last_attempt() {
+        let gw = carthago_testgw::TestGateway::start();
+        let (rt, events) = session_runtime(&gw, Some(FAST));
+        begin(&rt, "player-1");
+        let before = gw.connections();
+        gw.refuse(true);
+        gw.drop_connections();
+        for attempt in 1..=3 {
+            assert_eq!(next(&events), SessionEvent::Reconnecting { attempt });
+        }
+        assert_eq!(next(&events), SessionEvent::Lost);
+        assert_eq!(rt.status().state, State::Disconnected as u32);
+        assert_eq!(gw.connections() - before, 3, "attempts made");
+        assert_eq!(gw.sessions(), 1);
+        // The game can still ask for a session itself, as before.
+        gw.refuse(false);
+        begin(&rt, "player-1");
+        assert_eq!(rt.status().state, State::Active as u32);
+        rt.shutdown();
+    }
+
+    #[test]
+    fn without_a_policy_a_lost_connection_ends_the_session() {
+        let gw = carthago_testgw::TestGateway::start();
+        let (rt, events) = session_runtime(&gw, None);
+        begin(&rt, "player-1");
+        let before = gw.connections();
+        gw.drop_connections();
+        assert_eq!(next(&events), SessionEvent::Lost);
+        assert_eq!(rt.status().state, State::Disconnected as u32);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(gw.connections(), before, "the SDK connected again");
+        rt.shutdown();
+    }
+
+    #[test]
+    fn a_kick_is_not_followed_by_a_new_session() {
+        let gw = carthago_testgw::TestGateway::start();
+        let (rt, events) = session_runtime(&gw, Some(FAST));
+        let (kick_tx, kicked) = channel();
+        let kick_tx = Mutex::new(kick_tx);
+        rt.set_kick_callback(Some(Arc::new(move |reason: &str| {
+            let _ = lock(&kick_tx).send(reason.to_owned());
+        })));
+        begin(&rt, "player-1");
+        gw.kick("integrity");
+        assert_eq!(
+            kicked.recv_timeout(Duration::from_secs(20)).unwrap(),
+            "integrity"
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(rt.status().state, State::Kicked as u32);
+        assert_eq!(gw.sessions(), 1, "a kicked client opened a new session");
+        assert!(events.try_recv().is_err());
+        rt.shutdown();
+    }
+
+    #[test]
+    fn a_ban_met_while_reconnecting_ends_it() {
+        let gw = carthago_testgw::TestGateway::start();
+        let (rt, events) = session_runtime(&gw, Some(FAST));
+        begin(&rt, "player-1");
+        gw.ban(true);
+        gw.drop_connections();
+        assert_eq!(next(&events), SessionEvent::Reconnecting { attempt: 1 });
+        assert_eq!(next(&events), SessionEvent::Lost);
+        assert_eq!(rt.status().state, State::Banned as u32);
+        assert_eq!(rt.ban().expect("no refusal").reference, "CW-TEST-0001");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(events.try_recv().is_err(), "it went on after the ban");
+        rt.shutdown();
+    }
+
+    #[test]
+    fn shutdown_while_reconnecting_returns_at_once() {
+        let gw = carthago_testgw::TestGateway::start();
+        let slow = Reconnect {
+            max_attempts: 5,
+            base_delay: Duration::from_secs(30),
+            max_delay: Duration::from_secs(30),
+        };
+        let (rt, events) = session_runtime(&gw, Some(slow));
+        begin(&rt, "player-1");
+        gw.refuse(true);
+        gw.drop_connections();
+        assert_eq!(next(&events), SessionEvent::Reconnecting { attempt: 1 });
+        assert_eq!(rt.status().state, State::Reconnecting as u32);
+        assert!(
+            rt.token().is_some(),
+            "the last token is kept while reconnecting"
+        );
+        let t = Instant::now();
+        let rt2 = rt.clone();
+        within(
+            Duration::from_secs(10),
+            "shutdown while reconnecting",
+            move || rt2.shutdown(),
+        );
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        assert_eq!(rt.status().state, State::Disconnected as u32);
+        assert!(events.try_recv().is_err());
+    }
+
+    /// ATT-10: the level and flags the SDK reports are those of the session now, not
+    /// those of the handshake.
+    #[test]
+    fn the_trust_level_follows_the_renewed_token() {
+        use carthago_crypto::trust::{ATTESTATION_EXPIRED, QUOTE_VERIFIED, TPM_DEVICE_KEY};
+        let gw = carthago_testgw::TestGateway::start();
+        gw.set_session_trust(2, TPM_DEVICE_KEY | QUOTE_VERIFIED);
+        let (rt, events) = session_runtime(&gw, None);
+        let ready = begin(&rt, "player-1");
+        assert_eq!(ready.trust_level, 2);
+        let first = rt.token().unwrap();
+
+        let lowered = TPM_DEVICE_KEY | QUOTE_VERIFIED | ATTESTATION_EXPIRED;
+        gw.renew_token(1, lowered);
+        rt.heartbeat_now();
+        assert_eq!(
+            next(&events),
+            SessionEvent::TrustChanged {
+                trust_level: 1,
+                attest_flags: lowered
+            }
+        );
+        let st = rt.status();
+        assert_eq!((st.trust_level, st.attest_flags), (1, lowered));
+        assert_eq!(st.session_epoch, 1, "the session is the same one");
+        let second = rt.token().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(
+            carthago_crypto::token::unverified_claims(&second)
+                .unwrap()
+                .trust_level,
+            1
+        );
+
+        // A renewal that changes nothing is not an event.
+        let acked = rt.status().heartbeats_acked;
+        gw.renew_token(1, lowered);
+        rt.heartbeat_now();
+        let rt2 = rt.clone();
+        wait_for("the second renewal", move || {
+            rt2.status().heartbeats_acked > acked
+        });
+        assert!(events.try_recv().is_err());
+
+        // A token about another session is not this session's trust level.
+        let other = carthago_crypto::token::sign_token(
+            &carthago_crypto::SigningKey::from_bytes(&[9; 32]),
+            &carthago_crypto::token::Claims {
+                iss: "carthago-gateway".into(),
+                tenant: "demo".into(),
+                player_hash: "player-1".into(),
+                device_id: "d".into(),
+                session_id: "00".repeat(16),
+                iat: String::new(),
+                exp: String::new(),
+                trust_level: 3,
+                attest_flags: 0xfff,
+                attested_at: String::new(),
+            },
+        );
+        trust_follows_token(&rt.inner, &other);
+        trust_follows_token(&rt.inner, "v4.public.not-a-token");
+        assert_eq!(rt.status().trust_level, 1);
+        rt.shutdown();
+    }
+
+    /// RS-01: the calls a game makes on its own thread do not wait for the scheduler's
+    /// lock, which the SDK thread holds while it puts a heartbeat together.
+    #[test]
+    fn game_thread_calls_do_not_wait_for_the_scheduler_lock() {
+        let rt = runtime("ws://127.0.0.1:1/v1/client".into());
+        let rt2 = rt.clone();
+        wait_for("the scheduler", move || {
+            rt2.inner.activity_handle.get().is_some()
+        });
+        let (held_tx, held) = channel();
+        let (release_tx, release) = channel::<()>();
+        let rt2 = rt.clone();
+        let holder = std::thread::spawn(move || {
+            let _sched = lock(&rt2.inner.sched);
+            held_tx.send(()).unwrap();
+            let _ = release.recv_timeout(Duration::from_secs(30));
+        });
+        held.recv().unwrap();
+        let rt2 = rt.clone();
+        let longest = within(
+            Duration::from_secs(10),
+            "game-thread calls under a held scheduler lock",
+            move || {
+                let mut longest = Duration::ZERO;
+                for i in 0..2000u32 {
+                    let t = Instant::now();
+                    rt2.tick();
+                    rt2.set_activity(if i % 2 == 0 {
+                        Activity::Gameplay
+                    } else {
+                        Activity::Menu
+                    });
+                    let _ = rt2.status();
+                    longest = longest.max(t.elapsed());
+                }
+                rt2.set_activity(Activity::Loading);
+                longest
+            },
+        );
+        // The lock was held the whole time, and the activity still arrived.
+        assert_eq!(
+            rt.inner.activity_handle.get().unwrap().get(),
+            Activity::Loading
+        );
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+        assert!(
+            longest < Duration::from_millis(250),
+            "a call took {longest:?}"
+        );
+        rt.shutdown();
+    }
+
+    #[test]
+    fn reconnect_waits_double_and_stay_within_their_spread() {
+        let p = Reconnect::attempts(8);
+        assert_eq!(p.delay(1, 0.5), Duration::from_secs(1));
+        assert_eq!(p.delay(2, 0.5), Duration::from_secs(2));
+        assert_eq!(p.delay(5, 0.5), Duration::from_secs(16));
+        assert_eq!(p.delay(6, 0.5), Duration::from_secs(30), "capped");
+        assert_eq!(p.delay(4000, 0.5), Duration::from_secs(30));
+        assert_eq!(p.delay(1, 0.0), Duration::from_millis(500));
+        assert_eq!(p.delay(1, 1.0), Duration::from_millis(1500));
+        assert_eq!(p.delay(1, 7.0), Duration::from_millis(1500));
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..10_000 {
+            let r = roll(&mut rng);
+            assert!((0.0..=1.0).contains(&r), "{r}");
         }
     }
 
