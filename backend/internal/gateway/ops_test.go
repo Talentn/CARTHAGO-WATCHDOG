@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -297,6 +298,55 @@ func TestALateTimerDoesNotKick(t *testing.T) {
 	}
 	if m.Active() != 1 {
 		t.Fatalf("Active = %d, want 1", m.Active())
+	}
+}
+
+// Recovered sessions do not all reach their deadline in the same instant: found by the
+// load test, where 10,000 ends at once held up the players who were signing in again.
+func TestRecoveredDeadlinesAreSpread(t *testing.T) {
+	for _, tc := range []struct {
+		n      int
+		grace  time.Duration
+		spread time.Duration // of the last session after the first
+	}{
+		{n: 200, grace: time.Hour, spread: 199 * time.Millisecond},
+		{n: 500, grace: 100 * time.Millisecond, spread: 100 * time.Millisecond * 499 / 500},
+	} {
+		st := store.NewMemory()
+		for i := 0; i < tc.n; i++ {
+			s := store.Session{SessionID: fmt.Sprintf("s%04d", i), TenantID: "demo", PlayerHash: "p", State: store.SessionActive}
+			if err := st.PutSession(context.Background(), &s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m := NewManager(st, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now)
+		before := time.Now()
+		if n, err := m.Recover(context.Background(), tc.grace); err != nil || n != tc.n {
+			t.Fatalf("Recover = %d, %v; want %d", n, err, tc.n)
+		}
+		after := time.Now()
+		first, last := after.Add(time.Hour*24), time.Time{}
+		m.mu.Lock()
+		for _, ls := range m.sessions {
+			if ls.deadline.Before(first) {
+				first = ls.deadline
+			}
+			if ls.deadline.After(last) {
+				last = ls.deadline
+			}
+		}
+		m.mu.Unlock()
+		m.Stop()
+		if first.Before(before.Add(tc.grace)) {
+			t.Errorf("n=%d: a recovered session's deadline is %v, sooner than the grace period %v", tc.n, first.Sub(before), tc.grace)
+		}
+		if last.After(after.Add(2 * tc.grace)) {
+			t.Errorf("n=%d: a recovered session's deadline is %v, later than twice the grace period %v", tc.n, last.Sub(after), tc.grace)
+		}
+		slack := after.Sub(before)
+		if got := last.Sub(first); got < tc.spread-slack || got > tc.spread+slack {
+			t.Errorf("n=%d: deadlines spread over %v, want %v", tc.n, got, tc.spread)
+		}
 	}
 }
 

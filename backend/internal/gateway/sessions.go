@@ -132,6 +132,9 @@ type ActiveSessions interface {
 	ActiveSessions(ctx context.Context) ([]store.Session, error)
 }
 
+// recoverSpread is the gap between the deadlines of two recovered sessions.
+const recoverSpread = time.Millisecond
+
 // Recover reads the sessions the store still holds as active, which a gateway that
 // stopped or crashed left behind, and arms a deadline of grace for each. Call it once,
 // before the listener opens.
@@ -155,6 +158,13 @@ func (m *Manager) Recover(ctx context.Context, grace time.Duration) (int, error)
 	if err != nil {
 		return 0, err
 	}
+	// Their deadlines are spread out, a millisecond apart and over no more than one more
+	// grace period, so that thousands of sessions do not end in the same instant: each end
+	// is a write to the store, and the players who are signing in again need it too.
+	step := recoverSpread
+	if len(list) > 0 && time.Duration(len(list))*step > grace {
+		step = grace / time.Duration(len(list))
+	}
 	n := 0
 	m.mu.Lock()
 	for _, rec := range list {
@@ -162,8 +172,9 @@ func (m *Manager) Recover(ctx context.Context, grace time.Duration) (int, error)
 			continue
 		}
 		id := rec.SessionID
-		ls := &liveSession{rec: rec, timeout: grace, recovered: true, deadline: time.Now().Add(grace)}
-		ls.timer = time.AfterFunc(grace, func() { m.kick(id, "heartbeat_timeout", true) })
+		after := grace + time.Duration(n)*step
+		ls := &liveSession{rec: rec, timeout: after, recovered: true, deadline: time.Now().Add(after)}
+		ls.timer = time.AfterFunc(after, func() { m.kick(id, "heartbeat_timeout", true) })
 		m.sessions[id] = ls
 		m.active++
 		n++

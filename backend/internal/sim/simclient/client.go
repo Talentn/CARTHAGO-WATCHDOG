@@ -50,6 +50,11 @@ type Player struct {
 	// elapsed after Play began. Without it the heartbeats are empty.
 	Beat func(n int, elapsed time.Duration) *pb.Heartbeat
 
+	// OnAck, when set before Play, is called with the time between a heartbeat and its
+	// acknowledgement (the gateway answers heartbeats in order). For the load test.
+	OnAck func(rtt time.Duration)
+	sent  []time.Time
+
 	// What the client has received since it signed in.
 	acks, notices int
 	kicked        string
@@ -132,6 +137,9 @@ func (p *Player) Send(ctx context.Context, m *pb.ClientMsg) error {
 	m.Seq, m.SessionId, m.ClientTsMs = p.sendSeq, p.SID, uint64(time.Now().UnixMilli())
 	if hb := m.GetHeartbeat(); hb != nil {
 		p.fill(hb)
+		if p.OnAck != nil {
+			p.sent = append(p.sent, time.Now())
+		}
 	}
 	pt, err := proto.Marshal(m)
 	if err != nil {
@@ -215,18 +223,26 @@ func (p *Player) Play(ctx context.Context, every time.Duration) {
 		defer p.ws.CloseNow()
 		for seq := uint64(1); ; seq++ {
 			m, err := p.recv(ctx, seq)
+			rtt := time.Duration(-1)
 			p.mu.Lock()
 			switch {
 			case err != nil:
 				p.closed = true
 			case m.GetHeartbeatAck() != nil:
 				p.acks++
+				if p.OnAck != nil && len(p.sent) > 0 {
+					rtt = time.Since(p.sent[0])
+					p.sent = p.sent[1:]
+				}
 			case m.GetEnforcementNotice() != nil:
 				p.notices++
 			case m.GetKicked() != nil:
 				p.kicked = m.GetKicked().Reason
 			}
 			p.mu.Unlock()
+			if rtt >= 0 {
+				p.OnAck(rtt)
+			}
 			if err != nil {
 				return
 			}
