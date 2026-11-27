@@ -179,7 +179,7 @@ func auditHash(prev string, e *AuditEntry) string {
 		h.Write([]byte(s))
 	}
 	num := func(v int64) {
-		binary.BigEndian.PutUint64(n[:], uint64(v))
+		binary.BigEndian.PutUint64(n[:], uint64(v)) // #nosec G115 -- the bit pattern of a number is fed to a hash
 		h.Write(n[:])
 	}
 	put(prev)

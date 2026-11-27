@@ -178,7 +178,7 @@ func (r *runner) round(ctx context.Context, name string, n int, rate float64, ho
 			hs.add(time.Since(t0))
 			p.OnAck = rtt.add
 			p.Beat = func(n int, _ time.Duration) *pb.Heartbeat {
-				return &pb.Heartbeat{Activity: 1, Sched: &pb.SchedSummary{Frames: uint64(n) * 60, Slices: uint64(n) * 10, WorkerCpuNs: uint64(n) * 1_000_000}}
+				return &pb.Heartbeat{Activity: 1, Sched: &pb.SchedSummary{Frames: uint64(n) * 60, Slices: uint64(n) * 10, WorkerCpuNs: uint64(n) * 1_000_000}} // #nosec G115 -- n counts this client's heartbeats from zero
 			}
 			p.Play(ctx, every)
 			r.players[i] = p
@@ -346,7 +346,7 @@ func ready(url string) bool {
 	if err != nil {
 		return false
 	}
-	res.Body.Close()
+	res.Body.Close() // #nosec G104 -- the response was read; an error of closing it changes nothing
 	return res.StatusCode == 200
 }
 

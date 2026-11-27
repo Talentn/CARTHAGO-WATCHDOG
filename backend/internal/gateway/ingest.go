@@ -51,7 +51,7 @@ func (g *Gateway) handleIngest(w http.ResponseWriter, r *http.Request) {
 		}
 		var b pb.GameplayBatch
 		if typ != websocket.MessageBinary || proto.Unmarshal(data, &b) != nil {
-			ws.Close(websocket.StatusUnsupportedData, "expected a binary GameplayBatch")
+			ws.Close(websocket.StatusUnsupportedData, "expected a binary GameplayBatch") // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 			return
 		}
 		ack := &pb.IngestAck{MatchId: b.MatchId, BatchSeq: b.BatchSeq}

@@ -43,7 +43,7 @@ func runCurve(args []string) error {
 	measure := func(nh, nc int) (point, error) {
 		var sum point
 		for rep := range *repeats {
-			rng := rand.New(rand.NewSource(int64(1000*rep + nh + 7*nc)))
+			rng := rand.New(rand.NewSource(int64(1000*rep + nh + 7*nc))) // #nosec G404 -- seeded on purpose: the learning curve has to come out the same on every run, and nothing secret depends on it
 			pick := func(src []train.Row, n int) []train.Row {
 				idx := rng.Perm(len(src))[:min(n, len(src))]
 				out := make([]train.Row, 0, len(idx))

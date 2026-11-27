@@ -125,7 +125,7 @@ func (g *Gateway) handleGameServer(w http.ResponseWriter, r *http.Request) {
 		}
 		var m pb.GsClientMsg
 		if proto.Unmarshal(data, &m) != nil {
-			ws.Close(websocket.StatusUnsupportedData, "bad message")
+			ws.Close(websocket.StatusUnsupportedData, "bad message") // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 			return
 		}
 		switch b := m.Body.(type) {

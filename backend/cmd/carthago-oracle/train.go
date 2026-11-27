@@ -86,7 +86,7 @@ func runDataset(args []string) error {
 	d := addDataFlags(fs, 320, 1)
 	out := fs.String("out", "", "file to write")
 	evidence := fs.Bool("evidence", false, "keep each session's evidence (needed by bench)")
-	fs.Parse(args)
+	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
 	if *out == "" {
 		return errors.New("-out is required")
 	}
@@ -100,7 +100,7 @@ func runDataset(args []string) error {
 	}
 	// gob cannot carry NaN-free guarantees or funcs; Progress is nil here.
 	if err := gob.NewEncoder(f).Encode(savedData{opt, rows}); err != nil {
-		f.Close()
+		f.Close() // #nosec G104 -- already returning the error that matters
 		return err
 	}
 	fmt.Printf("%d sessions from %d matches written to %s\n", len(rows), opt.Matches, *out)
@@ -120,7 +120,7 @@ func runTrain(args []string) error {
 	labelled := fs.String("labelled", "", "also train on real labelled sessions, from reviewers and from bans: a behaviour.jsonl written by `carthago-oracle export`")
 	repeat := fs.Int("labelled-repeat", 1, "count each labelled session this many times")
 	local := localModelFlags(fs)
-	fs.Parse(args)
+	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
 	if *out == "" {
 		return errors.New("-out is required")
 	}
@@ -187,7 +187,7 @@ func runTrain(args []string) error {
 }
 
 func readLabelled(path string) ([]train.Row, tune.Used, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- a file the operator names on the command line
 	if err != nil {
 		return nil, tune.Used{}, err
 	}
@@ -201,7 +201,7 @@ func writeImportance(w io.Writer, m *oracle.Model, rows []train.Row) {
 	for _, s := range train.Importance(m, rows) {
 		fmt.Fprintf(tw, "%s\t%.3f\n", s.Key, s.Effect)
 	}
-	tw.Flush()
+	tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
 }
 
 func runEval(args []string) error {
@@ -210,7 +210,7 @@ func runEval(args []string) error {
 	dir := fs.String("bundle", "", "bundle directory")
 	profiles := fs.Bool("features", false, "also print each profile's feature medians")
 	labelled := fs.String("labelled", "", "evaluate on reviewer-labelled sessions (a behaviour.jsonl written by `carthago-oracle export`) instead of synthetic ones")
-	fs.Parse(args)
+	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
 	b, err := oracle.LoadBundle(*dir)
 	if err != nil {
 		return err
@@ -277,13 +277,13 @@ func writeFeatures(w io.Writer, rows []train.Row) {
 		}
 		fmt.Fprintln(tw)
 	}
-	tw.Flush()
+	tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
 }
 
 func runInfo(args []string) error {
 	fs := flag.NewFlagSet("info", flag.ExitOnError)
 	dir := fs.String("bundle", "", "bundle directory")
-	fs.Parse(args)
+	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
 	b, err := oracle.LoadBundle(*dir)
 	if err != nil {
 		return err
@@ -321,7 +321,7 @@ func runSet(args []string) error {
 	review := fs.Float64("review", 0, "new review threshold (0 keeps it)")
 	prompt := fs.String("prompt-version", "", "new prompt version, after editing the bundle's prompts")
 	local := localModelFlags(fs)
-	fs.Parse(args)
+	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	m, err := oracle.Rewrite(*dir, func(m *oracle.Manifest) error {

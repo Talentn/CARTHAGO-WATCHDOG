@@ -114,7 +114,7 @@ func (r *reattest) observe(hb *pb.Heartbeat, ack *pb.HeartbeatAck, now time.Time
 		// After a request that ran out nextAsk is in the past, so the next one goes out
 		// with this acknowledgement.
 		r.pending = &reattestAsk{nonce: r.nonce(), sent: now, deadline: r.deadline()}
-		ack.Reattest = &pb.ReattestRequest{Nonce: r.pending.nonce, DeadlineMs: uint32(r.pending.deadline.Milliseconds())}
+		ack.Reattest = &pb.ReattestRequest{Nonce: r.pending.nonce, DeadlineMs: uint32(r.pending.deadline.Milliseconds())} // #nosec G115 -- the deadline is one minute or three heartbeat intervals
 	}
 	return res, r.expired != was
 }

@@ -109,7 +109,7 @@ func (p *Player) fill(hb *pb.Heartbeat) {
 	}
 	for _, c := range p.challenge {
 		a := &pb.ScanAnswer{Id: c.Id, Status: uint32(pb.ScanAnswerStatus_SCAN_ANSWER_STATUS_UNSUPPORTED)}
-		if pb.ScanChallengeKind(c.Kind) == pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_RUN_JOB {
+		if pb.ScanChallengeKind(c.Kind) == pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_RUN_JOB { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			for _, job := range hb.Coverage {
 				if job.Job != c.Job {
 					continue
@@ -126,8 +126,8 @@ func (p *Player) fill(hb *pb.Heartbeat) {
 	}
 	p.challenge = nil
 	if hb.Scanner == nil {
-		hb.Scanner = &pb.ScannerStatus{State: uint32(pb.ScannerState_SCANNER_STATE_RUNNING), Jobs: uint32(len(hb.Coverage)), AnswersChallenges: true,
-			WorkerTicks: 1 + uint64(time.Since(p.started)/(50*time.Millisecond)) + p.beats}
+		hb.Scanner = &pb.ScannerStatus{State: uint32(pb.ScannerState_SCANNER_STATE_RUNNING), Jobs: uint32(len(hb.Coverage)), AnswersChallenges: true, // #nosec G115 -- an enum constant and the number of jobs of a simulated heartbeat
+			WorkerTicks: 1 + uint64(time.Since(p.started)/(50*time.Millisecond)) + p.beats} // #nosec G115 -- time since the simulated client started, positive
 	}
 }
 
@@ -258,7 +258,7 @@ func SignIn(ctx context.Context, url, tenant, name string, identity ed25519.Publ
 		return nil, 0, err
 	}
 	fail := func(err error) (*Player, time.Duration, error) {
-		ws.CloseNow()
+		ws.CloseNow() // #nosec G104 -- already returning the error that matters
 		return nil, 0, err
 	}
 	eph := make([]byte, 32)

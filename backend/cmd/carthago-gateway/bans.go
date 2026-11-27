@@ -66,7 +66,7 @@ func bansCommand(args []string, stdout, stderr io.Writer) int {
 		return fail(fmt.Errorf("-minutes is a number from 0 to %d", int(store.MaxBanDelay/time.Minute)))
 	}
 	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil {
+	if _, err := os.Stat(dbPath); err != nil { // #nosec G703 -- the data directory the operator names on the command line
 		if cmd == "lift" && *all {
 			fmt.Fprintln(stdout, "no gateway database yet: nobody is banned")
 			return 0

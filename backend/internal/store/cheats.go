@@ -84,7 +84,7 @@ func moduleBits(b string) (signature, class uint8) {
 	if err != nil {
 		return 0, 0
 	}
-	return uint8(v), uint8(v >> 8)
+	return uint8(v), uint8(v >> 8) // #nosec G115 -- v was parsed as 16 bits; these are its low and its high byte
 }
 
 // CleanSHA256 returns s as 64 lower-case hex digits, and false when it is not a SHA-256.

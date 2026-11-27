@@ -245,7 +245,7 @@ func oracleProvider(f *oracleFlags, b *oracle.Bundle, log *slog.Logger) (analyst
 // on first use. It stays on the gateway: with it, a pseudonym can be tied back to a player;
 // without it, it cannot.
 func pseudonymKey(path string) ([]byte, error) {
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- the pseudonym key file in the data directory the operator named
 		if len(b) != 32 {
 			return nil, fmt.Errorf("%s: want 32 bytes", path)
 		}

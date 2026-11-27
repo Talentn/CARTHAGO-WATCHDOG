@@ -67,7 +67,7 @@ func reportWhere(tenant string, f ReportFilter) (string, []any) {
 
 func (s *SQLite) ListPlayerReports(ctx context.Context, tenant string, f ReportFilter) ([]PlayerReport, error) {
 	where, args := reportWhere(tenant, f)
-	rows, err := s.db.QueryContext(ctx, `SELECT `+reportColumns+` FROM player_reports`+where+` ORDER BY created_ms DESC, id DESC LIMIT ?`, append(args, limitOr(f.Limit, 100))...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+reportColumns+` FROM player_reports`+where+` ORDER BY created_ms DESC, id DESC LIMIT ?`, append(args, limitOr(f.Limit, 100))...) // #nosec G202 -- reportColumns and the column names in reportWhere are constants of this file; every value is bound
 	if err != nil {
 		return nil, err
 	}

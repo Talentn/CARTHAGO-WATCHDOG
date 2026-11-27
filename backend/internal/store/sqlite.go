@@ -24,11 +24,11 @@ func OpenSQLite(path string) (*SQLite, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if err := migrate(db); err != nil {
-		db.Close()
+		db.Close() // #nosec G104 -- already returning the migration error
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 	if err := migrateNumbered(db); err != nil {
-		db.Close()
+		db.Close() // #nosec G104 -- already returning the migration error
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 	return &SQLite{db: db}, nil
@@ -61,11 +61,11 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 		if _, err := tx.Exec(m); err != nil {
-			tx.Rollback()
+			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}
 		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
-			tx.Rollback()
+			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
 			return err
 		}
 		if err := tx.Commit(); err != nil {
@@ -110,8 +110,8 @@ func (s *SQLite) PutSession(ctx context.Context, x *Session) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (session_id) DO UPDATE SET state = excluded.state, kick_reason = excluded.kick_reason, expires_ms = excluded.expires_ms,
 			last_heartbeat_ms = excluded.last_heartbeat_ms, heartbeats = excluded.heartbeats, trust_level = excluded.trust_level, attest_flags = excluded.attest_flags`,
-		x.SessionID, x.TenantID, x.PlayerHash, x.DeviceID, x.TrustLevel, int64(x.AttestFlags), string(x.State), x.KickReason,
-		ms(x.CreatedAt), ms(x.ExpiresAt), ms(x.LastHeartbeat), int64(x.Heartbeats))
+		x.SessionID, x.TenantID, x.PlayerHash, x.DeviceID, x.TrustLevel, int64(x.AttestFlags), string(x.State), x.KickReason, // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
+		ms(x.CreatedAt), ms(x.ExpiresAt), ms(x.LastHeartbeat), int64(x.Heartbeats)) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 	return err
 }
 
@@ -128,7 +128,7 @@ func (s *SQLite) GetSession(ctx context.Context, id string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	x.AttestFlags, x.Heartbeats, x.State = uint64(flags), uint64(hb), SessionState(state)
+	x.AttestFlags, x.Heartbeats, x.State = uint64(flags), uint64(hb), SessionState(state) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 	x.CreatedAt, x.ExpiresAt, x.LastHeartbeat = fromMS(created), fromMS(expires), fromMS(last)
 	return &x, nil
 }

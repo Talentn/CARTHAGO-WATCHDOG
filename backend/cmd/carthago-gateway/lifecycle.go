@@ -23,7 +23,7 @@ import (
 // How the gateway starts and stops as a process: its log format, the listener that
 // monitoring reads, the HTTP limits of the public listener, and the order of a shutdown.
 
-const envOpsToken = "CARTHAGO_OPS_TOKEN"
+const envOpsToken = "CARTHAGO_OPS_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential
 
 type opsFlags struct {
 	listen, token, logFormat *string

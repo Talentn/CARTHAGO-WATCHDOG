@@ -359,7 +359,7 @@ func BuildAEADVectors() (*AEADVectors, error) {
 			Activity: 1, Sched: &pb.SchedSummary{WorkerCpuNs: 123456789, Slices: 42, SliceCpuMaxNs: 1020000, Frames: 9000, JobsQuarantined: 0, FindingsDropped: 3},
 			Findings: []*pb.Finding{{Job: "memory_region_walk", Code: 3, A: 0x7ff612340000, B: 4096}},
 		}}}},
-		{"server_session_seq0", ServerToClient, 0, &pb.ServerMsg{Seq: 0, SessionId: sid, ServerTsMs: 1794225600100, Body: &pb.ServerMsg_Session{Session: &pb.Session{
+		{"server_session_seq0", ServerToClient, 0, &pb.ServerMsg{Seq: 0, SessionId: sid, ServerTsMs: 1794225600100, Body: &pb.ServerMsg_Session{Session: &pb.Session{ // #nosec G101 -- a test vector with an example token, not a credential
 			SessionToken: "v4.public.example", TrustLevel: 3, AttestFlags: 0x3ff, ExpiresAtMs: 1794226500000, Notes: []string{"ek chain not verified"},
 		}}}},
 		{"server_kicked_seq5", ServerToClient, 5, &pb.ServerMsg{Seq: 5, SessionId: sid, ServerTsMs: 1794225700000, Body: &pb.ServerMsg_Kicked{Kicked: &pb.Kicked{Reason: "heartbeat_timeout"}}}},

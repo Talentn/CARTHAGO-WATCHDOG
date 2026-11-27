@@ -68,14 +68,14 @@ func sdkCommand(args []string, stdout, stderr io.Writer) int {
 	case *file != "" && *id != "":
 		return fail(errors.New("give -file or -id, not both"))
 	case *file != "":
-		info, err := os.Stat(*file)
+		info, err := os.Stat(*file) // #nosec G703 -- the SDK file the operator names on the command line
 		if err != nil {
 			return fail(err)
 		}
 		if info.Size() > sdkref.MaxFile {
 			return fail(fmt.Errorf("%s is larger than %d MB: not an SDK file", *file, sdkref.MaxFile>>20))
 		}
-		b, err := os.ReadFile(*file)
+		b, err := os.ReadFile(*file) // #nosec G703 -- the SDK file the operator names on the command line
 		if err != nil {
 			return fail(err)
 		}
@@ -98,14 +98,14 @@ func sdkCommand(args []string, stdout, stderr io.Writer) int {
 		return fail(errors.New("add needs -name: what the build is called"))
 	}
 	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil && cmd != "add" {
+	if _, err := os.Stat(dbPath); err != nil && cmd != "add" { // #nosec G703 -- the data directory the operator names on the command line
 		if cmd == "list" {
 			fmt.Fprintln(stdout, "no gateway database yet: no build is registered")
 			return 0
 		}
 		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
 	}
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+	if err := os.MkdirAll(*dataDir, 0o700); err != nil { // #nosec G703 -- the data directory the operator names on the command line
 		return fail(err)
 	}
 	st, err := store.OpenSQLite(dbPath)

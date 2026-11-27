@@ -417,7 +417,7 @@ func loadEKRoots(dir string) (*ekroots.Bundle, error) {
 		if e.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		data, err := os.ReadFile(filepath.Join(dir, e.Name())) // #nosec G304 -- a certificate file of the -ek-roots directory the operator named
 		if err != nil {
 			return nil, err
 		}
@@ -449,7 +449,7 @@ func loadTLS(certFile, keyFile string, dev bool, dataDir string) (*tls.Config, e
 
 // loadMapPins reads `map_id sha256` lines; '#' starts a comment.
 func loadMapPins(path string) (map[string]string, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- the map pins file the operator names on the command line
 	if err != nil {
 		return nil, err
 	}

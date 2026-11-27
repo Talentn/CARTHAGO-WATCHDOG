@@ -112,7 +112,7 @@ func (l *linkState) observe(ctx context.Context, sc *sealedConn, hb *pb.Heartbea
 	case echo < sc.firstSentMS || echo > sc.lastSentMS:
 		link.Echo = analyzer.EchoUnknown
 	default:
-		link.Echo, link.EchoAge = analyzer.EchoFresh, now.Sub(time.UnixMilli(int64(echo)))
+		link.Echo, link.EchoAge = analyzer.EchoFresh, now.Sub(time.UnixMilli(int64(echo))) // #nosec G115 -- echo was checked above to lie between two times this gateway sent
 		if link.EchoAge > max(3*l.interval, l.g.cfg.HeartbeatTimeout)+staleSlack {
 			link.Echo = analyzer.EchoStale
 		}
@@ -126,7 +126,7 @@ func (l *linkState) observe(ctx context.Context, sc *sealedConn, hb *pb.Heartbea
 	keep := l.pending[:0]
 	for _, p := range l.pending {
 		if now.Sub(p.sent) > p.deadline+3*l.interval {
-			link.Challenges = append(link.Challenges, analyzer.ChallengeOutcome{Kind: pb.ScanChallengeKind(p.c.Kind), Job: p.c.Job, Result: analyzer.ChallengeMissed})
+			link.Challenges = append(link.Challenges, analyzer.ChallengeOutcome{Kind: pb.ScanChallengeKind(p.c.Kind), Job: p.c.Job, Result: analyzer.ChallengeMissed}) // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			continue
 		}
 		keep = append(keep, p)
@@ -141,7 +141,7 @@ func (l *linkState) observe(ctx context.Context, sc *sealedConn, hb *pb.Heartbea
 		}
 	}
 	s := hb.Scanner
-	if s == nil || pb.ScannerState(s.State) != pb.ScannerState_SCANNER_STATE_RUNNING {
+	if s == nil || pb.ScannerState(s.State) != pb.ScannerState_SCANNER_STATE_RUNNING { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		return link
 	}
 	l.lookup(ctx, s.SdkCodeId)
@@ -173,8 +173,8 @@ func (l *linkState) judge(hb *pb.Heartbeat, link *analyzer.Link, now time.Time) 
 		}
 		p := l.pending[at]
 		l.pending = append(l.pending[:at], l.pending[at+1:]...)
-		o := analyzer.ChallengeOutcome{Kind: pb.ScanChallengeKind(p.c.Kind), Job: p.c.Job}
-		switch status := pb.ScanAnswerStatus(a.Status); {
+		o := analyzer.ChallengeOutcome{Kind: pb.ScanChallengeKind(p.c.Kind), Job: p.c.Job} // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+		switch status := pb.ScanAnswerStatus(a.Status); {                                  // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		case status != pb.ScanAnswerStatus_SCAN_ANSWER_STATUS_OK:
 			o.Result, o.Detail = analyzer.ChallengeDeclined, answerStatusName(status)
 		case o.Kind == pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_SELF_CODE:
@@ -280,7 +280,7 @@ func pick(n uint32) uint32 {
 	}
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	return uint32(binary.LittleEndian.Uint64(b[:]) % uint64(n))
+	return uint32(binary.LittleEndian.Uint64(b[:]) % uint64(n)) // #nosec G115 -- the remainder is below n, which is a uint32
 }
 
 // make builds the next challenge: mostly about the SDK's own code when the studio
@@ -301,16 +301,16 @@ func (l *linkState) make(hb *pb.Heartbeat, now time.Time) (pendingChallenge, boo
 		rva, n := l.ref.Pick(pick)
 		if want, ok := l.ref.Answer(nonce, rva, n); ok {
 			d := max(30*time.Second, 2*l.interval)
-			return pendingChallenge{sent: now, deadline: d, want: want, c: &pb.ScanChallenge{Id: l.nextID, Nonce: nonce, DeadlineMs: uint32(d.Milliseconds()),
+			return pendingChallenge{sent: now, deadline: d, want: want, c: &pb.ScanChallenge{Id: l.nextID, Nonce: nonce, DeadlineMs: uint32(d.Milliseconds()), // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 				Kind: uint32(pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_SELF_CODE), Rva: rva, Length: n}}, true
 		}
 	}
 	if len(jobs) == 0 {
 		return pendingChallenge{}, false
 	}
-	j := jobs[pick(uint32(len(jobs)))]
+	j := jobs[pick(uint32(len(jobs)))] // #nosec G115 -- the scanner jobs of one heartbeat, bounded by the message size
 	// A pass under the scanner's CPU budget takes its time.
 	d := max(2*time.Minute, 4*l.interval)
-	return pendingChallenge{sent: now, deadline: d, runsBefore: j.RunsCompleted, c: &pb.ScanChallenge{Id: l.nextID, Nonce: nonce, DeadlineMs: uint32(d.Milliseconds()),
+	return pendingChallenge{sent: now, deadline: d, runsBefore: j.RunsCompleted, c: &pb.ScanChallenge{Id: l.nextID, Nonce: nonce, DeadlineMs: uint32(d.Milliseconds()), // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 		Kind: uint32(pb.ScanChallengeKind_SCAN_CHALLENGE_KIND_RUN_JOB), Job: j.Job}}, true
 }

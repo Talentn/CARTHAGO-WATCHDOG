@@ -198,7 +198,7 @@ func (s *SQLite) pruneSessions(ctx context.Context, cut int64, batch int, names 
 	removed := map[string]int64{}
 	for _, t := range names {
 		// t is a table name from this database's own schema, checked by validIdent.
-		q := "DELETE FROM " + t + " WHERE session_id = ?"
+		q := "DELETE FROM " + t + " WHERE session_id = ?" // #nosec G202 -- t is a table name read from this database's own schema and checked by validIdent; the values are bound
 		if tenantCol[t] {
 			q += " AND tenant_id = ?"
 		}

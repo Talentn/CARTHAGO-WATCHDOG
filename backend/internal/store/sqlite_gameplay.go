@@ -61,7 +61,7 @@ func (s *SQLite) ListGameplayBatches(ctx context.Context, tenant, matchID string
 		if err := rows.Scan(&seq, &at, &b.Data); err != nil {
 			return nil, err
 		}
-		b.BatchSeq, b.ReceivedAt = uint64(seq), fromMS(at)
+		b.BatchSeq, b.ReceivedAt = uint64(seq), fromMS(at) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -123,7 +123,7 @@ func (s *SQLite) ListGameplaySummaries(ctx context.Context, tenant string, f Gam
 			&r.SchemaVersion, &batches, &motion, &sounds, &team, &shots, &dropped, &r.LeakScored, &r.LeakScore, &r.LeakFlagged, &updated); err != nil {
 			return nil, err
 		}
-		r.Batches, r.MotionSamples, r.Sounds, r.TeamInfo, r.Shots, r.DroppedEvents = uint64(batches), uint64(motion), uint64(sounds), uint64(team), uint64(shots), uint64(dropped)
+		r.Batches, r.MotionSamples, r.Sounds, r.TeamInfo, r.Shots, r.DroppedEvents = uint64(batches), uint64(motion), uint64(sounds), uint64(team), uint64(shots), uint64(dropped) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 		r.UpdatedAt = fromMS(updated)
 		out = append(out, r)
 	}

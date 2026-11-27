@@ -44,7 +44,7 @@ by itself: a reviewer approves or dismisses it on the Known cheats page.
 `
 
 func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 G703 -- a file the operator names on the command line
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +116,7 @@ func cheatsCommand(args []string, stdout, stderr io.Writer) int {
 		return fail(errors.New("add needs -name: what the cheat is called"))
 	}
 	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil && cmd != "add" && cmd != "propose-after" {
+	if _, err := os.Stat(dbPath); err != nil && cmd != "add" && cmd != "propose-after" { // #nosec G703 -- the data directory the operator names on the command line
 		if cmd == "list" || cmd == "proposed" {
 			fmt.Fprintln(stdout, "no gateway database yet: the list is empty")
 			return 0
@@ -124,7 +124,7 @@ func cheatsCommand(args []string, stdout, stderr io.Writer) int {
 		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
 	}
 	// add and propose-after also work before the gateway's first run.
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+	if err := os.MkdirAll(*dataDir, 0o700); err != nil { // #nosec G703 -- the data directory the operator names on the command line
 		return fail(err)
 	}
 	st, err := store.OpenSQLite(dbPath)

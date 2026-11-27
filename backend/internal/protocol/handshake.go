@@ -46,10 +46,10 @@ func TranscriptHash(hello, challengeBody []byte) [32]byte {
 	h := sha256.New()
 	h.Write([]byte(dstTranscript))
 	var l [4]byte
-	binary.BigEndian.PutUint32(l[:], uint32(len(hello)))
+	binary.BigEndian.PutUint32(l[:], uint32(len(hello))) // #nosec G115 -- the length of a handshake message, bounded by the WebSocket read limit
 	h.Write(l[:])
 	h.Write(hello)
-	binary.BigEndian.PutUint32(l[:], uint32(len(challengeBody)))
+	binary.BigEndian.PutUint32(l[:], uint32(len(challengeBody))) // #nosec G115 -- the length of a handshake message, bounded by the WebSocket read limit
 	h.Write(l[:])
 	h.Write(challengeBody)
 	var out [32]byte

@@ -211,10 +211,10 @@ func (g *Gateway) Notice(sessionID string, category pb.EnforcementCategory, seve
 	if _, err := rand.Read(id); err != nil {
 		return false
 	}
-	issued, delivered, err := g.sessions.Notify(sessionID, uint32(category), func(rec store.Session) (*pb.EnforcementNotice, error) {
+	issued, delivered, err := g.sessions.Notify(sessionID, uint32(category), func(rec store.Session) (*pb.EnforcementNotice, error) { // #nosec G115 -- an enum constant of the protocol
 		return protocol.SignNotice(g.keys.Identity, g.keys.IdentityKID, &pb.EnforcementNoticeBody{
 			NoticeId: id, SessionId: sid, TenantId: rec.TenantID, PlayerIdHash: rec.PlayerHash,
-			IssuedAtMs: uint64(g.cfg.Now().UnixMilli()), Category: uint32(category), Severity: uint32(severity),
+			IssuedAtMs: uint64(g.cfg.Now().UnixMilli()), Category: uint32(category), Severity: uint32(severity), // #nosec G115 -- the current time in milliseconds, and two enum constants of the protocol
 		})
 	})
 	if err != nil {
