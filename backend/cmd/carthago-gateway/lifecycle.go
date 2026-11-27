@@ -27,6 +27,7 @@ type opsFlags struct {
 	listen, token, logFormat *string
 	shutdownTimeout, grace   *time.Duration
 	analysisQueue            *int
+	retentionDays            *int
 }
 
 func opsFlagSet(fs *flag.FlagSet) *opsFlags {
@@ -36,6 +37,7 @@ func opsFlagSet(fs *flag.FlagSet) *opsFlags {
 		logFormat:       fs.String("log-format", "text", "log format on standard error: text, or json (one object per line, for a log collector)"),
 		shutdownTimeout: fs.Duration("shutdown-timeout", 20*time.Second, "on SIGTERM or an interrupt: how long open connections and requests get to finish before they are cut"),
 		grace:           fs.Duration("restart-grace", 0, "after a start: how long a session that was live when the gateway stopped has before it is kicked for a heartbeat timeout; its client has to sign in again within it (0 = -hb-timeout)"),
+		retentionDays:   fs.Int("retention-days", 0, "remove ended sessions with their attestations, telemetry and evidence, and unused device keys, once they are older than this many days; what a ban in force, an open proposal or a label needs is held (0 keeps everything; at least 90; SQLite store only)"),
 		analysisQueue:   fs.Int("analysis-queue", 0, "heartbeats and gameplay batches that may wait for analysis (0 = default 4096); when it is full, a heartbeat is acknowledged and not analysed, and a gameplay batch is answered busy"),
 	}
 }
@@ -63,6 +65,9 @@ func (f *opsFlags) check() error {
 	}
 	if *f.analysisQueue < 0 {
 		return errors.New("-analysis-queue cannot be negative")
+	}
+	if err := checkRetention(*f.retentionDays); err != nil {
+		return err
 	}
 	if *f.listen == "" || gateway.IsLoopbackListen(*f.listen) {
 		return nil

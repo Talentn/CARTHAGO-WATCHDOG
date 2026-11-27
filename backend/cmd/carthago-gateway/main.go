@@ -66,6 +66,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "bans" {
 		os.Exit(bansCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		os.Exit(backupCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "prune" {
+		os.Exit(pruneCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "shadow" {
 		os.Exit(shadowCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -314,6 +320,18 @@ func main() {
 			}
 		}
 	}()
+	if *ops.retentionDays > 0 {
+		if pr, ok := st.(pruner); ok {
+			log.Info("retention: ended sessions and what was kept with them are removed once they are older than the period", "days", *ops.retentionDays)
+			proc.background.Add(1)
+			go func() {
+				defer proc.background.Done()
+				retentionLoop(ctx, pr, *ops.retentionDays, gw.Metrics(), log, time.Now)
+			}()
+		} else {
+			log.Warn("-retention-days has no effect on the memory store")
+		}
+	}
 	proc.servers = append(proc.servers, srv)
 	if *dashListen != "" {
 		ds, err := serveDashboard(*dashListen, dashKeys, *dashSecure, dashboardHosts(*dashListen, *dashHosts), orc.info, banning, st, log)
