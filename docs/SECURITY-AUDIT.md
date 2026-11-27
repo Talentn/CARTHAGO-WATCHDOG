@@ -56,10 +56,14 @@ the source.
    level for as long as it sent heartbeats, and the token did not say when the machine
    was attested.
 7. **The game-server SDK did not bind a token to the player who presented it** (CLT-09).
-8. Outside phase 2: a 28 MB gateway binary is committed (BE-01); live sessions are not
-   recovered after a restart (BE-02); sensitive dashboard actions do not ask for the
+8. Outside phase 2: a 28 MB gateway binary was committed (BE-01); live sessions were not
+   recovered after a restart (BE-02); sensitive dashboard actions did not ask for the
    password again (DASH-01); the false-positive figures are from synthetic data only
-   (DET-06); nothing prunes evidence, sessions, devices or the audit log (OPS-03).
+   (DET-06); nothing pruned evidence, sessions, devices or the audit log (OPS-03).
+
+Of these, every one but DET-06 is closed or partly closed on the merged head; the index
+says how far. DET-06 cannot be closed in this repository: it needs data from honest
+players of a real game.
 
 ## 3. Index
 
@@ -84,11 +88,11 @@ the source.
 | CLT-05 | Medium | Scanner health counts as risk against the player | Phase 2 | fixed 3d5e190, 61e96a0 |
 | CLT-06 | High | Transport authenticity and observation authenticity are not told apart | Phase 2 | fixed 3d5e190, 61e96a0, 4b60c1d (the limit itself stays, section 14) |
 | CLT-07 | High | The SDK does not check itself (user-mode limit) | Phase 2, set 2 (mitigations; the limit stays) | mitigated 294a9a4, 85d07be, 61e96a0; the limit stays; Windows code not run |
-| CLT-08 | Medium | Test hooks reachable in shipped builds | Phase 4 | open |
+| CLT-08 | Medium | Test hooks reachable in shipped builds | Phase 4 | fixed dd22166, 8f9f804 (`suppress_heartbeats` exists only with the feature `dev-hooks`; `tools/carthago-sdk-check.sh` fails when a release library exports a `carthago_dev_*` symbol) |
 | CLT-09 | High | The game-server SDK does not bind a token to the player | Phase 2 | fixed 472a4a6 |
 | CLT-10 | Medium | The software device key is a plain file | Phase 4 | open |
 | CLT-11 | Low | The heartbeat rate limiter discards findings | Phase 4 | partly 61e96a0 (the dropped heartbeats are counted and shown; their findings are still lost) |
-| CLT-12 | Medium | The kick channel fails open | Phase 5 | open |
+| CLT-12 | Medium | The kick channel fails open | Phase 5 | partly ecbab40, 02188cc: a game server can refuse new players while the gateway is unreachable, after a grace period the studio sets. The default is unchanged (fail open), and players already admitted are never removed by it |
 | ATT-01 | High | Attestation never expires in a session; the token does not date it | Phase 2 | fixed 481e966, 08264c4 (the device key signs a fresh nonce every 5 minutes; without a valid answer for 15 the session is at level 1; the token carries `attested_at`). The boot measurements are not quoted again (ATT-09). The signing code in the Windows client was not run |
 | ATT-02 | Medium | Trust levels do not say what they do not prove | Phase 2 | fixed d6dff5d (table with a "does not show" column in `docs/SECURITY-ARCHITECTURE.md`; the dashboard texts say it too) |
 | ATT-03 | Medium | No reference values for firmware PCRs | Phase 5 | open |
@@ -100,69 +104,78 @@ the source.
 | DOC-01 | Critical | README: "No false-ban defaults", "automatic action is opt-in" | Phase 2 | fixed 8656ab0 |
 | DOC-02 | High | README names the wrong evidence as what acts automatically | Phase 2 | fixed 8656ab0 |
 | DOC-03 | High | README says hardware and DMA cheats "are caught" | Phase 2 | fixed 8656ab0 |
-| DOC-04 | Medium | README states a 1 in 1,000 false-positive rate without saying it is synthetic | Phase 3 | open |
+| DOC-04 | Medium | README states a 1 in 1,000 false-positive rate without saying it is synthetic | Phase 3 | fixed 02dcf17 (the figure is a target on the simulator, and says so) |
 | DOC-05 | Medium | `dashboard-security.md`: "one reviewer action so far" | Phase 4 | fixed 8656ab0 |
-| DOC-06 | Low | `dashboard-security.md`: "every form carries a token" | Phase 4 | open |
+| DOC-06 | Low | `dashboard-security.md`: "every form carries a token" | Phase 4 | fixed c95603b, 15e2f4b |
 | DOC-07 | Low | `proto/README.md` says the gateway checks the client timestamp | Phase 2 | fixed 4b60c1d |
-| DOC-08 | Low | Stale comments: dashboard "read-only", store "Postgres follows", session "obfuscated" key | Phase 4 | open |
+| DOC-08 | Low | Stale comments: dashboard "read-only", store "Postgres follows", session "obfuscated" key | Phase 4 | partly c95603b: the dashboard package comment. The store's "Postgres follows" and the session's "obfuscated key" comments are unchanged |
 | DOC-09 | Medium | README: attestation "proves" boot state, with no word on what it leaves unproven | Phase 2 | fixed 8656ab0, d6dff5d |
-| DET-01 | High | Time-to-damage baseline is the same lobby | Phase 3 | open |
-| DET-02 | Medium | Headshot rule: repeated testing, crude MMR curve, no weapon or mode | Phase 3 | open |
-| DET-03 | Medium | Snap rule: no sensitivity, FOV, device or high-tick normalisation | Phase 3 | open |
-| DET-04 | High | All gameplay telemetry, MMR and economy events are trusted from the game server | Phase 3 | open |
-| DET-05 | Medium | Decoy fairness depends on rules the gateway cannot verify | Phase 3 | open |
-| DET-06 | High | Every false-positive figure is from synthetic data | Phase 3 | open |
-| DET-07 | Medium | No flag-only mode for a new rule | Phase 3 | open |
-| DET-08 | Low | Overlay allowlist matches base names; injected-input rule hits accessibility tools | Phase 3 | open |
-| DET-09 | Info | No detector for hardware or DMA cheats | Phase 3 | open |
-| ML-01 | Medium | No drift monitoring; rollback is manual | Phase 3 | open |
-| ML-02 | Medium | Oracle figures read as production figures | Phase 3 | open |
+| DET-01 | High | Time-to-damage baseline is the same lobby | Phase 3 | partly cdd1bd3: bots are left out of the lobby comparison; a new rule `time_to_damage_baseline` compares with at least 200 players of the same rating band in earlier matches and is flag-only by default. Left: the baseline is in memory and empty after a restart, and nothing corrects for latency |
+| DET-02 | Medium | Headshot rule: repeated testing, crude MMR curve, no weapon or mode | Phase 3 | partly cdd1bd3: the looks of one match share one significance level; hits are counted per weapon. Left: the rating curve, game mode and latency. Recall of the subtle headshot tell fell from 52% to 32-37% on the simulator |
+| DET-03 | Medium | Snap rule: no sensitivity, FOV, device or high-tick normalisation | Phase 3 | partly cdd1bd3: above 64 Hz the movement is measured over one 64 Hz tick; evidence about an aim-assisted player is flag-only. Left: field of view; at 20 Hz the rule finds none of the snap tell; an integration that does not report view resets has 98.8% of simulated players flagged |
+| DET-04 | High | All gameplay telemetry, MMR and economy events are trusted from the game server | Phase 3 | documented 02dcf17 as an accepted trust boundary (`docs/detection-validation.md`, "What the gateway takes on trust"). No code |
+| DET-05 | Medium | Decoy fairness depends on rules the gateway cannot verify | Phase 3 | open (restated as a limit in `docs/detection-validation.md`; the gateway cannot see what a client rendered) |
+| DET-06 | High | Every false-positive figure is from synthetic data | Phase 3 | partly 52876f0, cdd1bd3, 02dcf17: a validation framework (`carthago-validate`) and its tables; every figure is labelled synthetic. Not closable without honest-player data from a real game: no real false-positive rate exists for any rule |
+| DET-07 | Medium | No flag-only mode for a new rule | Phase 3 | fixed acb50e4 (`-trial-rules`, `-promote-rules`, class `trial`, `carthago-gateway trial report`; a rule new to the table starts on trial or the analyzer's test fails) |
+| DET-08 | Low | Overlay allowlist matches base names; injected-input rule hits accessibility tools | Phase 3 | open; ba13bef adds a corpus test that none of what ordinary software triggers is strong evidence, integrity evidence or a notice |
+| DET-09 | Info | No detector for hardware or DMA cheats | Phase 3 | open (stated limit, `docs/detection-validation.md`) |
+| ML-01 | Medium | No drift monitoring; rollback is manual | Phase 3 | partly bfbac44: `carthago-oracle drift` (population stability of scores and inputs between two windows, `-fail-on-drift`). Left: nothing runs it by itself, the dashboard does not show it, its levels are convention and not calibrated; rollback is still replacing a directory |
+| ML-02 | Medium | Oracle figures read as production figures | Phase 3 | partly 02dcf17 (`docs/oracle.md` says "synthetic" at the table). Left: the dashboard does not carry the caveat |
 | ML-03 | Info | The Oracle cannot ban or kick; the CS2CD dataset is not in the repository | n/a | confirmed |
 | BE-01 | High | A 28 MB gateway binary is committed | Phase 5 | fixed 21ff044 (history not rewritten) |
-| BE-02 | High | Live sessions are not recovered after a restart | Phase 4 | open |
-| BE-03 | High | Shutdown is a 2 s cut; timers outlive the database | Phase 4 | open |
-| BE-04 | Medium | `/healthz` is always "ok"; no readiness, no metrics | Phase 4 | open |
-| BE-05 | Medium | The gateway listener lacks the dashboard's HTTP limits | Phase 4 | open |
+| BE-02 | High | Live sessions are not recovered after a restart | Phase 4 | fixed 85d0bb9, 0fcdf4e, acb6146 (sessions open in the database are loaded at start and given `-restart-grace` to sign in again; measured with 5,000 and 10,000 sessions) |
+| BE-03 | High | Shutdown is a 2 s cut; timers outlive the database | Phase 4 | fixed 85d0bb9 (ordered shutdown within `-shutdown-timeout`: stop accepting, close sockets with 1001, stop timers, drain analysis, close the database) |
+| BE-04 | Medium | `/healthz` is always "ok"; no readiness, no metrics | Phase 4 | fixed 85d0bb9 (`/readyz`; `/metrics` on a separate listener, `-ops-listen`, off by default, token required off loopback; no dependency added) |
+| BE-05 | Medium | The gateway listener lacks the dashboard's HTTP limits | Phase 4 | fixed 85d0bb9 |
 | BE-06 | Medium | Economy writes are not one transaction | Phase 4 | open |
-| BE-07 | Medium | No rotation for identity, token or review keys | Phase 5 | open |
-| BE-08 | Medium | A device key belongs to the first tenant that sees it | Phase 4 | open |
-| BE-09 | Medium | Heartbeat analyses and Oracle events are dropped silently under load | Phase 4 | open |
-| BE-10 | Low | Notice signing under the session lock | Phase 4 | open |
+| BE-07 | Medium | No rotation for identity, token or review keys | Phase 5 | open: no rotation exists for the identity, token, review or dashboard keys. `docs/PRODUCTION-READINESS.md` says what replacing each one costs today |
+| BE-08 | Medium | A device key belongs to the first tenant that sees it | Phase 4 | open. The backend review argues for Low: client keys are made per tenant and a key is registered only after its signature is verified, so another studio's player cannot reach the binding. Severity not changed here |
+| BE-09 | Medium | Heartbeat analyses and Oracle events are dropped silently under load | Phase 4 | partly 85d0bb9: the drops are counted (`carthago_pipeline_dropped_total`, `carthago_oracle_dropped_total`, `not_analysed` heartbeats), logged, and the queue length is a flag. The drop policy itself is unchanged on purpose |
+| BE-10 | Low | Notice signing under the session lock | Phase 4 | fixed 85d0bb9 |
 | BE-11 | Medium | Review links cannot be revoked | Phase 4 | open |
-| BE-12 | Low | Reports are limited per reporter, not per server key | Phase 4 | open |
-| BE-13 | Low | `-tls-dev-cert` is accepted on a public address | Phase 4 | open |
-| BE-14 | Info | Migrations have no down path; one writer connection | Phase 5 | open |
-| RS-01 | Medium | `set_activity` can block the game thread | Phase 4 | open |
-| RS-02 | Medium | No reconnect; a dropped connection ends the session | Phase 4 | open |
-| RS-03 | Low | The C header is kept in step by hand | Phase 5 | open |
-| RS-04 | Low | `lock().unwrap()` in the companion's scan path | Phase 4 | open |
-| DASH-01 | High | Sensitive actions do not ask for the password again | Phase 4 | open |
-| DASH-02 | Medium | Lockout can be used against a user | Phase 4 | open |
-| DASH-03 | Medium | Sign-in limits live in memory and are wiped when their table fills | Phase 4 | open |
-| DASH-04 | Medium | No Host allowlist is required off loopback; invite links trust `Host` | Phase 4 | open |
-| DASH-05 | Low | Earlier reset links stay valid | Phase 4 | open |
-| DASH-06 | Low | The demo sign-in form has no CSRF token | Phase 4 | open |
-| DASH-07 | Low | No cap on concurrent sessions; idle rows linger | Phase 4 | open |
-| DASH-08 | Low | The audit "Changes" tab leaves out shadow, community and map actions | Phase 4 | open |
-| DASH-09 | Low | Two-factor store calls are keyed by user id only | Phase 4 | open |
-| DASH-10 | Medium | No passkeys; audit log has no export, retention or outside anchor | Phase 4 | open |
-| CI-01 | High | No CI at all | Phase 5 | partly b74c0a4 (workflows added; never run on GitHub) |
+| BE-12 | Low | Reports are limited per reporter, not per server key | Phase 4 | fixed a781aae (a limit per studio per hour, `-reports-per-hour`; per studio, not per server key, and held in memory) |
+| BE-13 | Low | `-tls-dev-cert` is accepted on a public address | Phase 4 | fixed 85d0bb9 (refused off loopback: a start that worked before now fails with a message) |
+| BE-14 | Info | Migrations have no down path; one writer connection | Phase 5 | open; `docs/operations.md` tells the operator to take a backup before an upgrade |
+| RS-01 | Medium | `set_activity` can block the game thread | Phase 4 | fixed dd22166, fc5e129 (`set_activity` and `tick` under 20 µs at the 99th percentile with no allocation while heartbeats are built; measured on Linux only) |
+| RS-02 | Medium | No reconnect; a dropped connection ends the session | Phase 4 | fixed dd22166, opt-in (`reconnect_max_attempts`, 0 keeps the old behaviour) |
+| RS-03 | Low | The C header is kept in step by hand | Phase 5 | fixed 02188cc (`client/tests/abi-check`, both headers, both directions; GCC, G++ and MinGW, not MSVC) |
+| RS-04 | Low | `lock().unwrap()` in the companion's scan path | Phase 4 | fixed 30e3f90 (Windows-only code: its test ran under Wine, not on Windows) |
+| DASH-01 | High | Sensitive actions do not ask for the password again | Phase 4 | fixed c95603b (every POST needs a password typed within `-dashboard-reauth-window`, 15 minutes, plus the second factor when the account has one; a new POST route that is neither held nor listed fails a test) |
+| DASH-02 | Medium | Lockout can be used against a user | Phase 4 | partly c95603b: an address the account signed in from in the last 30 days is counted on its own. Open: a user at a new address, or behind the same shared address as the attacker, can still be locked out |
+| DASH-03 | Medium | Sign-in limits live in memory and are wiped when their table fills | Phase 4 | fixed c95603b (limits are stored, migration 0052; a full table evicts and is never wiped) |
+| DASH-04 | Medium | No Host allowlist is required off loopback; invite links trust `Host` | Phase 4 | fixed c95603b (off loopback the dashboard does not start without `-dashboard-host`) |
+| DASH-05 | Low | Earlier reset links stay valid | Phase 4 | fixed c95603b |
+| DASH-06 | Low | The demo sign-in form has no CSRF token | Phase 4 | fixed c95603b |
+| DASH-07 | Low | No cap on concurrent sessions; idle rows linger | Phase 4 | fixed c95603b (`-dashboard-max-sessions`, 5; idle sessions are deleted) |
+| DASH-08 | Low | The audit "Changes" tab leaves out shadow, community and map actions | Phase 4 | fixed c95603b (a test scans the source for audit actions no tab shows) |
+| DASH-09 | Low | Two-factor store calls are keyed by user id only | Phase 4 | fixed c95603b |
+| DASH-10 | Medium | No passkeys; audit log has no export, retention or outside anchor | Phase 4 | fixed c95603b, with limits: passkeys are a second step after the password, not tried with a real authenticator; the audit log has a keyed seal, a journal outside the database, an export and retention, but the journal is local files the gateway does not ship anywhere, and whoever can write the database, the key file and the journal can rewrite all three |
+| CI-01 | High | No CI at all | Phase 5 | partly b74c0a4 and the phase 4 branches (restart, load smoke and SDK check jobs added). The workflows have still never run on GitHub |
 | CI-02 | Medium | No pinned Rust toolchain; the lock file needs a recent Cargo | Phase 5 | open |
 | CI-03 | Medium | No dependency audit for Go or Rust | Phase 5 | fixed b74c0a4, 3a9b7d1, 706e0a0 |
-| SDK-01 | Info | No Unity or Unreal integration; one C header | Phase 5 | open |
-| SDK-02 | Medium | The sample builds with the test hooks on by default | Phase 5 | open |
-| OPS-01 | Medium | No backup or restore procedure for the data directory | Phase 5 | open |
-| OPS-02 | Medium | Player identifiers in logs, with no retention guidance | Phase 5 | open |
-| OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | open |
-| OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | open |
+| SDK-01 | Info | No Unity or Unreal integration; one C header | Phase 5 | partly 02188cc, 8f9f804, bc541e7: a C ABI for game servers with a C++ wrapper and examples run against the gateway; `docs/integration.md`. The Unity package ran under Mono and never in Unity; the Unreal plugin was never compiled |
+| SDK-02 | Medium | The sample builds with the test hooks on by default | Phase 5 | fixed 8f9f804 |
+| OPS-01 | Medium | No backup or restore procedure for the data directory | Phase 5 | fixed db9213d, acb6146 (`carthago-gateway backup`, restore steps in `docs/operations.md`). A restore was tested by opening the copy, not by a drill on a second machine |
+| OPS-02 | Medium | Player identifiers in logs, with no retention guidance | Phase 5 | partly acb6146: guidance in `docs/operations.md`; what is logged is unchanged |
+| OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | partly db9213d, c95603b: `-retention-days` (off by default, 90 days at least) removes ended sessions with every row that names them, and devices left without one; `-dashboard-audit-retention` removes old audit entries once they are in the journal. Open: erasing one player on request; bans, proposals, appeals, labels, review cases and the economy ledger are kept for good |
+| OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | partly: `docs/PRODUCTION-READINESS.md` has the procedures for an incident, a compromised key and a rollback as the product supports them today. No rotation tooling exists (BE-07) and none of the procedures was rehearsed |
 | CLT-13 | Medium | The process hardening a game can switch on itself is unfinished | Phase 4 | open: it did not fit set 3. Every part is Windows-only and needs tests per title (overlays, input methods, engines with a JIT), none of which could be run here |
-| CI-04 | Medium | gosec reports 301 findings (334 at checkpoint 2, 335 at checkpoint 3); the job is red until they are triaged | Phase 4 | open |
+| CI-04 | Medium | gosec reported 301 findings at checkpoint 1 (335 at checkpoint 3); the job was red until they were triaged | Phase 4 | fixed 92d5c9e, 50cfeac, 37c2fc2, 338f121, 0af1c21: 0 findings on the merged head. Two lines were changed in code (a replay tick beyond the recording; a posted value in a redirect), 327 lines carry `// #nosec <rule> -- <reason>` written for that line; no rule and no directory is excluded |
 | CLT-14 | Low | Scan challenges are authenticated by the session channel only; the kinds a client answers are fixed in the SDK, not a signed list | Phase 4 | open |
 | CLT-15 | Medium | Scan challenges cover the SDK's own module only, not the game's code; no honey values; the companion does not check the SDK from outside | Phase 4 | open |
 | CLT-16 | Medium | The limits of the health signals (staleness, challenge deadlines, stall time) are chosen, not measured on real PCs | Phase 3 | open |
 | ATT-09 | Medium | Renewal proves the TPM-held key is at hand, not the boot state: PCRs are quoted at the handshake only, and a client from before the request falls to level 1 after 15 minutes | Phase 5 | open |
-| ATT-10 | Low | Nothing on the gateway acts on a trust level that dropped (queues and bans do not read it), and the client is told only by its new token: the SDK's own status calls keep the handshake's level and flags | Phase 4 | open |
+| ATT-10 | Low | Nothing on the gateway acts on a trust level that dropped (queues and bans do not read it), and the client is told only by its new token: the SDK's own status calls keep the handshake's level and flags | Phase 4 | partly dd22166: the SDK's status and a session event follow the renewed token. Open: nothing on the gateway acts on a level that dropped |
 | CI-05 | Low | Documents and plans assume Microsoft's signing service, which does not accept Tunisia | Phase 5 | open |
+| RS-05 | Low | A read interrupted by a signal was taken for a lost connection: a client stopped and continued reconnected instead of reading the kick it had been sent | Phase 4 | fixed 8f9f804 (found by the client work; Unix only in effect) |
+| BE-15 | Medium | A ban waiting for its delay lost its timer at a restart, so its player's next session ran past the moment the ban took effect | Phase 4 | fixed acb6146 (found by the backend work) |
+| DASH-11 | Medium | On forms that check a password and then a two-factor code, a right password cleared the failure count, so wrong codes never added up | Phase 4 | fixed c95603b (found by the dashboard work) |
+| DASH-12 | Low | The redirect after a community decision put the posted value into its address unescaped and relied on a check in another package | Phase 5 | fixed 338f121 (not reachable before: `Decide` refuses every other value first; a test now posts values that would have changed the address) |
+| DASH-13 | Low | The dashboard has no label or filter for flag-only (`trial`) evidence or for the rule `time_to_damage_baseline`: such a row shows as info with the prefix "Flag-only, counts for nothing" | Phase 5 | open |
+| SDK-03 | Low | Decoys and the newer gameplay messages are reachable from the Rust game-server SDK only, not from the C ABI, the Unity package or the Unreal plugin | Phase 5 | open |
+| OPS-05 | Medium | A studio's server key is given on the gateway's command line (`-tenant id=key`), where the process list shows it; there is no file or environment form | Phase 5 | open |
+| BE-16 | Medium | Two processes that opened a new database at the same moment (a command-line tool beside a gateway at its first start) both ran the schema steps; the second wrote the version number back over a later one, and every later start refused the database | Phase 5 | fixed 2156e39 (found while checking the restore procedure: in 10 tries the tool failed 7 times, the gateway 3 times, and the database was left unopenable; after the fix 20 tries, none failed). Each step takes the write lock and looks again. `TestOpenSQLiteAtTheSameMomentLeavesAnOpenableDatabase`, `TestMigrationStepIsSkippedWhenAlreadyApplied` |
+| DASH-14 | Low | After a restore, a gateway started on an audit journal kept outside the data directory appends entries whose numbers the journal already has. From then on `dashboard-audit verify` fails with "differs from its copy in the audit journal" and cannot tell the restore from tampering. With the default journal (inside the data directory) the entries written after the backup are gone from both and nothing reports it | Phase 5 | open. Tried with a gateway and a restore; `docs/operations.md` says to run the check before the restart and then begin a new journal |
 
 ## 4. Documents against code
 
@@ -627,6 +640,18 @@ it as a level above 0.
 
 ## 8. Detection quality, false positives, the Oracle (brief, sections 5 to 7; phase 3)
 
+**Status after the merge of phase 3 (`006b1b1`).** The findings below are as they were
+found. What changed is in the index and in `docs/detection-validation.md`, which also
+holds the tables. In short: a rule can run flag-only (class `trial`, DET-07) and a new rule
+has to start that way; a framework of synthetic matches with known ground truth measures
+false positives per scenario, recall and time to flag (`carthago-validate`); the three
+gameplay rules were changed where the framework showed a defect (bots in the lobby
+comparison, repeated testing, weapons, high tick rates, aim assist); `carthago-oracle
+drift` compares two windows of scores and inputs. Every figure is from synthetic matches
+with seed 1. None is a rate for real players, and DET-06 stays the most important open
+finding of the project: no rule has a measured false-positive rate on honest players of
+a real game.
+
 **DET-01 (High).** `backend/internal/analyzer/gameplay.go:394-419`: `time_to_damage`
 compares a player with the other players of the same match (at least 3 players, 12
 samples). Other cheaters, bots or a stacked lobby move the baseline both ways.
@@ -678,6 +703,16 @@ of risk, and no code path from them reaches a ban or a kick. Training data is th
 simulator plus labels a studio exports. The CS2CD dataset is not referenced anywhere.
 
 ## 9. Go backend (brief, section 8; phase 4)
+
+**Status after the merge of phase 4 (`e01f53c`).** The findings below are as they were
+found; the index says what is fixed. In short: a restart recovers the sessions that were
+open and re-arms bans that were waiting (BE-02, BE-15); shutdown is ordered (BE-03);
+`/readyz` and a metrics listener exist (BE-04); the players' listener has HTTP limits
+(BE-05); drops under load are counted (BE-09); a backup command, retention and their
+documents exist (OPS-01, OPS-03 in part), described in `docs/operations.md`; the load
+figures are in `docs/load-testing.md`. Open: BE-06, BE-07, BE-08, BE-11, BE-14. BE-16
+(two processes opening a new database at once) was found after the merge and fixed in
+`2156e39`.
 
 **BE-01 (High).** `backend/carthago-gateway` is a tracked 28,762,910-byte ELF binary with
 debug information. `.gitignore` does not cover it. Binaries must not be committed.
@@ -734,6 +769,12 @@ endpoint, tenant checks on every game-server path.
 
 ## 10. Rust client reliability (brief, section 9; phase 4)
 
+**Status after the merge of phase 4 (`bc541e7`).** RS-01 to RS-04 are fixed and RS-05 was
+found and fixed. `carthago-core` and `carthago-sentinel` now build on Linux without their
+Windows parts (no scan jobs, no TPM, a software key), which is how the reconnect, the
+session events and the frame-cost tests run in CI. The Windows parts were run under Wine
+at most. The integration contract is `docs/integration.md`.
+
 **RS-01 (Medium).** `client/crates/carthago-core/src/lib.rs:251-255`: `set_activity`
 takes the scheduler lock that `heartbeat()` holds while it drains findings.
 
@@ -751,6 +792,14 @@ and the others continue; the game thread's `tick` never blocks; TLS is pinned by
 key and `ws://` is refused off loopback.
 
 ## 11. Dashboard (brief, section 10; phase 4)
+
+**Status after the merge of phase 4 (`15e2f4b`).** DASH-01 and DASH-03 to DASH-10 are
+fixed, DASH-02 in part, and DASH-11 was found and fixed; `docs/dashboard-security.md`
+describes the result and what it does not cover. Not done from the brief's list: a
+breach-list password check, single sign-on, email, rotation of the dashboard key. A
+passkey was exercised once with Chrome's virtual authenticator and never with a real
+device; nobody looked at the new pages by eye. After the merge: DASH-12 fixed, DASH-13
+(no label for flag-only evidence) and DASH-14 (the audit journal after a restore) open.
 
 **DASH-01 (High).** Ban, lift, shadow pool, user management, known-cheat list, economy
 limits and map uploads do not ask for the password again
@@ -789,6 +838,12 @@ on account forms, role and tenant checks on every route with tests that enumerat
 routes, sealed authenticator secrets with single-use codes, strict CSP.
 
 ## 12. CI, integration, operations (brief, sections 11 to 13; phase 5)
+
+**Status after the merge (phase 5).** gosec is green (CI-04). The workflows gained the
+restart, load smoke and SDK check jobs; none has run on GitHub (CI-01). Backup, retention
+and the operations document exist (OPS-01, OPS-03 in part). `docs/PRODUCTION-READINESS.md`
+is the checklist of what a deployment still needs and the end report of the hardening.
+Open: CI-02, CI-05, SDK-03, OPS-05, the rest of OPS-02 to OPS-04, BE-07, BE-14.
 
 **CI-01 (High).** The repository has no `.github` directory and no other CI.
 *Status:* `b74c0a4` brings in three workflows (`.github/workflows/go.yml`, `rust.yml`,
@@ -883,7 +938,19 @@ erase a player.
 - Still missing: a test of the AK binding (ATT-05) and of the whole TPM path, which need a
   TPM or a simulator; any run of the Windows client's signing with a TPM key.
 - No test file for `backend/internal/gateway/sessions.go`, `keys.go`, `ingest.go`.
-- No test that the C header matches the Rust ABI.
+- No test that the C header matches the Rust ABI. *Added in phase 4:*
+  `client/tests/abi-check`.
+- *Added in phases 3 and 4,* by finding: the tests named in the status files of the four
+  branches, among them `TestSessionsAreRecoveredAfterARestart`,
+  `TestGatewayRestartsUnderLiveSessions`, `TestGatewayRecoversAfterAKill`,
+  `TestPendingBansAreArmedAgainAfterARestart`, `TestPruneCoversTheSchema`,
+  `TestBackupCommand`, `TestEveryChangeIsHeldOrExempt`, `TestLimitsSurviveARestart`,
+  `TestAuditPruneCannotBeFaked`, `TestAuditTabsCoverEveryAction`, the corpus test of
+  ordinary software, the validation framework's own tests, and in Rust the reconnect,
+  admission, frame-cost and C ABI tests.
+- Still missing after the merge: a passkey ceremony with a real authenticator; the Unity
+  package in Unity; any compile of the Unreal plugin; the headers under MSVC; a restore
+  drill on a second machine; pruning under load.
 - No migration test that walks every numbered migration from an empty database and from
   each earlier version (the Oracle and auth migrations have their own).
 
@@ -1080,3 +1147,96 @@ open for phase 4. See the index and the status paragraph of section 7.
 CLT-13 (process hardening), CLT-14 to CLT-16, the rest of CLT-01 and CLT-11, CLT-08,
 CLT-10, CLT-12, ATT-03, ATT-04, ATT-07, ATT-09, ATT-10, ENF-11 (documented, unchanged),
 ENF-12, and the gosec findings (CI-04).
+
+### Checkpoint 4: phases 3 and 4 merged, production readiness (`2156e39`)
+
+**Merged.** Four branches, each made on `86e7b41`, merged without fast-forward so that the
+commits their reports name are in the history as they were:
+
+| Merge | Branch | Its head | Conflicts |
+| --- | --- | --- | --- |
+| `218068c` | `phase4-backend` | `e01f53c` | none |
+| `b193dc8` | `phase3-detection` | `006b1b1` | `backend/cmd/carthago-gateway/main.go`: both branches added a flag set at the same line; both kept |
+| `c30f446` | `phase4-dashboard` | `15e2f4b` | `backend/migrations/numbered.go`: both lists kept, ascending (40, then 50 to 52). Both branches had added the same test helper to `oracle_migration_test.go`; one copy kept |
+| `5608d02` | `phase4-client-integration` | `bc541e7` | `docs/ci.md`: the rows of both sides kept; the line that said a restart under live sessions is not covered was dropped, since the backend branch covers it |
+
+No migration was renumbered: the runner needs numbers that are unique and ascending, and
+they are.
+
+**After the merge.**
+
+- `338f121` DASH-12: the posted decision is escaped in the redirect.
+- `0af1c21` gosec: the 36 findings left (13 in the dashboard from before, 17 new in the
+  dashboard, 6 new from detection) are gone. The redirect was fixed in code; 34 lines are
+  annotated, each with its own reason. No rule and no directory is excluded.
+- `2156e39` BE-16: found while trying the restore procedure, with a test that failed
+  before the change.
+- Documents: the index and sections 8 to 13 of this file follow the four branch reports;
+  new rows RS-05, BE-15, BE-16, DASH-11 to DASH-14, SDK-03, OPS-05;
+  `docs/PRODUCTION-READINESS.md`; the README's flags; `docs/operations.md` on the audit
+  journal after a restore, as it was tried.
+
+**Run on Linux x86-64 (4 vCPU, 15.6 GiB), Go 1.27.4, Rust 1.100.0, at `2156e39`.** The
+commits after it change documents only.
+
+| Command | Result |
+| --- | --- |
+| `gofmt -l .`, `go mod verify`, `go vet ./...`, `go build ./...` | clean |
+| `go test -count=1 ./...` | 31 packages pass, none fails, 15 have no tests; 707 tests and subtests pass, 1 skipped, 0 fail (at `1eabd3a`: 434) |
+| `go test -race -count=1 -timeout 30m ./...` | 31 packages pass, no data race reported, 12 min 17 s |
+| `govulncheck ./...` | no vulnerability in code that is called. One advisory (GO-2026-5932, the `openpgp` package of `golang.org/x/crypto`) is in a required module and in no package the code imports |
+| `gosec -exclude-generated ./...` | 0 findings in 227 files; 326 annotated lines |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings`, on Linux without `sched-spike`, `carthago-attest` and `attest-spike`, and for `--target x86_64-pc-windows-gnu` | clean |
+| `cargo test --workspace --locked` with the same three exclusions | 151 pass, 0 fail, 0 ignored (at `1eabd3a`: 97) |
+| `cargo audit` | exit 0, 223 crates |
+| golden vectors regenerated, `git diff --exit-code` | no change |
+| Go and Rust vector tests, the self-check vector in both | pass |
+| 5 migration tests; restart tests of the store, bans, gateway and dashboard | pass |
+| 4 session-recovery tests in the gateway; `TestGatewayRestartsUnderLiveSessions`, `TestGatewayRecoversAfterAKill`, `TestProcessStopsInOrder` with the gateway binary | pass |
+| 5 retention and backup tests | pass |
+| `tools/carthago-load.sh --sessions 500 --ramp 250 --hold 15s --hb-interval 2s --hb-timeout 10s --restart` | `RESULT: PASS`: 500 of 500 signed in; handshake p50 2.5 ms, p99 19.3 ms, max 45.1 ms; heartbeat ack p50 0.9 ms, p99 2.5 ms, max 23.4 ms over 3,746 acks; none closed by the gateway; after SIGTERM the next process was ready in 0.07 s and recovered 500 sessions |
+| `tools/carthago-e2e.sh` | PASS |
+| `tools/carthago-oracle-check.sh` | PASS (stub analyst) |
+| `tools/carthago-sdk-check.sh` | `RESULT: PASS`: the C and C++ examples and the C# bindings of the Unity package under Mono, through a session, an admission, a match, a gateway that goes away and comes back, and a kick |
+| `carthago-cs16-bridge` built, `TestCSMatchesThroughTheBridge` | pass |
+| `carthago-demo -exit` | `RESULT: PASS, 10 of 10 chapters as expected, 17 of 17 dashboard pages show data` |
+| `carthago-econ-sim -exit` | `RESULT: 4 of 4 scenarios passed` |
+| `carthago-shadow-sim -exit` | `RESULT: 5 of 5 scenes passed` |
+
+A run at `0af1c21`, before BE-16 was found, had passed every step up to the demo and was
+stopped in its race run to make room for the one above.
+
+**Tried by hand, once each.**
+
+- The restore of a backup: a gateway, an admin, a sign-in, `backup`, two more sign-ins,
+  stop, the backup put in the data directory's place, `dashboard-audit verify`. With the
+  journal outside the data directory: "Entry #3 is in the audit journal but not in the
+  database", exit 1; after the gateway ran on that journal again: "Entry #3 differs from
+  its copy in the audit journal"; with a new empty journal: OK after the next entry. With
+  the default journal: OK, 2 entries checked, the two later ones gone from both
+  (DASH-14).
+- A command-line tool started while a gateway created its database: before `2156e39`, in
+  10 tries the tool failed 7 times and the gateway 3 times with "duplicate column name",
+  and the database of the last try had `user_version` 4 under a complete schema and was
+  refused by every later start. After it, 20 tries, none failed (BE-16).
+- `tools/carthago-load.sh --sessions 5000 --ramp 250 --hold 60s --restart`:
+  `RESULT: PASS`; handshake p50 2.3 ms, p95 3.6 ms, p99 10.9 ms, max 40.5 ms; heartbeat
+  ack p50 1.2 ms, p99 2.2 ms, max 57.2 ms over 20,000 acks; none lost; gateway 343 MiB
+  resident and 20.1 s of CPU; after SIGTERM the clients saw the close after 0.09 s, the
+  next process was ready after 0.24 s and recovered 5,000 sessions; 0 warnings and 0
+  errors in the gateway's log.
+
+**Not run.**
+
+- Anything on Windows or a physical TPM, the MSVC build, the PowerShell scripts, the
+  scripts that need Wine, Unity, Unreal, a passkey on a real device. The list a person has
+  to work through is in `docs/PRODUCTION-READINESS.md`, section 4.7.
+- The workflows on GitHub Actions. The commands above are the ones they run.
+- A restore on a second machine, a key rotation, a rollback: written, not rehearsed.
+- The Oracle with a language model: the check ran with the stub analyst.
+- The load tool for longer than a minute's hold, or over a real network.
+
+**Open after phase 5.** Everything marked open or partly in the index: 24 open, 17 partly,
+of 107. The blockers for a deployment with real players are in
+`docs/PRODUCTION-READINESS.md`, section 1.
