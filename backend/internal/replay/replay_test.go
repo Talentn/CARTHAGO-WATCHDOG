@@ -187,3 +187,53 @@ func TestPose(t *testing.T) {
 		t.Fatal("a position of a slot that is not in the recording")
 	}
 }
+
+// Found by the gosec triage (G115). A tick so late that its match time does not fit the
+// recording's 32-bit times is left out and the recording says it is incomplete; before,
+// it wrapped into a time before the start of the match.
+func TestATickBeyondTheRecordingIsLeftOut(t *testing.T) {
+	r := NewRecorder("late")
+	at := time.UnixMilli(1_800_000_000_000)
+	// One tick a second: tick 3,000,000 is 3,000,000,000 ms, more than 31 bits hold.
+	const late = 3_000_000
+	r.Add(&pb.GameplayBatch{TickRate: 1,
+		Motion: []*pb.MotionTrack{{Slot: 1, FirstTick: 10, Stride: 1, XCm: []int32{100, 5}, YCm: []int32{200, 5}}},
+		Aim:    []*pb.AimTrack{{Slot: 1, FirstTick: 10, Yaw: []float32{90}}},
+		Shots:  []*pb.ShotEvent{{Slot: 1, Tick: 11, TargetSlot: 2, Hit: true}},
+	}, at)
+	if r.Truncated() {
+		t.Fatal("an ordinary batch marked the recording truncated")
+	}
+	r.Add(&pb.GameplayBatch{TickRate: 1,
+		Motion: []*pb.MotionTrack{{Slot: 1, FirstTick: late, Stride: 1, XCm: []int32{1, 1}, YCm: []int32{1, 1}}, {Slot: 1, FirstTick: 4_000_000_000, Stride: 1, XCm: []int32{1}, YCm: []int32{1}}},
+		Aim:    []*pb.AimTrack{{Slot: 1, FirstTick: late, Yaw: []float32{45}}},
+		Shots:  []*pb.ShotEvent{{Slot: 1, Tick: late, TargetSlot: 2}, {Slot: 1, Tick: 4_294_967_295, TargetSlot: 2}},
+	}, at)
+	if !r.Truncated() {
+		t.Error("the recording does not say that something was left out")
+	}
+	raw, err := r.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.DurationMs != 11_000 {
+		t.Errorf("duration %d ms, want 11000: the late ticks are not part of the match", d.DurationMs)
+	}
+	if len(d.Shots) != 1 || d.Shots[0][0] != 11_000 {
+		t.Errorf("shots: %v, want the one at 11 s", d.Shots)
+	}
+	for _, p := range d.Players {
+		for i, step := range p.T {
+			if step < 0 || int64(step)*StepMs > 11_000 {
+				t.Errorf("slot %d sample %d is at step %d", p.Slot, i, step)
+			}
+		}
+		if len(p.T) != 2 {
+			t.Errorf("slot %d has %d samples, want the 2 of the first batch", p.Slot, len(p.T))
+		}
+	}
+}
