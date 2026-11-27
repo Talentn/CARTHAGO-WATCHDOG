@@ -351,6 +351,7 @@ func (s *Server) setLabel(w http.ResponseWriter, r *http.Request, v Viewer) {
 	s.Audit(r, "label."+action, "session "+id, detail)
 	s.log.Info("dashboard label", "tenant", tenant, "session", id, "action", action, "label", l.Label, "by", v.Name, "remote", remote)
 	if v.Demo && reviewer != "" {
+		// #nosec G124 -- HttpOnly and SameSite=Strict always; Secure follows the configuration so that plain HTTP works on loopback, and checkExposure refuses a dashboard off loopback without it
 		http.SetCookie(w, &http.Cookie{Name: reviewerCookie, Value: url.QueryEscape(reviewer), Path: "/", MaxAge: 90 * 24 * 3600,
 			HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteStrictMode})
 	}

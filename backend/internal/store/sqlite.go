@@ -41,7 +41,7 @@ func OpenSQLite(path string) (*SQLite, error) {
 	if !strings.Contains(path, ":memory:") {
 		key, err := ReadDashboardKey(filepath.Dir(path))
 		if err != nil {
-			db.Close()
+			db.Close() // #nosec G104 -- already returning the error of the key file
 			return nil, err
 		}
 		if key != nil {

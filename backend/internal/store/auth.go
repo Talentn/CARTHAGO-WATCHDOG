@@ -343,7 +343,7 @@ const DashboardKeyFile = "dashboard-secret.key"
 // yet.
 func ReadDashboardKey(dir string) ([]byte, error) {
 	path := filepath.Join(dir, DashboardKeyFile)
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- a fixed file name in the data directory the operator gave
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

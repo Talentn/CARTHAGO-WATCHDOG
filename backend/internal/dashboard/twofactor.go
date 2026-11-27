@@ -44,6 +44,7 @@ func enrolSealName(u *store.DashUser) string {
 }
 
 func (s *Server) sealPending(u *store.DashUser, secret []byte) (string, error) {
+	// #nosec G115 -- a time after 1970, read back by openPending with the opposite conversion
 	plain := binary.BigEndian.AppendUint64(append([]byte(nil), secret...), uint64(s.now().Add(enrolWindow).Unix()))
 	sealed, err := s.box.seal(plain, enrolSealName(u))
 	if err != nil {
@@ -61,6 +62,7 @@ func (s *Server) openPending(u *store.DashUser, pending string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
+	// #nosec G115 -- the value sealPending wrote; the seal was opened, so it is this gateway's
 	if len(plain) != totpSecretLen+8 || s.now().Unix() >= int64(binary.BigEndian.Uint64(plain[totpSecretLen:])) {
 		return nil, errors.New("enrolment expired")
 	}

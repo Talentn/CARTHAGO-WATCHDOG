@@ -266,6 +266,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, tenant str
 	if kind == store.DashSessionFull && userID != 0 {
 		s.capSessions(r, tenant, userID, row.IDHash)
 	}
+	// #nosec G124 -- HttpOnly and SameSite=Strict always; Secure follows the configuration so that plain HTTP works on loopback, and checkExposure refuses a dashboard off loopback without it
 	http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: token, Path: "/", Expires: row.ExpiresAt,
 		HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteStrictMode})
 	if st := stateOf(r); st != nil {
@@ -277,6 +278,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, tenant str
 }
 
 func (s *Server) clearSession(w http.ResponseWriter) {
+	// #nosec G124 -- the cookie is being deleted and carries no value; same attributes as the one it replaces
 	http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteStrictMode})
 }
 
@@ -431,6 +433,7 @@ func (s *Server) preToken(w http.ResponseWriter, r *http.Request) string {
 	if err != nil {
 		return ""
 	}
+	// #nosec G124 -- the pre-login form token: HttpOnly and SameSite=Strict always; Secure follows the configuration, which checkExposure requires off loopback
 	http.SetCookie(w, &http.Cookie{Name: s.preCookie(), Value: v, Path: "/", MaxAge: 3600, HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteStrictMode})
 	return csrfFor(v)
 }

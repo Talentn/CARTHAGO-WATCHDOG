@@ -201,7 +201,7 @@ func (r *rng) next() uint64 {
 }
 func (r *rng) unit() float64                { return float64(r.next()>>11) / (1 << 53) }
 func (r *rng) between(a, b float64) float64 { return a + (b-a)*r.unit() }
-func (r *rng) intn(n int) int               { return int(r.next() % uint64(n)) }
+func (r *rng) intn(n int) int               { return int(r.next() % uint64(n)) } // #nosec G115 -- n is a positive count of the synthetic match; the remainder is below it
 func (r *rng) chance(p float64) bool        { return r.unit() < p }
 func (r *rng) normal() float64 {
 	return math.Sqrt(-2*math.Log(1-r.unit())) * math.Cos(2*math.Pi*r.unit())
@@ -329,14 +329,14 @@ func (s Scenario) Match(seed uint64, cheat Cheat) []*pb.GameplayBatch {
 	}
 
 	var items []timed
-	ticks := uint32(s.Seconds) * s.TickRate
+	ticks := uint32(s.Seconds) * s.TickRate // #nosec G115 -- the length of a synthetic match in seconds, set by the scenario
 	for i := range people {
 		p := &people[i]
 		items = append(items, s.fights(r, p, len(people), ticks)...)
 		items = append(items, s.commands(r, p, ticks)...)
 		if s.ViewResets > 0 && !p.bot {
 			for range r.poisson(s.ViewResets * float64(s.Seconds) / 60) {
-				at := uint32(r.intn(int(ticks)))
+				at := uint32(r.intn(int(ticks))) // #nosec G115 -- a tick below the match's own tick count
 				for _, track := range reset(r, p.slot, at, s.ViewResetReported) {
 					items = append(items, timed{tick: at, aim: track})
 				}
@@ -389,7 +389,7 @@ func (s Scenario) fights(r *rng, p *person, slots int, ticks uint32) []timed {
 		if t0+uint32(4*rate) >= ticks {
 			break
 		}
-		target := uint32(r.intn(slots - 1))
+		target := uint32(r.intn(slots - 1)) // #nosec G115 -- a player slot of the synthetic match
 		if target >= p.slot {
 			target++
 		}
@@ -423,7 +423,7 @@ func (s Scenario) fights(r *rng, p *person, slots int, ticks uint32) []timed {
 		shot := func(tick uint32, hit bool) {
 			e := &pb.ShotEvent{Slot: p.slot, Tick: tick, TargetSlot: -1, Weapon: w.Name}
 			if hit {
-				e.TargetSlot, e.Hit, e.Headshot = int32(target), true, r.chance(head)
+				e.TargetSlot, e.Hit, e.Headshot = int32(target), true, r.chance(head) // #nosec G115 -- a player slot of the synthetic match
 			}
 			out = append(out, timed{tick: tick, shot: e})
 		}

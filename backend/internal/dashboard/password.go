@@ -78,7 +78,7 @@ func verifyPassword(encoded, pw string) (bool, argonParams) {
 	if err != nil || len(pw) > maxPasswordBytes {
 		return false, p
 	}
-	got := argon2.IDKey([]byte(pw), salt, p.Time, p.MemoryKiB, p.Threads, uint32(len(want)))
+	got := argon2.IDKey([]byte(pw), salt, p.Time, p.MemoryKiB, p.Threads, uint32(len(want))) // #nosec G115 -- parseHash accepts a key of 16 to 64 bytes
 	return subtle.ConstantTimeCompare(got, want) == 1, p
 }
 

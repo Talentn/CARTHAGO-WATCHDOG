@@ -104,7 +104,7 @@ func (j *auditJournal) scan(fn func(l *journalLine) error) error {
 		return err
 	}
 	for _, name := range names {
-		f, err := os.Open(name)
+		f, err := os.Open(name) // #nosec G304 -- a file the glob found in the journal directory the operator configured
 		if err != nil {
 			return err
 		}
@@ -116,16 +116,16 @@ func (j *auditJournal) scan(fn func(l *journalLine) error) error {
 			}
 			var l journalLine
 			if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
-				f.Close()
+				f.Close() // #nosec G104 -- opened for reading; already returning the error that matters
 				return fmt.Errorf("%s line %d: %w", filepath.Base(name), n, err)
 			}
 			if err := fn(&l); err != nil {
-				f.Close()
+				f.Close() // #nosec G104 -- opened for reading; already returning the error that matters
 				return err
 			}
 		}
 		err = sc.Err()
-		f.Close()
+		f.Close() // #nosec G104 -- opened for reading: closing it cannot lose data
 		if err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(name), err)
 		}
@@ -217,11 +217,11 @@ func (j *auditJournal) append(b []byte, now time.Time) error {
 		return err
 	}
 	if _, err := f.Write(b); err != nil {
-		f.Close()
+		f.Close() // #nosec G104 -- already returning the write error; the caller keeps the entry as not copied
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
+		f.Close() // #nosec G104 -- already returning the sync error; the caller keeps the entry as not copied
 		return err
 	}
 	return f.Close()

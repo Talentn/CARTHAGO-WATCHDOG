@@ -26,6 +26,7 @@ import (
 // passkeyCSP is the policy of the pages that can use a passkey: the dashboard's own
 // script file is added and nothing else. No inline script, no connection, nothing from
 // another host.
+// #nosec G101 -- a Content-Security-Policy header, not a credential
 const passkeyCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 const (

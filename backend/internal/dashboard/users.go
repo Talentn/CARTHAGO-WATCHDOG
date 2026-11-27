@@ -382,5 +382,5 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request, v Viewer) {
 		s.adminFail(w, err)
 		return
 	}
-	http.Redirect(w, r, back, http.StatusSeeOther)
+	http.Redirect(w, r, back, http.StatusSeeOther) // #nosec G710 -- back is "/users/" and the numeric id of a stored user, with a fixed query: a path on this dashboard
 }

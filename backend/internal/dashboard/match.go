@@ -266,7 +266,7 @@ func (s *Server) matchReplay(w http.ResponseWriter, r *http.Request, tenant stri
 	h.Set("Content-Type", "application/json")
 	h.Set("Content-Encoding", "gzip")
 	h.Set("Content-Length", strconv.Itoa(len(rec.Data)))
-	_, _ = w.Write(rec.Data)
+	_, _ = w.Write(rec.Data) // #nosec G705 -- sent as application/json with nosniff (securityHeaders), so a browser does not read it as a page
 }
 
 // replayLinks are a player's or a session's recorded matches, for the links to the match

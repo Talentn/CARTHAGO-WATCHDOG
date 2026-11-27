@@ -195,7 +195,7 @@ func (s *Server) confirmInline(w http.ResponseWriter, r *http.Request, st *reqSt
 func (s *Server) confirmPage(w http.ResponseWriter, r *http.Request, _ Viewer) {
 	st, next := stateOf(r), safeNext(r.URL.Query().Get("next"))
 	if st.user == nil || s.fresh(st) {
-		http.Redirect(w, r, next, http.StatusSeeOther)
+		http.Redirect(w, r, next, http.StatusSeeOther) // #nosec G710 -- next went through safeNext: one path on this dashboard, never another host (TestConfirmationLeadsNowhereElse)
 		return
 	}
 	s.renderConfirm(w, r, st, http.StatusOK, "", false, next)
@@ -205,14 +205,14 @@ func (s *Server) confirmSubmit(w http.ResponseWriter, r *http.Request, _ Viewer)
 	st, next := stateOf(r), safeNext(r.PostFormValue("next"))
 	st.audited = true // checkReauth writes the entries
 	if st.user == nil {
-		http.Redirect(w, r, next, http.StatusSeeOther)
+		http.Redirect(w, r, next, http.StatusSeeOther) // #nosec G710 -- next went through safeNext: one path on this dashboard, never another host
 		return
 	}
 	if ok, msg := s.checkReauth(r, st, next); !ok {
 		s.renderConfirm(w, r, st, http.StatusUnauthorized, msg, false, next)
 		return
 	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, next, http.StatusSeeOther) // #nosec G710 -- next went through safeNext: one path on this dashboard, never another host
 }
 
 // factors is what an account signs in with besides its password.

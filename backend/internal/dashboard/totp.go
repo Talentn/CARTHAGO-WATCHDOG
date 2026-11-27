@@ -5,7 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- RFC 6238 codes are HMAC-SHA-1, which is what authenticator apps compute; it is not used as a collision-resistant hash
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
@@ -33,7 +33,7 @@ func totpStep(t time.Time) int64 { return t.Unix() / totpPeriod }
 
 func totpCode(secret []byte, step int64) string {
 	var msg [8]byte
-	binary.BigEndian.PutUint64(msg[:], uint64(step))
+	binary.BigEndian.PutUint64(msg[:], uint64(step)) // #nosec G115 -- RFC 6238 puts the step into eight bytes; it is a time after 1970 divided by the period
 	m := hmac.New(sha1.New, secret)
 	m.Write(msg[:])
 	sum := m.Sum(nil)
@@ -193,7 +193,7 @@ func looksLikeRecoveryCode(s string) bool {
 func (b *secretBox) recoveryHash(userID int64, code string) string {
 	m := hmac.New(sha256.New, b.codeKey)
 	var id [8]byte
-	binary.BigEndian.PutUint64(id[:], uint64(userID))
+	binary.BigEndian.PutUint64(id[:], uint64(userID)) // #nosec G115 -- the id only keys the hash; the same bits go in when a code is made and when it is checked
 	m.Write(id[:])
 	m.Write([]byte(normalizeRecoveryCode(code)))
 	return hex.EncodeToString(m.Sum(nil))

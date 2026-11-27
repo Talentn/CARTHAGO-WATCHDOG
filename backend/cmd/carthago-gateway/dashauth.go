@@ -335,7 +335,7 @@ func dashboardAuditCommand(args []string, stdout, stderr io.Writer) int {
 			return fail(errors.New("-tenant is required"))
 		}
 		dbPath := filepath.Join(*dataDir, "gateway.db")
-		if _, err := os.Stat(dbPath); err != nil {
+		if _, err := os.Stat(dbPath); err != nil { // #nosec G703 -- the data directory the operator gave on the command line
 			return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
 		}
 		st, err := store.OpenSQLite(dbPath)
@@ -349,7 +349,7 @@ func dashboardAuditCommand(args []string, stdout, stderr io.Writer) int {
 			dir = ""
 		case "":
 			dir = filepath.Join(*dataDir, auditJournalDir)
-			if _, err := os.Stat(dir); err != nil {
+			if _, err := os.Stat(dir); err != nil { // #nosec G703 -- the journal directory inside the data directory the operator gave
 				dir = ""
 			}
 		}
@@ -372,7 +372,7 @@ func dashboardAuditCommand(args []string, stdout, stderr io.Writer) int {
 		if *file == "" {
 			return fail(errors.New("-file is required"))
 		}
-		f, err := os.Open(*file)
+		f, err := os.Open(*file) // #nosec G703 -- the export the operator names on the command line, opened for reading
 		if err != nil {
 			return fail(err)
 		}

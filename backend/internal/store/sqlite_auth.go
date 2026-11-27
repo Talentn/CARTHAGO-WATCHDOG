@@ -183,6 +183,7 @@ func (s *SQLite) CountRecoveryCodes(ctx context.Context, tenant string, userID i
 	return n, err
 }
 
+// #nosec G101 -- a list of column names, not a credential
 const passkeyCols = `id, tenant_id, user_id, credential_id, public_key, alg, sign_count, rp_id, name, created_ms, last_used_ms`
 
 func (s *SQLite) AddPasskey(ctx context.Context, p *Passkey) error {
@@ -216,7 +217,7 @@ func (s *SQLite) ListPasskeys(ctx context.Context, tenant string, userID int64) 
 		if err := rows.Scan(&p.ID, &p.TenantID, &p.UserID, &p.CredentialID, &p.PublicKey, &p.Alg, &count, &p.RPID, &p.Name, &created, &used); err != nil {
 			return nil, err
 		}
-		p.SignCount, p.CreatedAt = uint32(count), fromMS(created)
+		p.SignCount, p.CreatedAt = uint32(count), fromMS(created) // #nosec G115 -- the column holds what was written from a uint32
 		if used > 0 {
 			p.LastUsedAt = fromMS(used)
 		}
