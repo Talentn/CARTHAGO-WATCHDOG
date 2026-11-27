@@ -107,6 +107,40 @@ jobs:
       - name: Dashboard accounts and sessions survive a restart
         working-directory: backend
         run: ../.github/scripts/go-named-tests.sh ./internal/dashboard/ TestAccountsOnSQLite
+      - name: Live sessions are recovered and given a deadline
+        working-directory: backend
+        run: >-
+          ../.github/scripts/go-named-tests.sh ./internal/gateway/
+          TestSessionsAreRecoveredAfterARestart TestARecoveredSessionIsEndedByABan TestRecoveredDeadlinesAreSpread
+          TestShutdownClosesConnectionsAndStopsDeadlines
+      - name: A gateway process restarted under live sessions
+        working-directory: backend
+        run: ../.github/scripts/go-named-tests.sh ./cmd/carthago-gateway/ TestGatewayRestartsUnderLiveSessions TestGatewayRecoversAfterAKill TestProcessStopsInOrder
+      - name: Retention and backup
+        working-directory: backend
+        run: |
+          ../.github/scripts/go-named-tests.sh ./internal/store/ TestPruneBefore TestPruneCoversTheSchema TestBackupTo
+          ../.github/scripts/go-named-tests.sh ./cmd/carthago-gateway/ TestBackupCommand TestPruneCommand
+
+  load:
+    name: load smoke with a restart under load
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      # A check that the path works under some load, not a measurement: a shared runner's
+      # numbers say nothing about a gateway's capacity (docs/load-testing.md).
+      - name: tools/carthago-load.sh, 500 sessions, restarted once
+        run: |
+          mkdir -p "$RUNNER_TEMP/load"
+          TMPDIR="$RUNNER_TEMP/load" tools/carthago-load.sh --sessions 500 --ramp 250 --hold 15s --hb-interval 2s --hb-timeout 10s --restart | tee "$RUNNER_TEMP/load.txt"
+          grep -q '^RESULT: PASS' "$RUNNER_TEMP/load.txt"
 
   e2e:
     name: gateway, simulated clients and game-server SDK (${{ matrix.check }})

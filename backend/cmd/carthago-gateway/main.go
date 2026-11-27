@@ -296,6 +296,12 @@ func main() {
 	if recovered > 0 {
 		log.Info("sessions recovered after a restart: each is kicked for a heartbeat timeout unless it ends otherwise first; its client signs in again", "sessions", recovered, "deadline", grace.String())
 	}
+	if n, err := banning.Rearm(ctx); err != nil {
+		log.Error("pending bans", "err", err)
+		os.Exit(1)
+	} else if n > 0 {
+		log.Info("bans that were waiting to take effect when the gateway stopped are armed again", "bans", n)
+	}
 	srv := newGatewayServer(*listen, gw.Handler(), tlsCfg)
 	proc := &process{log: log, timeout: *ops.shutdownTimeout, gw: gw, timers: banning.Stop, drain: detections.Close,
 		closers: []func(){orc.close, func() { _ = st.Close() }}}

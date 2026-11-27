@@ -555,6 +555,66 @@ func TestGatewayRestartsUnderLiveSessions(t *testing.T) {
 	}
 }
 
+// A gateway that is killed, with no chance to shut down, leaves its sessions active in the
+// store all the same: the next process recovers them and ends them at the deadline.
+func TestGatewayRecoversAfterAKill(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test stops the gateway with a signal")
+	}
+	if testing.Short() {
+		t.Skip("builds and runs the gateway binary")
+	}
+	bin := filepath.Join(t.TempDir(), "carthago-gateway")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	data := t.TempDir()
+	ctx := context.Background()
+	first := startGatewayProcess(t, bin, data)
+	identity := identityOf(t, data)
+	var ids []string
+	for i := range 2 {
+		p, every, err := simclient.SignIn(ctx, "ws://"+first.addr+"/v1/client", "demo", fmt.Sprintf("player-%d", i), identity, simclient.NewDeviceKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Play(ctx, every)
+		ids = append(ids, p.SessionID())
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err := first.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-first.exited
+
+	second := startGatewayProcess(t, bin, data, "-restart-grace", "1s")
+	if got := second.metric("carthago_sessions_recovered_total"); got != "2" {
+		t.Fatalf("carthago_sessions_recovered_total = %q after a kill, want 2\n%s", got, second.log.String())
+	}
+	gs := dialGS(t, second.addr)
+	for _, id := range ids {
+		if !gs.watch(id) {
+			t.Errorf("session %s of the killed process is not known to the next", id)
+		}
+	}
+	kicked := map[string]string{}
+	for len(kicked) < len(ids) {
+		m, err := gs.read(10 * time.Second)
+		if err != nil {
+			t.Fatalf("waiting for the kicks of the recovered sessions (%d so far): %v\n%s", len(kicked), err, second.log.String())
+		}
+		if k := m.GetKick(); k != nil {
+			kicked[k.SessionId] = k.Reason
+		}
+	}
+	for _, id := range ids {
+		if kicked[id] != "heartbeat_timeout" {
+			t.Errorf("recovered session %s: kick %q, want heartbeat_timeout", id, kicked[id])
+		}
+	}
+	second.terminate()
+}
+
 // testGateway is a gateway on a memory store, for the tests of this package that need one.
 func testGateway(t *testing.T) (*gateway.Gateway, *store.Memory) {
 	t.Helper()

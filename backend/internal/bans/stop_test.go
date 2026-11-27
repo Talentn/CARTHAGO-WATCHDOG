@@ -66,3 +66,55 @@ func TestStopWaitsForARunningTimer(t *testing.T) {
 	}
 	<-finished
 }
+
+// A ban that was waiting to take effect when the gateway stopped ends its player's
+// sessions when it does take effect, also when those sessions began after the restart:
+// the next process arms its timer again. A ban that was lifted in the meantime does not.
+func TestPendingBansAreArmedAgainAfterARestart(t *testing.T) {
+	ctx := context.Background()
+	s, st, e, now := newService(t)
+	_ = st.SetBanDelay(ctx, "t1", time.Hour)
+	s.found(sess, "renderer_replaced", "x")
+	other := sess
+	other.PlayerHash, other.DeviceID, other.SessionID = "p2", "d2", "s2"
+	s.found(other, "renderer_replaced", "x")
+	list, _ := st.ListBans(ctx, "t1", 0)
+	if len(list) != 2 || !list[0].Pending(*now) || !list[1].Pending(*now) || len(e.calls) != 0 {
+		t.Fatalf("want two pending bans and no session ended, got %+v, %v", list, e.calls)
+	}
+	s.Stop() // the first process is gone, and its timers with it
+
+	// The next process starts 50 ms before the bans take effect; p2's was lifted meanwhile.
+	var lifted int64
+	for _, b := range list {
+		if b.PlayerHash == "p2" {
+			lifted = b.ID
+		}
+	}
+	if _, err := st.LiftBan(ctx, "t1", lifted, "admin", "mistake", *now); err != nil {
+		t.Fatal(err)
+	}
+	real, start := time.Now(), now.Add(time.Hour-50*time.Millisecond)
+	next := New(st, s.log)
+	next.Now = func() time.Time { return start.Add(time.Since(real)) }
+	after := &ended{}
+	next.SetEnder(after)
+	n, err := next.Rearm(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("Rearm = %d, %v; want the one ban that still stands", n, err)
+	}
+	if len(after.calls) != 0 {
+		t.Fatalf("sessions ended before the ban took effect: %v", after.calls)
+	}
+	time.Sleep(300 * time.Millisecond)
+	next.Stop() // waits for a callback that is running
+	if len(after.calls) != 1 || after.calls[0] != "t1/p1/d1/"+KickReason {
+		t.Fatalf("sessions ended when the ban took effect: %v, want those of p1", after.calls)
+	}
+	// Nothing is pending any more: a third start arms nothing.
+	third := New(st, s.log)
+	third.Now = next.Now
+	if n, err := third.Rearm(ctx); err != nil || n != 0 {
+		t.Fatalf("Rearm after the ban took effect = %d, %v", n, err)
+	}
+}

@@ -88,3 +88,50 @@ func TestActiveSessionsSQLite(t *testing.T) {
 		t.Fatal("Ping of a closed database succeeded")
 	}
 }
+
+// The bans a gateway arms again after a restart: standing, not yet in effect, not of the
+// shadow pool, for every tenant, soonest first.
+func pendingBans(t *testing.T, s interface {
+	BanStore
+	PendingBans(context.Context, time.Time) ([]Ban, error)
+}) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.UnixMilli(1_790_000_000_000).UTC()
+	add := func(tenant, player string, effective time.Duration, shadow bool) int64 {
+		b := &Ban{TenantID: tenant, Ref: "CW-" + player, PlayerHash: player, BannedBy: BanAutomatic, BannedAt: now, EffectiveAt: now.Add(effective), ExpiresAt: now.Add(effective + 24*time.Hour), Shadow: shadow}
+		if err := s.AddBan(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		return b.ID
+	}
+	add("t1", "late", 2*time.Hour, false)
+	add("t2", "soon", time.Hour, false)
+	add("t1", "in-effect", -time.Minute, false)
+	add("t1", "in-the-pool", time.Hour, true)
+	lifted := add("t1", "lifted", time.Hour, false)
+	if _, err := s.LiftBan(ctx, "t1", lifted, "admin", "mistake", now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.PendingBans(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].PlayerHash != "soon" || got[0].TenantID != "t2" || got[1].PlayerHash != "late" || got[1].TenantID != "t1" {
+		t.Fatalf("pending bans: %+v", got)
+	}
+	if got, _ := s.PendingBans(ctx, now.Add(90*time.Minute)); len(got) != 1 || got[0].PlayerHash != "late" {
+		t.Fatalf("pending bans 90 minutes later: %+v", got)
+	}
+}
+
+func TestPendingBansMemory(t *testing.T) { pendingBans(t, NewMemory()) }
+
+func TestPendingBansSQLite(t *testing.T) {
+	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	pendingBans(t, s)
+}

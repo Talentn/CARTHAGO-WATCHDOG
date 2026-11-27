@@ -29,7 +29,8 @@ pushes to `carthago-dev` and `main`. They need no secrets, read the repository w
 | Rust | build and tests (Windows) | on `windows-latest`: `cargo build --workspace --all-targets`, `cargo test --workspace` |
 | Integration | protocol vectors | `gen-testvectors` changes nothing in `proto/testvectors/`; Go and Rust both pass the same golden vectors, including the scan challenge answers (`selfcheck.json`) |
 | Integration | database migrations | the migration and upgrade tests of `backend/internal/store` |
-| Integration | state across a gateway restart | evidence, the shadow pool, the TLS pin and dashboard accounts after a reopen |
+| Integration | state across a gateway restart | evidence, the shadow pool, the TLS pin and dashboard accounts after a reopen; live sessions recovered and given a deadline; the gateway binary stopped with SIGTERM and with SIGKILL under live sessions and started again on the same data directory; retention and backup |
+| Integration | load smoke with a restart under load | `tools/carthago-load.sh` with 500 simulated clients, the gateway restarted once; must print `RESULT: PASS`. A check that the path works, not a measurement |
 | Integration | gateway, simulated clients and game-server SDK | `tools/carthago-e2e.sh` and `tools/carthago-oracle-check.sh` |
 | Integration | Counter-Strike 1.6 bridge | `TestCSMatchesThroughTheBridge` with the Rust bridge built |
 | Integration | carthago-demo -exit | `go run ./cmd/carthago-demo -exit` must print `RESULT: PASS` |
@@ -48,12 +49,21 @@ can run:
   (`carthago-sim`) on the real protocol. `tools/carthago-e2e.ps1` and
   `tools/carthago-sample.ps1` need a Windows machine; `tools/carthago-sample-check.sh` and
   `tools/carthago-cs16-check.sh` need Wine and MinGW.
-- **A gateway process restarted under live sessions.** The restart job covers stored state
-  only.
 - **Protocol schema checks.** `buf lint`, `buf breaking`, and a check that `backend/gen`
   matches `proto/`.
 - **Cross-language vectors for notices and ban refusals on Linux.** Their Rust side is in
   `carthago-core`, so only the Windows job runs it.
 - **TPM attestation on real hardware** (`tools/carthago-tpm-spike.ps1`) and the C++ sample
   in `sdk/native/sample` (CMake, Windows).
-- **Load tests** with many concurrent sessions.
+- **Load measurements.** The load job is a smoke test on a shared runner. Capacity figures
+  come from `tools/carthago-load.sh` on a machine named in the report
+  ([`load-testing.md`](load-testing.md)).
+
+## gosec findings
+
+The gosec job fails on any finding. A finding is either fixed or its line carries
+`// #nosec <rule> -- <reason>`, with the reason written for that line; a statement that
+spans several lines has the comment on the line before it. No rule is excluded for the
+whole tree and no directory is skipped, so new code is checked in full. `gosec` prints
+how many lines are annotated (`Nosec`) with every run; a new annotation is reviewed like
+any other change, and one without a reason is not accepted.
