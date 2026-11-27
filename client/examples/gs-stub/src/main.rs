@@ -194,6 +194,19 @@ fn serve(a: &Args) -> i32 {
                         println!("[gs] player for session {session_id} disconnected");
                     }
                 }
+                GsEvent::Trust {
+                    session_id,
+                    player_hash,
+                    trust_level,
+                    attest_flags,
+                    ..
+                } => {
+                    // A real server applies its queue's rule here, for example moving the
+                    // player out of ranked play. The stub only reports it.
+                    println!(
+                        "[gs] session {session_id} (player {player_hash}) is now trust_level {trust_level} attest_flags {attest_flags:#x}"
+                    );
+                }
                 GsEvent::WatchAck { session_id, known } => {
                     println!("[gs] watching session {session_id} (gateway knows it: {known})")
                 }

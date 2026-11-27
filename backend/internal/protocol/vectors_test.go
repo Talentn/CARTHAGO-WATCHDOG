@@ -185,6 +185,12 @@ func TestTrustLevel(t *testing.T) {
 		{rankedMask&^FlagEKChainVerified | FlagEKChainUnknownVendor, TrustTPMKey},
 		{rankedMask &^ (FlagEKChainVerified | FlagEKCertMatches), TrustTPMKey},
 		{rankedMask | FlagEKChainInvalid, TrustTPMKey},
+		// An attestation that was not renewed in time caps at 1 whatever was verified,
+		// and never lifts a software key.
+		{rankedMask | FlagAttestationExpired, TrustTPMKey},
+		{attestedMask | FlagAttestationExpired, TrustTPMKey},
+		{FlagTPMDeviceKey | FlagAttestationExpired, TrustTPMKey},
+		{FlagAttestationExpired, TrustSoftware},
 		// A software key never rises above 0, whatever else is claimed.
 		{rankedMask &^ FlagTPMDeviceKey, TrustSoftware},
 	} {

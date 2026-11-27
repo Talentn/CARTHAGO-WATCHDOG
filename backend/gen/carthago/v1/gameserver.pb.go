@@ -535,12 +535,100 @@ func (x *WatchAck) GetKnown() bool {
 	return false
 }
 
+// The trust level of a watched session changed after its token was issued: its
+// attestation was not renewed in time, or was renewed again. The token the game server
+// holds still says what was true when it was signed.
+type TrustUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	TrustLevel    uint32                 `protobuf:"varint,2,opt,name=trust_level,json=trustLevel,proto3" json:"trust_level,omitempty"`
+	AttestFlags   uint64                 `protobuf:"varint,3,opt,name=attest_flags,json=attestFlags,proto3" json:"attest_flags,omitempty"`
+	AtMs          uint64                 `protobuf:"varint,4,opt,name=at_ms,json=atMs,proto3" json:"at_ms,omitempty"`
+	PlayerHash    string                 `protobuf:"bytes,5,opt,name=player_hash,json=playerHash,proto3" json:"player_hash,omitempty"`
+	AttestedAtMs  uint64                 `protobuf:"varint,6,opt,name=attested_at_ms,json=attestedAtMs,proto3" json:"attested_at_ms,omitempty"` // when the device key last answered; 0 if it never did
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TrustUpdate) Reset() {
+	*x = TrustUpdate{}
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TrustUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TrustUpdate) ProtoMessage() {}
+
+func (x *TrustUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TrustUpdate.ProtoReflect.Descriptor instead.
+func (*TrustUpdate) Descriptor() ([]byte, []int) {
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *TrustUpdate) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *TrustUpdate) GetTrustLevel() uint32 {
+	if x != nil {
+		return x.TrustLevel
+	}
+	return 0
+}
+
+func (x *TrustUpdate) GetAttestFlags() uint64 {
+	if x != nil {
+		return x.AttestFlags
+	}
+	return 0
+}
+
+func (x *TrustUpdate) GetAtMs() uint64 {
+	if x != nil {
+		return x.AtMs
+	}
+	return 0
+}
+
+func (x *TrustUpdate) GetPlayerHash() string {
+	if x != nil {
+		return x.PlayerHash
+	}
+	return ""
+}
+
+func (x *TrustUpdate) GetAttestedAtMs() uint64 {
+	if x != nil {
+		return x.AttestedAtMs
+	}
+	return 0
+}
+
 type GsServerMsg struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Body:
 	//
 	//	*GsServerMsg_Kick
 	//	*GsServerMsg_WatchAck
+	//	*GsServerMsg_Trust
 	Body          isGsServerMsg_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -548,7 +636,7 @@ type GsServerMsg struct {
 
 func (x *GsServerMsg) Reset() {
 	*x = GsServerMsg{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[5]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -560,7 +648,7 @@ func (x *GsServerMsg) String() string {
 func (*GsServerMsg) ProtoMessage() {}
 
 func (x *GsServerMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[5]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -573,7 +661,7 @@ func (x *GsServerMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GsServerMsg.ProtoReflect.Descriptor instead.
 func (*GsServerMsg) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{5}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GsServerMsg) GetBody() isGsServerMsg_Body {
@@ -601,6 +689,15 @@ func (x *GsServerMsg) GetWatchAck() *WatchAck {
 	return nil
 }
 
+func (x *GsServerMsg) GetTrust() *TrustUpdate {
+	if x != nil {
+		if x, ok := x.Body.(*GsServerMsg_Trust); ok {
+			return x.Trust
+		}
+	}
+	return nil
+}
+
 type isGsServerMsg_Body interface {
 	isGsServerMsg_Body()
 }
@@ -613,9 +710,15 @@ type GsServerMsg_WatchAck struct {
 	WatchAck *WatchAck `protobuf:"bytes,2,opt,name=watch_ack,json=watchAck,proto3,oneof"`
 }
 
+type GsServerMsg_Trust struct {
+	Trust *TrustUpdate `protobuf:"bytes,3,opt,name=trust,proto3,oneof"`
+}
+
 func (*GsServerMsg_Kick) isGsServerMsg_Body() {}
 
 func (*GsServerMsg_WatchAck) isGsServerMsg_Body() {}
+
+func (*GsServerMsg_Trust) isGsServerMsg_Body() {}
 
 type MatchPlayer struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
@@ -638,7 +741,7 @@ type MatchPlayer struct {
 
 func (x *MatchPlayer) Reset() {
 	*x = MatchPlayer{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[6]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -650,7 +753,7 @@ func (x *MatchPlayer) String() string {
 func (*MatchPlayer) ProtoMessage() {}
 
 func (x *MatchPlayer) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[6]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -663,7 +766,7 @@ func (x *MatchPlayer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MatchPlayer.ProtoReflect.Descriptor instead.
 func (*MatchPlayer) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{6}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *MatchPlayer) GetSlot() uint32 {
@@ -735,7 +838,7 @@ type AimTrack struct {
 
 func (x *AimTrack) Reset() {
 	*x = AimTrack{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[7]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -747,7 +850,7 @@ func (x *AimTrack) String() string {
 func (*AimTrack) ProtoMessage() {}
 
 func (x *AimTrack) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[7]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -760,7 +863,7 @@ func (x *AimTrack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AimTrack.ProtoReflect.Descriptor instead.
 func (*AimTrack) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{7}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AimTrack) GetSlot() uint32 {
@@ -807,7 +910,7 @@ type ShotEvent struct {
 
 func (x *ShotEvent) Reset() {
 	*x = ShotEvent{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[8]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -819,7 +922,7 @@ func (x *ShotEvent) String() string {
 func (*ShotEvent) ProtoMessage() {}
 
 func (x *ShotEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[8]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -832,7 +935,7 @@ func (x *ShotEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShotEvent.ProtoReflect.Descriptor instead.
 func (*ShotEvent) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{8}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ShotEvent) GetSlot() uint32 {
@@ -904,7 +1007,7 @@ type VisibilityEvent struct {
 
 func (x *VisibilityEvent) Reset() {
 	*x = VisibilityEvent{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[9]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -916,7 +1019,7 @@ func (x *VisibilityEvent) String() string {
 func (*VisibilityEvent) ProtoMessage() {}
 
 func (x *VisibilityEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[9]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -929,7 +1032,7 @@ func (x *VisibilityEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VisibilityEvent.ProtoReflect.Descriptor instead.
 func (*VisibilityEvent) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{9}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *VisibilityEvent) GetObserverSlot() uint32 {
@@ -975,7 +1078,7 @@ type CrosshairEvent struct {
 
 func (x *CrosshairEvent) Reset() {
 	*x = CrosshairEvent{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[10]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -987,7 +1090,7 @@ func (x *CrosshairEvent) String() string {
 func (*CrosshairEvent) ProtoMessage() {}
 
 func (x *CrosshairEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[10]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1000,7 +1103,7 @@ func (x *CrosshairEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CrosshairEvent.ProtoReflect.Descriptor instead.
 func (*CrosshairEvent) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{10}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CrosshairEvent) GetSlot() uint32 {
@@ -1037,7 +1140,7 @@ type CommandWindow struct {
 
 func (x *CommandWindow) Reset() {
 	*x = CommandWindow{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[11]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1049,7 +1152,7 @@ func (x *CommandWindow) String() string {
 func (*CommandWindow) ProtoMessage() {}
 
 func (x *CommandWindow) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[11]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1062,7 +1165,7 @@ func (x *CommandWindow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandWindow.ProtoReflect.Descriptor instead.
 func (*CommandWindow) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{11}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CommandWindow) GetSlot() uint32 {
@@ -1106,7 +1209,7 @@ type TriggerPresses struct {
 
 func (x *TriggerPresses) Reset() {
 	*x = TriggerPresses{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[12]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1118,7 +1221,7 @@ func (x *TriggerPresses) String() string {
 func (*TriggerPresses) ProtoMessage() {}
 
 func (x *TriggerPresses) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[12]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1131,7 +1234,7 @@ func (x *TriggerPresses) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TriggerPresses.ProtoReflect.Descriptor instead.
 func (*TriggerPresses) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{12}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TriggerPresses) GetSlot() uint32 {
@@ -1168,7 +1271,7 @@ type MotionTrack struct {
 
 func (x *MotionTrack) Reset() {
 	*x = MotionTrack{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[13]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1180,7 +1283,7 @@ func (x *MotionTrack) String() string {
 func (*MotionTrack) ProtoMessage() {}
 
 func (x *MotionTrack) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[13]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1193,7 +1296,7 @@ func (x *MotionTrack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MotionTrack.ProtoReflect.Descriptor instead.
 func (*MotionTrack) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{13}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *MotionTrack) GetSlot() uint32 {
@@ -1276,7 +1379,7 @@ type SoundEvent struct {
 
 func (x *SoundEvent) Reset() {
 	*x = SoundEvent{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[14]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1288,7 +1391,7 @@ func (x *SoundEvent) String() string {
 func (*SoundEvent) ProtoMessage() {}
 
 func (x *SoundEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[14]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1301,7 +1404,7 @@ func (x *SoundEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SoundEvent.ProtoReflect.Descriptor instead.
 func (*SoundEvent) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{14}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SoundEvent) GetTick() uint32 {
@@ -1372,7 +1475,7 @@ type TeamInfo struct {
 
 func (x *TeamInfo) Reset() {
 	*x = TeamInfo{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[15]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1384,7 +1487,7 @@ func (x *TeamInfo) String() string {
 func (*TeamInfo) ProtoMessage() {}
 
 func (x *TeamInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[15]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1397,7 +1500,7 @@ func (x *TeamInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TeamInfo.ProtoReflect.Descriptor instead.
 func (*TeamInfo) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{15}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TeamInfo) GetTick() uint32 {
@@ -1486,7 +1589,7 @@ type ItemEvent struct {
 
 func (x *ItemEvent) Reset() {
 	*x = ItemEvent{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[16]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1498,7 +1601,7 @@ func (x *ItemEvent) String() string {
 func (*ItemEvent) ProtoMessage() {}
 
 func (x *ItemEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[16]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1511,7 +1614,7 @@ func (x *ItemEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ItemEvent.ProtoReflect.Descriptor instead.
 func (*ItemEvent) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{16}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ItemEvent) GetItemId() uint32 {
@@ -1573,7 +1676,7 @@ type MapRef struct {
 
 func (x *MapRef) Reset() {
 	*x = MapRef{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[17]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1585,7 +1688,7 @@ func (x *MapRef) String() string {
 func (*MapRef) ProtoMessage() {}
 
 func (x *MapRef) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[17]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1598,7 +1701,7 @@ func (x *MapRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MapRef.ProtoReflect.Descriptor instead.
 func (*MapRef) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{17}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *MapRef) GetMapId() string {
@@ -1629,7 +1732,7 @@ type Occluder struct {
 
 func (x *Occluder) Reset() {
 	*x = Occluder{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[18]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1641,7 +1744,7 @@ func (x *Occluder) String() string {
 func (*Occluder) ProtoMessage() {}
 
 func (x *Occluder) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[18]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1654,7 +1757,7 @@ func (x *Occluder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Occluder.ProtoReflect.Descriptor instead.
 func (*Occluder) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{18}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Occluder) GetXyCm() []int32 {
@@ -1689,7 +1792,7 @@ type Zone struct {
 
 func (x *Zone) Reset() {
 	*x = Zone{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[19]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1701,7 +1804,7 @@ func (x *Zone) String() string {
 func (*Zone) ProtoMessage() {}
 
 func (x *Zone) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[19]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1714,7 +1817,7 @@ func (x *Zone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Zone.ProtoReflect.Descriptor instead.
 func (*Zone) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{19}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Zone) GetName() string {
@@ -1744,7 +1847,7 @@ type LootSpawn struct {
 
 func (x *LootSpawn) Reset() {
 	*x = LootSpawn{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[20]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1859,7 @@ func (x *LootSpawn) String() string {
 func (*LootSpawn) ProtoMessage() {}
 
 func (x *LootSpawn) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[20]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1872,7 @@ func (x *LootSpawn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LootSpawn.ProtoReflect.Descriptor instead.
 func (*LootSpawn) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{20}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LootSpawn) GetSpawnId() uint32 {
@@ -1819,7 +1922,7 @@ type SolidTree struct {
 
 func (x *SolidTree) Reset() {
 	*x = SolidTree{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[21]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1831,7 +1934,7 @@ func (x *SolidTree) String() string {
 func (*SolidTree) ProtoMessage() {}
 
 func (x *SolidTree) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[21]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1844,7 +1947,7 @@ func (x *SolidTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SolidTree.ProtoReflect.Descriptor instead.
 func (*SolidTree) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{21}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SolidTree) GetPlanes() []float32 {
@@ -1883,7 +1986,7 @@ type MapGeometry struct {
 
 func (x *MapGeometry) Reset() {
 	*x = MapGeometry{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[22]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1895,7 +1998,7 @@ func (x *MapGeometry) String() string {
 func (*MapGeometry) ProtoMessage() {}
 
 func (x *MapGeometry) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[22]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1908,7 +2011,7 @@ func (x *MapGeometry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MapGeometry.ProtoReflect.Descriptor instead.
 func (*MapGeometry) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{22}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *MapGeometry) GetMapId() string {
@@ -1992,7 +2095,7 @@ type DecoyTrack struct {
 
 func (x *DecoyTrack) Reset() {
 	*x = DecoyTrack{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[23]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2004,7 +2107,7 @@ func (x *DecoyTrack) String() string {
 func (*DecoyTrack) ProtoMessage() {}
 
 func (x *DecoyTrack) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[23]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2017,7 +2120,7 @@ func (x *DecoyTrack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecoyTrack.ProtoReflect.Descriptor instead.
 func (*DecoyTrack) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{23}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *DecoyTrack) GetDecoyId() uint32 {
@@ -2099,7 +2202,7 @@ type GameplayBatch struct {
 
 func (x *GameplayBatch) Reset() {
 	*x = GameplayBatch{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[24]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2111,7 +2214,7 @@ func (x *GameplayBatch) String() string {
 func (*GameplayBatch) ProtoMessage() {}
 
 func (x *GameplayBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[24]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2124,7 +2227,7 @@ func (x *GameplayBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GameplayBatch.ProtoReflect.Descriptor instead.
 func (*GameplayBatch) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{24}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GameplayBatch) GetMatchId() string {
@@ -2289,7 +2392,7 @@ type IngestAck struct {
 
 func (x *IngestAck) Reset() {
 	*x = IngestAck{}
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[25]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2301,7 +2404,7 @@ func (x *IngestAck) String() string {
 func (*IngestAck) ProtoMessage() {}
 
 func (x *IngestAck) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_gameserver_proto_msgTypes[25]
+	mi := &file_carthago_v1_gameserver_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2314,7 +2417,7 @@ func (x *IngestAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngestAck.ProtoReflect.Descriptor instead.
 func (*IngestAck) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{25}
+	return file_carthago_v1_gameserver_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *IngestAck) GetMatchId() string {
@@ -2377,10 +2480,21 @@ const file_carthago_v1_gameserver_proto_rawDesc = "" +
 	"\bWatchAck\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
-	"\x05known\x18\x02 \x01(\bR\x05known\"t\n" +
+	"\x05known\x18\x02 \x01(\bR\x05known\"\xcc\x01\n" +
+	"\vTrustUpdate\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1f\n" +
+	"\vtrust_level\x18\x02 \x01(\rR\n" +
+	"trustLevel\x12!\n" +
+	"\fattest_flags\x18\x03 \x01(\x04R\vattestFlags\x12\x13\n" +
+	"\x05at_ms\x18\x04 \x01(\x04R\x04atMs\x12\x1f\n" +
+	"\vplayer_hash\x18\x05 \x01(\tR\n" +
+	"playerHash\x12$\n" +
+	"\x0eattested_at_ms\x18\x06 \x01(\x04R\fattestedAtMs\"\xa6\x01\n" +
 	"\vGsServerMsg\x12'\n" +
 	"\x04kick\x18\x01 \x01(\v2\x11.carthago.v1.KickH\x00R\x04kick\x124\n" +
-	"\twatch_ack\x18\x02 \x01(\v2\x15.carthago.v1.WatchAckH\x00R\bwatchAckB\x06\n" +
+	"\twatch_ack\x18\x02 \x01(\v2\x15.carthago.v1.WatchAckH\x00R\bwatchAck\x120\n" +
+	"\x05trust\x18\x03 \x01(\v2\x18.carthago.v1.TrustUpdateH\x00R\x05trustB\x06\n" +
 	"\x04body\"\xf5\x01\n" +
 	"\vMatchPlayer\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\rR\x04slot\x12\x1d\n" +
@@ -2583,7 +2697,7 @@ func file_carthago_v1_gameserver_proto_rawDescGZIP() []byte {
 }
 
 var file_carthago_v1_gameserver_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_carthago_v1_gameserver_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_carthago_v1_gameserver_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_carthago_v1_gameserver_proto_goTypes = []any{
 	(InputDevice)(0),        // 0: carthago.v1.InputDevice
 	(GameMode)(0),           // 1: carthago.v1.GameMode
@@ -2594,62 +2708,64 @@ var file_carthago_v1_gameserver_proto_goTypes = []any{
 	(*GsClientMsg)(nil),     // 6: carthago.v1.GsClientMsg
 	(*Kick)(nil),            // 7: carthago.v1.Kick
 	(*WatchAck)(nil),        // 8: carthago.v1.WatchAck
-	(*GsServerMsg)(nil),     // 9: carthago.v1.GsServerMsg
-	(*MatchPlayer)(nil),     // 10: carthago.v1.MatchPlayer
-	(*AimTrack)(nil),        // 11: carthago.v1.AimTrack
-	(*ShotEvent)(nil),       // 12: carthago.v1.ShotEvent
-	(*VisibilityEvent)(nil), // 13: carthago.v1.VisibilityEvent
-	(*CrosshairEvent)(nil),  // 14: carthago.v1.CrosshairEvent
-	(*CommandWindow)(nil),   // 15: carthago.v1.CommandWindow
-	(*TriggerPresses)(nil),  // 16: carthago.v1.TriggerPresses
-	(*MotionTrack)(nil),     // 17: carthago.v1.MotionTrack
-	(*SoundEvent)(nil),      // 18: carthago.v1.SoundEvent
-	(*TeamInfo)(nil),        // 19: carthago.v1.TeamInfo
-	(*ItemEvent)(nil),       // 20: carthago.v1.ItemEvent
-	(*MapRef)(nil),          // 21: carthago.v1.MapRef
-	(*Occluder)(nil),        // 22: carthago.v1.Occluder
-	(*Zone)(nil),            // 23: carthago.v1.Zone
-	(*LootSpawn)(nil),       // 24: carthago.v1.LootSpawn
-	(*SolidTree)(nil),       // 25: carthago.v1.SolidTree
-	(*MapGeometry)(nil),     // 26: carthago.v1.MapGeometry
-	(*DecoyTrack)(nil),      // 27: carthago.v1.DecoyTrack
-	(*GameplayBatch)(nil),   // 28: carthago.v1.GameplayBatch
-	(*IngestAck)(nil),       // 29: carthago.v1.IngestAck
+	(*TrustUpdate)(nil),     // 9: carthago.v1.TrustUpdate
+	(*GsServerMsg)(nil),     // 10: carthago.v1.GsServerMsg
+	(*MatchPlayer)(nil),     // 11: carthago.v1.MatchPlayer
+	(*AimTrack)(nil),        // 12: carthago.v1.AimTrack
+	(*ShotEvent)(nil),       // 13: carthago.v1.ShotEvent
+	(*VisibilityEvent)(nil), // 14: carthago.v1.VisibilityEvent
+	(*CrosshairEvent)(nil),  // 15: carthago.v1.CrosshairEvent
+	(*CommandWindow)(nil),   // 16: carthago.v1.CommandWindow
+	(*TriggerPresses)(nil),  // 17: carthago.v1.TriggerPresses
+	(*MotionTrack)(nil),     // 18: carthago.v1.MotionTrack
+	(*SoundEvent)(nil),      // 19: carthago.v1.SoundEvent
+	(*TeamInfo)(nil),        // 20: carthago.v1.TeamInfo
+	(*ItemEvent)(nil),       // 21: carthago.v1.ItemEvent
+	(*MapRef)(nil),          // 22: carthago.v1.MapRef
+	(*Occluder)(nil),        // 23: carthago.v1.Occluder
+	(*Zone)(nil),            // 24: carthago.v1.Zone
+	(*LootSpawn)(nil),       // 25: carthago.v1.LootSpawn
+	(*SolidTree)(nil),       // 26: carthago.v1.SolidTree
+	(*MapGeometry)(nil),     // 27: carthago.v1.MapGeometry
+	(*DecoyTrack)(nil),      // 28: carthago.v1.DecoyTrack
+	(*GameplayBatch)(nil),   // 29: carthago.v1.GameplayBatch
+	(*IngestAck)(nil),       // 30: carthago.v1.IngestAck
 }
 var file_carthago_v1_gameserver_proto_depIdxs = []int32{
 	4,  // 0: carthago.v1.GsClientMsg.watch:type_name -> carthago.v1.WatchSession
 	5,  // 1: carthago.v1.GsClientMsg.unwatch:type_name -> carthago.v1.UnwatchSession
 	7,  // 2: carthago.v1.GsServerMsg.kick:type_name -> carthago.v1.Kick
 	8,  // 3: carthago.v1.GsServerMsg.watch_ack:type_name -> carthago.v1.WatchAck
-	0,  // 4: carthago.v1.MatchPlayer.input_device:type_name -> carthago.v1.InputDevice
-	2,  // 5: carthago.v1.SoundEvent.kind:type_name -> carthago.v1.SoundKind
-	3,  // 6: carthago.v1.TeamInfo.kind:type_name -> carthago.v1.TeamInfoKind
-	1,  // 7: carthago.v1.MapGeometry.mode:type_name -> carthago.v1.GameMode
-	22, // 8: carthago.v1.MapGeometry.occluders:type_name -> carthago.v1.Occluder
-	23, // 9: carthago.v1.MapGeometry.zones:type_name -> carthago.v1.Zone
-	24, // 10: carthago.v1.MapGeometry.loot_spawns:type_name -> carthago.v1.LootSpawn
-	25, // 11: carthago.v1.MapGeometry.solid:type_name -> carthago.v1.SolidTree
-	17, // 12: carthago.v1.DecoyTrack.track:type_name -> carthago.v1.MotionTrack
-	10, // 13: carthago.v1.GameplayBatch.players:type_name -> carthago.v1.MatchPlayer
-	11, // 14: carthago.v1.GameplayBatch.aim:type_name -> carthago.v1.AimTrack
-	12, // 15: carthago.v1.GameplayBatch.shots:type_name -> carthago.v1.ShotEvent
-	13, // 16: carthago.v1.GameplayBatch.visibility:type_name -> carthago.v1.VisibilityEvent
-	15, // 17: carthago.v1.GameplayBatch.commands:type_name -> carthago.v1.CommandWindow
-	16, // 18: carthago.v1.GameplayBatch.triggers:type_name -> carthago.v1.TriggerPresses
-	1,  // 19: carthago.v1.GameplayBatch.mode:type_name -> carthago.v1.GameMode
-	21, // 20: carthago.v1.GameplayBatch.map:type_name -> carthago.v1.MapRef
-	26, // 21: carthago.v1.GameplayBatch.map_geometry:type_name -> carthago.v1.MapGeometry
-	17, // 22: carthago.v1.GameplayBatch.motion:type_name -> carthago.v1.MotionTrack
-	18, // 23: carthago.v1.GameplayBatch.sounds:type_name -> carthago.v1.SoundEvent
-	19, // 24: carthago.v1.GameplayBatch.team_info:type_name -> carthago.v1.TeamInfo
-	20, // 25: carthago.v1.GameplayBatch.items:type_name -> carthago.v1.ItemEvent
-	27, // 26: carthago.v1.GameplayBatch.decoys:type_name -> carthago.v1.DecoyTrack
-	14, // 27: carthago.v1.GameplayBatch.crosshair:type_name -> carthago.v1.CrosshairEvent
-	28, // [28:28] is the sub-list for method output_type
-	28, // [28:28] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	9,  // 4: carthago.v1.GsServerMsg.trust:type_name -> carthago.v1.TrustUpdate
+	0,  // 5: carthago.v1.MatchPlayer.input_device:type_name -> carthago.v1.InputDevice
+	2,  // 6: carthago.v1.SoundEvent.kind:type_name -> carthago.v1.SoundKind
+	3,  // 7: carthago.v1.TeamInfo.kind:type_name -> carthago.v1.TeamInfoKind
+	1,  // 8: carthago.v1.MapGeometry.mode:type_name -> carthago.v1.GameMode
+	23, // 9: carthago.v1.MapGeometry.occluders:type_name -> carthago.v1.Occluder
+	24, // 10: carthago.v1.MapGeometry.zones:type_name -> carthago.v1.Zone
+	25, // 11: carthago.v1.MapGeometry.loot_spawns:type_name -> carthago.v1.LootSpawn
+	26, // 12: carthago.v1.MapGeometry.solid:type_name -> carthago.v1.SolidTree
+	18, // 13: carthago.v1.DecoyTrack.track:type_name -> carthago.v1.MotionTrack
+	11, // 14: carthago.v1.GameplayBatch.players:type_name -> carthago.v1.MatchPlayer
+	12, // 15: carthago.v1.GameplayBatch.aim:type_name -> carthago.v1.AimTrack
+	13, // 16: carthago.v1.GameplayBatch.shots:type_name -> carthago.v1.ShotEvent
+	14, // 17: carthago.v1.GameplayBatch.visibility:type_name -> carthago.v1.VisibilityEvent
+	16, // 18: carthago.v1.GameplayBatch.commands:type_name -> carthago.v1.CommandWindow
+	17, // 19: carthago.v1.GameplayBatch.triggers:type_name -> carthago.v1.TriggerPresses
+	1,  // 20: carthago.v1.GameplayBatch.mode:type_name -> carthago.v1.GameMode
+	22, // 21: carthago.v1.GameplayBatch.map:type_name -> carthago.v1.MapRef
+	27, // 22: carthago.v1.GameplayBatch.map_geometry:type_name -> carthago.v1.MapGeometry
+	18, // 23: carthago.v1.GameplayBatch.motion:type_name -> carthago.v1.MotionTrack
+	19, // 24: carthago.v1.GameplayBatch.sounds:type_name -> carthago.v1.SoundEvent
+	20, // 25: carthago.v1.GameplayBatch.team_info:type_name -> carthago.v1.TeamInfo
+	21, // 26: carthago.v1.GameplayBatch.items:type_name -> carthago.v1.ItemEvent
+	28, // 27: carthago.v1.GameplayBatch.decoys:type_name -> carthago.v1.DecoyTrack
+	15, // 28: carthago.v1.GameplayBatch.crosshair:type_name -> carthago.v1.CrosshairEvent
+	29, // [29:29] is the sub-list for method output_type
+	29, // [29:29] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_carthago_v1_gameserver_proto_init() }
@@ -2661,9 +2777,10 @@ func file_carthago_v1_gameserver_proto_init() {
 		(*GsClientMsg_Watch)(nil),
 		(*GsClientMsg_Unwatch)(nil),
 	}
-	file_carthago_v1_gameserver_proto_msgTypes[5].OneofWrappers = []any{
+	file_carthago_v1_gameserver_proto_msgTypes[6].OneofWrappers = []any{
 		(*GsServerMsg_Kick)(nil),
 		(*GsServerMsg_WatchAck)(nil),
+		(*GsServerMsg_Trust)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2671,7 +2788,7 @@ func file_carthago_v1_gameserver_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carthago_v1_gameserver_proto_rawDesc), len(file_carthago_v1_gameserver_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   26,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

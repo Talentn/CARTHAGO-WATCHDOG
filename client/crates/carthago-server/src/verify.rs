@@ -74,6 +74,10 @@ pub enum VerifyError {
     TrustTooLow { got: u32, need: u32 },
     #[error("token was issued to another player")]
     WrongPlayer,
+    #[error("the device key last answered the gateway {age_secs} s ago, more than the {max_secs} s allowed")]
+    AttestationTooOld { age_secs: i64, max_secs: i64 },
+    #[error("token does not say when the device key last answered the gateway")]
+    AttestationUndated,
 }
 
 impl VerifyError {
@@ -85,6 +89,8 @@ impl VerifyError {
             Self::WrongTenant { .. } => "wrong_tenant",
             Self::TrustTooLow { .. } => "trust_too_low",
             Self::WrongPlayer => "wrong_player",
+            Self::AttestationTooOld { .. } => "attestation_too_old",
+            Self::AttestationUndated => "attestation_undated",
         }
     }
 }
@@ -95,6 +101,7 @@ pub struct Verifier {
     tenant: String,
     min_trust: u32,
     leeway_secs: i64,
+    max_attestation_age_secs: Option<i64>,
 }
 
 impl Verifier {
@@ -104,12 +111,23 @@ impl Verifier {
             tenant: tenant.into(),
             min_trust: 0,
             leeway_secs: DEFAULT_LEEWAY_SECS,
+            max_attestation_age_secs: None,
         }
     }
 
     /// Ranked queues can require e.g. trust level 2 (attested TPM device key).
     pub fn with_min_trust(mut self, level: u32) -> Self {
         self.min_trust = level;
+        self
+    }
+
+    /// Refuses a token whose `attested_at` is older than `secs` (plus the leeway), or that
+    /// has none. The gateway lowers a session by itself once its own limit has passed
+    /// (`-attest-max-age`); this is for a server that wants a tighter one at the door.
+    /// A software device key never has `attested_at`, so use it together with
+    /// [`Verifier::with_min_trust`] of 1 or more.
+    pub fn with_max_attestation_age(mut self, secs: i64) -> Self {
+        self.max_attestation_age_secs = Some(secs);
         self
     }
 
@@ -167,6 +185,15 @@ impl Verifier {
                 need: self.min_trust,
             });
         }
+        if let Some(max_secs) = self.max_attestation_age_secs {
+            let at = c
+                .attested_at_unix()
+                .ok_or(VerifyError::AttestationUndated)?;
+            let age_secs = now_unix - at;
+            if age_secs > max_secs + self.leeway_secs {
+                return Err(VerifyError::AttestationTooOld { age_secs, max_secs });
+            }
+        }
         Ok(c)
     }
 }
@@ -191,6 +218,7 @@ mod tests {
             exp: format_rfc3339(NOW + 900),
             trust_level: trust,
             attest_flags: 0,
+            attested_at: String::new(),
         }
     }
 
@@ -288,6 +316,44 @@ mod tests {
                 .class(),
             "wrong_player"
         );
+    }
+
+    /// A server can ask for a recent answer from the device key: an old one, a missing
+    /// one and a level the gateway lowered are all refused.
+    #[test]
+    fn attestation_age_and_expiry() {
+        let (sk, v) = setup();
+        let v = v.with_min_trust(2).with_max_attestation_age(600);
+        let mut c = claims("demo", 2);
+        c.attested_at = format_rfc3339(NOW - 300);
+        let fresh = sign_token(&sk, &c);
+        assert_eq!(v.verify_at(&fresh, NOW).unwrap().attested_at, c.attested_at);
+        assert!(v.verify_at(&fresh, NOW + 300 + 29).is_ok(), "within leeway");
+        assert_eq!(
+            v.verify_at(&fresh, NOW + 300 + 31).unwrap_err().class(),
+            "attestation_too_old"
+        );
+        assert_eq!(
+            v.verify_at(&sign_token(&sk, &claims("demo", 2)), NOW)
+                .unwrap_err()
+                .class(),
+            "attestation_undated"
+        );
+        // What the gateway issues once the attestation ran out: level 1 with the flag.
+        let mut lowered = c.clone();
+        lowered.trust_level = 1;
+        lowered.attest_flags = carthago_crypto::trust::ATTESTATION_EXPIRED | 0xfff;
+        assert_eq!(
+            v.verify_at(&sign_token(&sk, &lowered), NOW)
+                .unwrap_err()
+                .class(),
+            "trust_too_low"
+        );
+        // Without the option nothing about the age is asked.
+        let plain = setup().1;
+        assert!(plain
+            .verify_at(&sign_token(&sk, &claims("demo", 2)), NOW)
+            .is_ok());
     }
 
     #[test]

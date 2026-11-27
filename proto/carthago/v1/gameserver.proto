@@ -33,10 +33,23 @@ message WatchAck {
   bool known = 2;
 }
 
+// The trust level of a watched session changed after its token was issued: its
+// attestation was not renewed in time, or was renewed again. The token the game server
+// holds still says what was true when it was signed.
+message TrustUpdate {
+  string session_id = 1;
+  uint32 trust_level = 2;
+  uint64 attest_flags = 3;
+  uint64 at_ms = 4;
+  string player_hash = 5;
+  uint64 attested_at_ms = 6; // when the device key last answered; 0 if it never did
+}
+
 message GsServerMsg {
   oneof body {
     Kick kick = 1;
     WatchAck watch_ack = 2;
+    TrustUpdate trust = 3;
   }
 }
 

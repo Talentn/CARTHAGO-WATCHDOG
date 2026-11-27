@@ -28,6 +28,7 @@ const (
 	dstProve        = "carthago/v1/prove"
 	dstQuote        = "carthago/v1/quote"
 	dstDriverList   = "carthago/v1/driver-list"
+	dstReattest     = "carthago/v1/reattest"
 	dstDeviceID     = "carthago/v1/device-id"
 	infoC2S         = "carthago/v1/key/c2s"
 	infoS2C         = "carthago/v1/key/s2c"
@@ -76,6 +77,20 @@ func QuoteNonce(th [32]byte) [32]byte { return taggedHash(dstQuote, th) }
 // driver list of this handshake. Windows copies it into the signed part of the package,
 // so a list made for another handshake does not pass.
 func DriverListNonce(th [32]byte) [32]byte { return taggedHash(dstDriverList, th) }
+
+// ReattestDigest is what the device key signs when the gateway asks it again during a
+// session: SHA-256(dst || session_id || nonce). Ed25519 signs the 32 bytes as the message,
+// ECDSA P-256 as the digest. The session id keeps an answer from being used in another
+// session, the nonce from being used twice.
+func ReattestDigest(sessionID, nonce []byte) [32]byte {
+	h := sha256.New()
+	h.Write([]byte(dstReattest))
+	h.Write(sessionID)
+	h.Write(nonce)
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}
 
 // X25519 computes the shared secret, rejecting low-order points (all-zero output).
 func X25519(priv, peerPub []byte) ([]byte, error) {

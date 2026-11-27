@@ -484,12 +484,33 @@ message Heartbeat {
   uint64 echo_server_ts_ms = 8;
   ScannerStatus scanner = 9;
   repeated ScanAnswer answers = 10;
+  // The answer to HeartbeatAck.reattest, in the heartbeat after the device key signed.
+  ReattestAnswer reattest = 11;
 }
 
 message HeartbeatAck {
   string renewed_token = 1; // set when the current token is close to expiry
   uint64 renewed_expires_at_ms = 2;
   ScanChallenge challenge = 3;
+  ReattestRequest reattest = 4;
+}
+
+// The gateway asks, during a session, for a new signature by the session's device key
+// over a nonce it has just made. A device key that lives in a TPM cannot leave it, so
+// session keys that were copied to another machine stop being renewed. It does not show
+// what runs on the machine, and a request can be relayed to the machine that has the TPM.
+// A client that does not know this message ignores it; its attestation then ages out.
+message ReattestRequest {
+  bytes nonce = 1; // 32 bytes, used once
+  uint32 deadline_ms = 2; // answers after this are not accepted
+}
+
+message ReattestAnswer {
+  bytes nonce = 1; // the request's nonce
+  // The device key's signature over SHA-256("carthago/v1/reattest" || session_id || nonce):
+  // Ed25519 signs those 32 bytes as the message, ECDSA P-256 as the digest (raw r || s).
+  bytes device_sig = 2;
+  string error = 3; // why the client could not sign; at most 128 bytes
 }
 
 message Kicked {

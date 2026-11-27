@@ -26,11 +26,20 @@ pub struct Claims {
     pub exp: String,
     pub trust_level: u32,
     pub attest_flags: u64,
+    /// When the gateway last verified a fresh signature by the session's device key, at
+    /// the handshake or since (RFC 3339, UTC). Empty for a software key and in tokens of
+    /// a gateway from before the claim.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub attested_at: String,
 }
 
 impl Claims {
     pub fn exp_unix(&self) -> Option<i64> {
         time::parse_rfc3339(&self.exp)
+    }
+
+    pub fn attested_at_unix(&self) -> Option<i64> {
+        time::parse_rfc3339(&self.attested_at)
     }
 }
 

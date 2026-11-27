@@ -763,6 +763,8 @@ fn run_session(
         ^ std::process::id() as u64;
     let mut next_hb = Instant::now() + jitter(est.heartbeat_interval, &mut rng);
     let mut suppressed_logged = false;
+    // The answer to the gateway's latest request for a new device-key signature.
+    let mut reattest: Option<pb::ReattestAnswer> = None;
     loop {
         if inner.stop.load(Relaxed) {
             let _ = est.ws.close(None);
@@ -779,7 +781,8 @@ fn run_session(
                     suppressed_logged = true;
                 }
             } else {
-                let hb = heartbeat(inner);
+                let mut hb = heartbeat(inner);
+                hb.reattest = reattest.take();
                 if let Err(e) = session::send_heartbeat(&mut est.ws, &mut est.chan, hb) {
                     inner.log(LOG_WARN, &format!("heartbeat send failed: {e}"));
                     inner.set_state(State::Disconnected);
@@ -802,6 +805,32 @@ fn run_session(
                             }
                             if let Some(c) = ack.challenge {
                                 take_challenge(inner, c);
+                            }
+                            if let Some(r) = ack.reattest {
+                                // The device key signs the gateway's fresh nonce; for a
+                                // TPM key that is the TPM. The answer goes out with the
+                                // next heartbeat. A failure is reported, not hidden: the
+                                // gateway then lowers the session when its limit passes.
+                                let digest = carthago_crypto::reattest_digest(
+                                    est.chan.session_id(),
+                                    &r.nonce,
+                                );
+                                let mut answer = pb::ReattestAnswer {
+                                    nonce: r.nonce,
+                                    ..Default::default()
+                                };
+                                match device.sign_reattest(&digest) {
+                                    Ok(sig) => answer.device_sig = sig,
+                                    Err(e) => {
+                                        inner.log(
+                                            LOG_WARN,
+                                            &format!("device key could not sign again: {e}"),
+                                        );
+                                        answer.error =
+                                            e.chars().filter(char::is_ascii).take(120).collect();
+                                    }
+                                }
+                                reattest = Some(answer);
                             }
                         }
                         Some(pb::server_msg::Body::Kicked(k)) => {

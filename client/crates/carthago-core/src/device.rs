@@ -263,6 +263,13 @@ impl DeviceIdentity {
         }
     }
 
+    /// Signs the digest of a request the gateway makes during the session
+    /// (`carthago_crypto::reattest_digest`). For a TPM key the TPM signs, which takes up
+    /// to a few hundred milliseconds.
+    pub fn sign_reattest(&self, digest: &[u8; 32]) -> Result<Vec<u8>, String> {
+        self.sign_prove(digest)
+    }
+
     pub fn evidence(&self, req: &pb::AttestRequest, nonce: &[u8; 32]) -> Option<pb::TpmEvidence> {
         match self {
             Self::Tpm(d) => Some(d.evidence(req, nonce)),

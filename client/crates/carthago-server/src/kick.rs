@@ -25,6 +25,18 @@ pub enum GsEvent {
         reason: String,
         player_hash: String,
     },
+    /// The trust level of a watched session changed after its token was issued: its
+    /// attestation was not renewed in time (`attest_flags` has
+    /// `carthago_crypto::trust::ATTESTATION_EXPIRED`), or was renewed again. The token
+    /// this server verified still says what was true when it was signed.
+    Trust {
+        session_id: String,
+        player_hash: String,
+        trust_level: u32,
+        attest_flags: u64,
+        /// Unix milliseconds of the device key's last answer; 0 if it never answered.
+        attested_at_ms: u64,
+    },
 }
 
 enum Cmd {
@@ -201,6 +213,15 @@ fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEven
                                 session_id: k.session_id,
                                 reason: k.reason,
                                 player_hash: k.player_hash,
+                            });
+                        }
+                        Some(pb::gs_server_msg::Body::Trust(t)) => {
+                            let _ = ev.send(GsEvent::Trust {
+                                session_id: t.session_id,
+                                player_hash: t.player_hash,
+                                trust_level: t.trust_level,
+                                attest_flags: t.attest_flags,
+                                attested_at_ms: t.attested_at_ms,
                             });
                         }
                         Some(pb::gs_server_msg::Body::WatchAck(a)) => {

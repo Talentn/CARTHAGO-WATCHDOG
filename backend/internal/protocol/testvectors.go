@@ -121,6 +121,8 @@ type HandshakeVectors struct {
 	ProveDigest        Hex               `json:"prove_digest"`
 	QuoteNonce         Hex               `json:"quote_nonce"`
 	DriverListNonce    Hex               `json:"driver_list_nonce"`
+	ReattestNonce      Hex               `json:"reattest_nonce"`
+	ReattestDigest     Hex               `json:"reattest_digest"`
 	DeviceSig          Hex               `json:"device_sig"`
 	P256               P256Vector        `json:"p256_verify_only"`
 }
@@ -167,9 +169,16 @@ func BuildTokenVectors() (*TokenVectors, error) {
 	if err != nil {
 		return nil, err
 	}
+	renewed := claims
+	renewed.AttestedAt = FormatTime(vectorEpoch.Add(-10 * time.Minute))
+	renewedTok, err := SignToken(sk, renewed)
+	if err != nil {
+		return nil, err
+	}
 	at := FormatTime(vectorEpoch.Add(time.Minute))
 	v.Valid = []TokenCase{
 		{Name: "ranked_device", Claims: &claims, Token: tok, VerifyAt: at},
+		{Name: "ranked_device_with_attested_at", Claims: &renewed, Token: renewedTok, VerifyAt: at},
 		{Name: "software_device_unusual_chars", Claims: &soft, Token: softTok, VerifyAt: at},
 		{Name: "within_exp_leeway", Claims: &claims, Token: tok, VerifyAt: FormatTime(vectorEpoch.Add(15*time.Minute + 29*time.Second))},
 	}
@@ -307,6 +316,9 @@ func BuildHandshakeVectors() (*HandshakeVectors, error) {
 	v.ProveDigest, v.QuoteNonce = pd[:], qn[:]
 	dn := DriverListNonce(th)
 	v.DriverListNonce = dn[:]
+	v.ReattestNonce = seed("reattest nonce")
+	rd := ReattestDigest(v.ChallengeBody.SessionID, v.ReattestNonce)
+	v.ReattestDigest = rd[:]
 	v.DeviceSig = ed25519.Sign(dev, pd[:])
 
 	ek, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

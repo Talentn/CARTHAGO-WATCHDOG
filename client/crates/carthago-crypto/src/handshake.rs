@@ -20,6 +20,7 @@ const DST_BAN: &[u8] = b"carthago/v1/ban-refusal";
 const DST_PROVE: &[u8] = b"carthago/v1/prove";
 const DST_QUOTE: &[u8] = b"carthago/v1/quote";
 const DST_DRIVER_LIST: &[u8] = b"carthago/v1/driver-list";
+const DST_REATTEST: &[u8] = b"carthago/v1/reattest";
 const DST_DEVICE_ID: &[u8] = b"carthago/v1/device-id";
 const INFO_C2S: &[u8] = b"carthago/v1/key/c2s";
 const INFO_S2C: &[u8] = b"carthago/v1/key/s2c";
@@ -74,6 +75,17 @@ pub fn quote_nonce(th: &[u8; 32]) -> [u8; 32] {
 /// The nonce handed to Windows when asking for the signed driver list of this handshake.
 pub fn driver_list_nonce(th: &[u8; 32]) -> [u8; 32] {
     tagged(DST_DRIVER_LIST, th)
+}
+
+/// What the device key signs when the gateway asks it again during a session
+/// (`ReattestRequest`): SHA-256(dst || session_id || nonce). Ed25519 signs these bytes as
+/// the message, ECDSA P-256 as a prehashed digest.
+pub fn reattest_digest(session_id: &[u8], nonce: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(DST_REATTEST);
+    h.update(session_id);
+    h.update(nonce);
+    h.finalize().into()
 }
 
 pub fn x25519_public(secret: &[u8; 32]) -> [u8; 32] {

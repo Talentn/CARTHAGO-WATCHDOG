@@ -16,6 +16,10 @@ const (
 	FlagEKChainVerified      uint64 = 1 << 11 // EK certificate chains to a bundled manufacturer root
 	FlagEKChainUnknownVendor uint64 = 1 << 12 // EK certificate found, but no path to a bundled root
 	FlagEKChainInvalid       uint64 = 1 << 13 // EK certificate or its chain failed verification
+	// FlagAttestationExpired: the device key did not answer the gateway again within the
+	// allowed age. The other bits still say what the handshake verified; the level is
+	// capped at 1 until the key answers.
+	FlagAttestationExpired uint64 = 1 << 14
 )
 
 // Trust levels (studios gate queues on these).
@@ -38,7 +42,7 @@ func TrustLevel(flags uint64) uint32 {
 	if flags&FlagTPMDeviceKey == 0 {
 		return TrustSoftware
 	}
-	if flags&FlagEKChainInvalid != 0 {
+	if flags&(FlagEKChainInvalid|FlagAttestationExpired) != 0 {
 		return TrustTPMKey
 	}
 	switch {

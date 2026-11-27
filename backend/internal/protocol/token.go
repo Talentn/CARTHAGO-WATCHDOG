@@ -36,6 +36,10 @@ type Claims struct {
 	Exp         string `json:"exp"`
 	TrustLevel  uint32 `json:"trust_level"`
 	AttestFlags uint64 `json:"attest_flags"`
+	// AttestedAt is when the gateway last verified a fresh signature by the session's
+	// device key, at the handshake or since (RFC 3339, UTC). Only tokens of a TPM device
+	// key carry it. What that signature is worth is what the flags say about the key.
+	AttestedAt string `json:"attested_at,omitempty"`
 }
 
 type footer struct {
