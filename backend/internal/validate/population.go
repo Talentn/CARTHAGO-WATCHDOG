@@ -96,8 +96,11 @@ type Scenario struct {
 	// 400 ms and then delivers them at once.
 	Stalls float64
 	// ViewResets is how often a minute the game itself sets a player's view (a respawn, a
-	// teleport) while the server goes on sampling it.
-	ViewResets float64
+	// teleport). ViewResetReported: the integration reports it as the server SDK's
+	// MatchRecorder::view_reset does, by leaving the tick of the new view out of the aim
+	// track. Without it the server goes on sampling across the change.
+	ViewResets        float64
+	ViewResetReported bool
 
 	// MMRMean and MMRSd describe the players' ratings: 1500 and 300. FirstMMR, when set, is
 	// the first player's. Unrated: the game server sends no rating.
@@ -169,7 +172,8 @@ func Scenarios() []Scenario {
 		{Name: "unrated", About: "the game server sends no rating", Unrated: true},
 		{Name: "headshot_weapons", About: "half the fights with a weapon that lands twice a rifle's share of headshots",
 			Weapons: []Weapon{{Name: "rifle", Share: 0.5, Head: 1}, {Name: "marksman", Share: 0.5, Head: 2}}},
-		{Name: "view_resets", About: "the game sets a player's view once a minute while the server samples it", ViewResets: 1},
+		{Name: "view_resets", About: "the game sets a player's view once a minute and the integration does not report it (no view_reset)", ViewResets: 1},
+		{Name: "view_resets_reported", About: "the same, reported as the server SDK's view_reset does: a gap of one tick in the aim track", ViewResets: 1, ViewResetReported: true},
 		{Name: "tick_stamps", About: "trigger presses stamped with the server tick", TickStamps: true},
 		{Name: "long_match", About: "40 minutes", Seconds: 2400},
 	}
@@ -333,7 +337,9 @@ func (s Scenario) Match(seed uint64, cheat Cheat) []*pb.GameplayBatch {
 		if s.ViewResets > 0 && !p.bot {
 			for range r.poisson(s.ViewResets * float64(s.Seconds) / 60) {
 				at := uint32(r.intn(int(ticks)))
-				items = append(items, timed{tick: at, aim: reset(r, p.slot, at)})
+				for _, track := range reset(r, p.slot, at, s.ViewResetReported) {
+					items = append(items, timed{tick: at, aim: track})
+				}
 			}
 		}
 	}
@@ -542,17 +548,25 @@ func (s Scenario) flick(r *rng, p *person, t0, arrive uint32) *pb.AimTrack {
 }
 
 // reset is the game setting a player's view by itself: still, somewhere else, still.
-func reset(r *rng, slot, at uint32) *pb.AimTrack {
-	track := &pb.AimTrack{Slot: slot, FirstTick: at}
+// Reported, the sample of the tick the new view first shows in is left out and the track
+// ends there; another one starts on the next tick.
+func reset(r *rng, slot, at uint32, reported bool) []*pb.AimTrack {
+	const jump = 12
+	tracks := []*pb.AimTrack{{Slot: slot, FirstTick: at}}
 	yaw := r.between(0, 360)
 	for i := range 40 {
-		if i == 12 {
+		if i == jump {
 			yaw += r.between(40, 180)
+			if reported {
+				tracks = append(tracks, &pb.AimTrack{Slot: slot, FirstTick: at + jump + 1})
+				continue
+			}
 		}
 		yaw += 0.02 * r.normal()
-		track.Yaw, track.Pitch = append(track.Yaw, float32(math.Mod(yaw+720, 360))), append(track.Pitch, 0)
+		t := tracks[len(tracks)-1]
+		t.Yaw, t.Pitch = append(t.Yaw, float32(math.Mod(yaw+720, 360))), append(t.Pitch, 0)
 	}
-	return track
+	return tracks
 }
 
 // commands are a player's user commands, one window a second. A stall moves commands

@@ -157,8 +157,11 @@ thresholds, one fifth to test. The watch and review thresholds are the scores th
 0.5% of the held-out honest sessions reach. The same seed gives the same bundle bit for bit on
 the same CPU architecture.
 
-**Evaluation of the reference model** (seed 1, 500 synthetic matches, 6,000 sessions; numbers
-are for the 1,200 held-out sessions, 827 honest and 373 cheating):
+**Evaluation of the reference model on synthetic data.** Every figure in this table comes
+from simulated sessions (seed 1, 500 synthetic matches, 6,000 sessions; the numbers are for
+the 1,200 held-out ones, 827 honest and 373 cheating). None of them is a measurement on real
+players, and none may be quoted as the model's accuracy or false-positive rate in production;
+see "What these numbers do not show" below the table.
 
 | Measure | Value |
 | --- | --- |
@@ -188,6 +191,37 @@ review band. The current data gives every honest player a reaction time and a cl
 their own, and that case is now in the check script. Expect more such gaps until the model is
 tuned on labelled sessions of the actual game. Until then, treat a score as a reason to look,
 never as proof.
+
+## Drift, and going back to an earlier bundle
+
+The model was fitted to one population of sessions. A game patch, a new mode, another input
+device or a changed integration can make the sessions it scores look different from those,
+and then a score means something else than it did. `carthago-oracle drift` compares the
+sessions scored lately with those scored before:
+
+```
+carthago-oracle drift -data <gateway data directory> -tenant <tenant> [-recent-days 7] [-reference-days 28] [-json] [-fail-on-drift]
+```
+
+It reads the stored scores (the latest 5,000 of the tenant), keeps those of the model and
+feature version that scored the newest session, and reports for the two windows the share of
+sessions sent to review and to watch, and the population stability index (PSI) of the score
+and of each of the model's inputs, largest first, with the medians and the share of sessions
+in which the input was known. "Unknown" is a bin of its own, so a signal that stops arriving
+shows. Each window needs 200 sessions; below that the report says "too few sessions" and
+nothing else. With `-fail-on-drift` the command exits with status 3 at the level "drifted",
+so a scheduled job can raise an alarm. It only reads.
+
+The levels are the usual convention for the index: below 0.10 stable, from 0.25 drifted. They
+are not calibrated on this model. A shift says the sessions changed, not that the model is
+wrong: evaluate the model on labelled sessions of the new period (`carthago-oracle eval`)
+before trusting or replacing it.
+
+What does not exist: the gateway does not run this check by itself and the dashboard does not
+show it. Going back to an earlier bundle is still done by hand: stop the gateway, put the
+earlier bundle directory in place of `<data>/oracle`, start it. Every stored score names the
+model that produced it, so scores of the two bundles stay apart, and the drift report leaves
+the other model's out.
 
 ## Analyst
 

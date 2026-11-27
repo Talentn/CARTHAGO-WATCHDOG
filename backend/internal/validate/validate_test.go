@@ -140,6 +140,16 @@ func TestRulesOnTheSuite(t *testing.T) {
 		t.Errorf("headshot weapon: %d flagged without a baseline, %d with one, of %d", c, w, cold.Players)
 	}
 
+	// A view the game sets itself: reported the way the server SDK does it, nobody is
+	// flagged. An integration that does not report it has nearly everybody flagged, which
+	// is why the integration guide asks for it; the rule cannot tell the two apart.
+	if res := RunHonest(scenario("view_resets_reported"), cfg, nil, 20, seed); res.Rules["angle_snap"].Flagged != 0 {
+		t.Errorf("reported view changes: angle_snap flagged %d of %d", res.Rules["angle_snap"].Flagged, res.Players)
+	}
+	if res := RunHonest(scenario("view_resets"), cfg, nil, 20, seed); res.Rules["angle_snap"].Flagged < res.Players/2 {
+		t.Errorf("unreported view changes: angle_snap flagged %d of %d; if the rule now tells them apart, say so in docs/detection-validation.md", res.Rules["angle_snap"].Flagged, res.Players)
+	}
+
 	// The tells the rules are there for are still found.
 	reference := scenario("reference")
 	for _, c := range []Cheat{AimSnap, Headshots, Speed, Macro} {
