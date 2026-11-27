@@ -98,7 +98,10 @@ players by verifying their token offline and removes them when the gateway sends
 | `client/crates/carthago-attest` | TPM device key, AK enrollment, EK chain NV read, quote and boot-log fetch via the Platform Crypto Provider |
 | `client/crates/carthago-proto`, `carthago-crypto` | Generated messages; handshake, AEAD and token crypto |
 | `client/crates/carthago-net` | rustls TLS 1.3 transport with SPKI pinning |
-| `client/crates/carthago-server` | Game-server SDK: offline verification, kick listener, gameplay stream |
+| `client/crates/carthago-server` | Game-server SDK: offline verification, admission, kick listener, gameplay stream |
+| `client/crates/carthago-gameserver` | The game-server SDK behind a C ABI (`carthago_gameserver`); header `sdk/native/include/carthago_gameserver.h`, C++ wrapper `carthago_gameserver.hpp` |
+| `client/crates/carthago-testgw` | A gateway for tests: the real handshake, tokens and game-server channels in process, with switches to drop, refuse, ban and kick |
+| `client/tests/abi-check` | Compiles the C headers and compares them with the Rust source |
 | `client/crates/carthago-scan` | Phase 1 client integrity scans as budgeted jobs |
 | `client/crates/carthago-harden` | Mitigation-policy profiles applied at SDK init |
 | `client/examples/gs-stub` | Game-server stub: `serve`, `verify`, `simulate` |
@@ -123,7 +126,10 @@ players by verifying their token offline and removes them when the gateway sends
 | `backend/cmd/carthago-demo` | Buyer demo: one command that plays the whole story against a real gateway, with no game |
 | `backend/cmd/carthago-shadow-sim` | Simulated matchmaker over the shadow pool, with a gateway of its own (`docs/shadow-pool.md`) |
 | `backend/internal/attest/driverlist.go` | Windows' signed list of loaded kernel drivers: verified per session, review signals, and the unattested pool (`docs/driver-list.md`) |
-| `sdk/native/sample` | Minimal C++ game using the SDK (CMake) |
+| `sdk/native/sample` | Minimal C++ game using the SDK (CMake, Windows) |
+| `sdk/native/examples` | A game client in C99 and a dedicated server in C++11, portable (CMake) |
+| `sdk/unity/com.carthago.watchdog` | Unity package: C# bindings for both SDKs and a client component (run under Mono, not in Unity) |
+| `sdk/unreal/CarthagoWatchdog` | Unreal Engine plugin: client and dedicated-server subsystems (not compiled) |
 | `tools/` | `carthago-e2e.sh` (Linux), `carthago-e2e.ps1` and `carthago-tpm-spike.ps1` (Windows), `carthago-update-ek-roots.sh`, `carthago-subset-fonts.sh`, `carthago-cs16.ps1` (Windows) and `carthago-cs16-check.sh` (Linux) for the Counter-Strike 1.6 kit |
 
 ---
@@ -135,7 +141,8 @@ players by verifying their token offline and removes them when the gateway sends
 - **Go 1.27+** and **Rust stable**.
 - **Windows** client builds: MSVC toolchain, CMake for the C++ sample, and a TPM 2.0 for
   attested trust levels (the SDK falls back to a software key without one).
-- **Linux** works for the backend, the game-server SDK, the portable crates and the e2e check.
+- **Linux** works for the backend, the game-server SDK, the SDK's session and reconnect code
+  (without scans or a TPM) and the e2e checks.
 
 ### Build and test
 
@@ -143,7 +150,7 @@ players by verifying their token offline and removes them when the gateway sends
 cd backend && go test ./... && go build -o bin/carthago-gateway ./cmd/carthago-gateway
 cd client  && cargo build --workspace          # on Windows: the full workspace
 cd client  && cargo test --workspace --exclude sched-spike --exclude carthago-attest \
-                --exclude attest-spike --exclude carthago-core --exclude carthago-sentinel   # on Linux
+                --exclude attest-spike   # on Linux
 cd client  && cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu   # type-check the Windows code from Linux
 ```
 
@@ -240,6 +247,14 @@ and that nothing kicks:
 
 ```bash
 tools/carthago-e2e.sh
+```
+
+**Linux, the native SDKs** (the release libraries as a studio gets them; the C and C++
+examples and the C# bindings against the gateway; a gateway restart with the client's session
+restored and the server refusing new players meanwhile; a kick; about 40 s):
+
+```bash
+tools/carthago-sdk-check.sh
 ```
 
 **Windows** (the real SDK in a C++ sample, the game-server stub, token tampering and expiry,
@@ -397,10 +412,15 @@ runs the whole path on Linux against a stand-in process under Wine.
 
 ## SDK integration
 
-### Native C++ (available)
+`docs/integration.md` is the contract: session initialisation, binding a token to the
+account, admission and what to do while the gateway is unreachable, kick delivery,
+reconnect, match telemetry, version compatibility, and what was verified where.
+
+### Game client (C ABI)
 
 Link the import library `carthago_sentinel.dll.lib`, ship `carthago_sentinel.dll` next to the
 game, and call four functions. Every C symbol uses the `carthago_` / `CARTHAGO_` prefix.
+`sdk/native/examples/client.c` is the whole of it in C99.
 
 ```cpp
 #include "carthago_sentinel.h"
@@ -414,39 +434,95 @@ cfg.gateway_url = "wss://gateway.example.com/v1/client";
 cfg.server_identity_key_hex = kGatewayIdentityKey;   // from public-keys.json, pinned in the build
 cfg.tls_pins_hex = kGatewayTlsPins;                  // tls_spki_sha256 from public-keys.json, comma-separated
 cfg.flags = 0;                                       // or CARTHAGO_FLAG_STRICT_MITIGATIONS, ...
-carthago_init(&cfg);                                 // ≤ 50 ms, work happens off the main thread
+cfg.reconnect_max_attempts = 8;                      // restore a lost session by itself; 0 = the game does it
+carthago_init(&cfg);                                 // returns at once, work happens off the main thread
 
 carthago_set_kick_callback(on_kick, nullptr);
+carthago_set_session_callback(on_session_event, nullptr); // reconnecting, restored, lost, trust changed
 carthago_set_notice_callback(on_notice, nullptr);    // the gateway flagged this session: draw your own screen
 carthago_begin_session(player_id_hmac, on_session_ready, nullptr); // async; you get trust level + flags
 
 // every frame, on the game thread:
-carthago_tick();                                     // ≤ 20 µs p99
+carthago_tick();                                     // never blocks, does not allocate
 carthago_set_activity(CARTHAGO_IN_MATCH);            // scans slow down in matches, catch up in menus
 
-// when joining a server: hand the token to your game server
+// when joining a server, and again whenever a session was restored: hand the token to your game server
 carthago_get_session_token(buf, &len);
 ```
 
-The game server checks the token offline with `carthago-server` (Rust) and keeps the kick
-channel open:
+If the connection to the gateway is lost, the SDK opens a new session for the same player by
+itself when `reconnect_max_attempts` is set (waits of 1 s doubling to 30 s, each spread over
+0.5 to 1.5 times its length). The restored session has a new token: the game sends it to the
+game server, which admits again. With 0, the state becomes `CARTHAGO_STATE_DISCONNECTED` and
+the game calls `carthago_begin_session` again. A kick or a ban is never followed by an
+attempt. `CarthagoStatus.trust_level` is the session's level now: it follows the token the
+gateway renews. Callbacks run on the SDK's thread and may call any SDK function, including
+`carthago_shutdown`; a game can also poll `carthago_get_status` and use none.
+
+### Game server (C ABI, C++, Rust)
+
+A dedicated server in C or C++ uses `carthago_gameserver` (`carthago_gameserver.h`, or the
+header-only C++11 wrapper `carthago_gameserver.hpp`); `sdk/native/examples/gameserver.cpp` is
+the whole of it:
+
+```cpp
+#include "carthago_gameserver.hpp"
+
+CarthagoGsConfig cfg = carthago::GameServer::config();
+cfg.tenant = "your-studio";
+cfg.public_keys_json = keys_json;                  // the gateway's public-keys.json
+cfg.gateway_url = "wss://gateway.example.com/v1/gs";
+cfg.ingest_url = "wss://gateway.example.com/v1/ingest";
+cfg.server_key = server_key;                       // never in a client build
+cfg.tls_pins = kGatewayTlsPins;
+cfg.fail_closed_after_ms = 0;                      // or a grace period, see below
+carthago::GameServer server;
+server.open(cfg);
+
+// a player connects: the token it sent, and the account the connection authenticated as
+carthago::Admission a = server.admit(token, account_hash);   // offline; refuses another account's token
+if (!a.ok()) refuse(a.reason());                             // "wrong_player", "expired", "gateway_unreachable", ...
+
+// every server frame
+CarthagoGsEvent e;
+while (server.poll(e))
+    if (e.kind == CARTHAGO_GS_EVENT_KICK) disconnect(e.session_id, e.text);
+```
+
+The same in Rust with `carthago-server`:
 
 ```rust
 let verifier = Verifier::new(PublicKeys::load("public-keys.json")?.token_keys, "your-studio").with_min_trust(2);
-let claims = verifier.verify_for_player(&token, &account_hash)?; // offline; refuses a token issued to another account
+let admission = Admission::new(verifier);              // .fail_closed_after(Duration::from_secs(10))
 let pins = carthago_net::parse_pins(GATEWAY_TLS_PINS)?;  // tls_spki_sha256 from public-keys.json
 let (kicks, events) = KickListener::start("wss://gateway.example.com/v1/gs", SERVER_KEY, &pins);
-kicks.watch(&claims.session_id);                       // events yields GsEvent::Kick { session_id, reason, .. }
+let claims = admission.admit(&kicks, &token, &account_hash)?; // verifies, binds to the account, watches the session
+// events yields GsEvent::Kick { session_id, reason, .. }
 ```
 
-If the connection to the gateway is lost, the session state becomes
-`CARTHAGO_STATE_DISCONNECTED` and the SDK does not reconnect by itself: poll
-`carthago_get_status` and call `carthago_begin_session` again. Callbacks run on the SDK's
-thread and may call any SDK function, including `carthago_shutdown`.
+Tokens are verified offline, so by default a server keeps admitting players while its channel
+to the gateway is down, and receives no kicks during that time. A server that would rather
+refuse new players then sets a grace period (`fail_closed_after_ms`,
+`Admission::fail_closed_after`, `gs-stub --fail-closed-after`): past it, admission answers
+`gateway_unreachable`. Players already in the match are not touched either way, and kicks
+decided meanwhile arrive when the channel is back.
 
-For the behavioural rules, record gameplay with `MatchRecorder` (view angles, shots,
-visibility changes, command counts, trigger timestamps) and send each flushed batch through
-`GameplayStream` (it takes the same pins). `send` never blocks the tick.
+For the behavioural rules, record what the server knows (view angles, shots, visibility
+changes, command counts, trigger timestamps) with `carthago_gs_match_*` or, in Rust,
+`MatchRecorder` and `GameplayStream`. Flushing never blocks the tick. Positions, sounds, map
+geometry and decoys (telemetry v2) are in the Rust API only so far.
+
+### Unity and Unreal
+
+- **Unity** (`sdk/unity/com.carthago.watchdog`): C# bindings for the client and the
+  game-server SDK and a `CarthagoBehaviour` component. The bindings pass
+  `tools/carthago-sdk-check.sh` under Mono against a real gateway; they have not been run in
+  the Unity editor or an IL2CPP build, and the component has only been type-checked.
+- **Unreal Engine** (`sdk/unreal/CarthagoWatchdog`): a plugin with a client subsystem and a
+  dedicated-server subsystem (`AdmitPlayer` for `PreLogin`, kick and trust delegates, match
+  telemetry). It has not been compiled: no engine was available. The C++ wrapper under it is
+  tested.
+- A Go server wrapper for the token check and kick channel. *Coming.*
 
 ### Enforcement notice
 
@@ -483,14 +559,6 @@ Rules that flag a player for review never raise one, alone or together: `informa
 handles of signed programs, vulnerable drivers, a kernel debugger setting, executable memory
 without a PE header seen from outside, and scanner health. The lists are in
 `backend/internal/pipeline/notice.go` and `backend/internal/analyzer/companion.go`.
-
-### Unity and Unreal (coming)
-
-- **Unreal Engine**: plugin with the `PreLogin` token check, kick handling and a gameplay
-  stream from the server. *Coming.*
-- **Unity**: package for the client SDK plus a Netcode for GameObjects server sample.
-  *Coming.*
-- C# and Go server wrappers for the token check and kick channel. *Coming.*
 
 ---
 
@@ -539,8 +607,12 @@ Design, evaluation on synthetic sessions, the threat model and the limits are in
 
 Overhead is a product feature. The CPU and slice budgets are enforced by the scheduler at run
 time. The others are design targets: the frame-time budget in particular has not been
-demonstrated on real hardware yet, and none of the numbers below is re-measured by the
-automated tests (the scheduler's enforcement tests need native Windows).
+demonstrated on real hardware yet. Two of the numbers below are held by automated tests: the
+game-thread cost (`carthago_tick` and `carthago_set_activity` must not allocate and must stay
+within 20 µs at the 99th percentile, with a session open and heartbeating) and the
+scheduler's CPU enforcement with synthetic jobs. `docs/integration.md` has the figures
+measured on one Linux machine (`carthago_tick`: p50 91 ns, p99 124 to 133 ns) and how. The
+scan worker's CPU, the frame time of a real game and memory have not been measured.
 
 | Budget | Target | How it is held |
 | --- | --- | --- |

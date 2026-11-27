@@ -273,6 +273,41 @@ fn bad_arguments_are_refused() {
     assert_eq!(carthago_gs_abi_version(), CARTHAGO_GS_ABI_VERSION);
 }
 
+/// The compatibility rule of the header: a caller that declares a larger struct than this
+/// library knows (it was built against a newer header) is accepted, and what lies past the
+/// library's own struct is not read as configuration.
+#[test]
+fn a_larger_struct_from_a_newer_header_is_accepted() {
+    #[repr(C)]
+    struct Newer {
+        known: CarthagoGsConfig,
+        added_later: [u64; 4],
+    }
+    let keys = CString::new(public_keys_json()).unwrap();
+    let cfg = Newer {
+        known: CarthagoGsConfig {
+            struct_size: std::mem::size_of::<Newer>() as u32,
+            min_trust: 0,
+            tenant: c"demo".as_ptr(),
+            public_keys_json: keys.as_ptr(),
+            gateway_url: std::ptr::null(),
+            ingest_url: std::ptr::null(),
+            server_key: std::ptr::null(),
+            tls_pins: std::ptr::null(),
+            fail_closed_after_ms: 0,
+            max_attestation_age_secs: 0,
+        },
+        added_later: [u64::MAX; 4],
+    };
+    let mut gs = std::ptr::null_mut();
+    // SAFETY: the struct holds the bytes it declares; valid out pointer; the handle is
+    // destroyed once.
+    unsafe {
+        assert_eq!(carthago_gs_create(&cfg.known, &mut gs), CARTHAGO_GS_OK);
+        carthago_gs_destroy(gs);
+    }
+}
+
 #[test]
 fn kicks_trust_changes_and_a_reconnecting_player() {
     let gw = TestGsGateway::start();

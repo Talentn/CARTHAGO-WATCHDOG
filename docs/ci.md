@@ -24,13 +24,13 @@ pushes to `carthago-dev` and `main`. They need no secrets, read the repository w
 | Go | gosec | `gosec -exclude-generated ./...` |
 | Rust | rustfmt | `cargo fmt --all -- --check` |
 | Rust | clippy | `cargo clippy --all-targets -- -D warnings`: the portable crates on Linux, then the whole workspace for `x86_64-pc-windows-gnu` |
-| Rust | tests (Linux) | `cargo test --workspace` without the Windows-only crates |
+| Rust | tests (Linux) | `cargo test --workspace` without the Windows-only crates. It includes the SDK runtime and both C ABIs against a test gateway (session, reconnect, admission, fail-closed), the header check (`abi-check`, which needs a C and a C++ compiler) and the frame-cost regression tests |
 | Rust | cargo audit | `cargo audit` on `client/Cargo.lock` |
 | Rust | build and tests (Windows) | on `windows-latest`: `cargo build --workspace --all-targets`, `cargo test --workspace` |
 | Integration | protocol vectors | `gen-testvectors` changes nothing in `proto/testvectors/`; Go and Rust both pass the same golden vectors, including the scan challenge answers (`selfcheck.json`) |
 | Integration | database migrations | the migration and upgrade tests of `backend/internal/store` |
 | Integration | state across a gateway restart | evidence, the shadow pool, the TLS pin and dashboard accounts after a reopen |
-| Integration | gateway, simulated clients and game-server SDK | `tools/carthago-e2e.sh` and `tools/carthago-oracle-check.sh` |
+| Integration | gateway, simulated clients and game-server SDK | `tools/carthago-e2e.sh`, `tools/carthago-oracle-check.sh` and `tools/carthago-sdk-check.sh` (the release libraries' exports, the C and C++ examples and, with Mono, the C# bindings against the gateway, across a gateway restart) |
 | Integration | Counter-Strike 1.6 bridge | `TestCSMatchesThroughTheBridge` with the Rust bridge built |
 | Integration | carthago-demo -exit | `go run ./cmd/carthago-demo -exit` must print `RESULT: PASS` |
 
@@ -43,17 +43,20 @@ when a named test no longer exists: `go test -run` alone passes when nothing mat
 No job exists for these, because the repository has no test for them that a hosted runner
 can run:
 
-- **The real client against a gateway.** `carthago-core` and `carthago-sentinel` build for
-  Windows only. The Linux end-to-end checks drive the gateway with simulated clients
-  (`carthago-sim`) on the real protocol. `tools/carthago-e2e.ps1` and
-  `tools/carthago-sample.ps1` need a Windows machine; `tools/carthago-sample-check.sh` and
-  `tools/carthago-cs16-check.sh` need Wine and MinGW.
-- **A gateway process restarted under live sessions.** The restart job covers stored state
-  only.
+- **The real client's scans and attestation against a gateway.** `carthago-core` and
+  `carthago-sentinel` build on Linux without their Windows parts: no scan jobs, no TPM, a
+  software device key. `tools/carthago-sdk-check.sh` runs that client against the gateway
+  (session, reconnect, kick) at trust level 0. Scans and attestation need Windows:
+  `tools/carthago-e2e.ps1` and `tools/carthago-sample.ps1` need a Windows machine;
+  `tools/carthago-sample-check.sh` and `tools/carthago-cs16-check.sh` need Wine and MinGW.
+- **The Unity package in Unity and the Unreal plugin at all.** The C# bindings run under
+  Mono in `tools/carthago-sdk-check.sh` when `mcs` and `mono` are installed (the hosted
+  runner step installs them); nothing runs the Unity editor, and the Unreal plugin is not
+  compiled anywhere.
+- **A gateway restarted under many live sessions.** `tools/carthago-sdk-check.sh` restarts
+  the gateway under one client and one game server; the restart job covers stored state.
 - **Protocol schema checks.** `buf lint`, `buf breaking`, and a check that `backend/gen`
   matches `proto/`.
-- **Cross-language vectors for notices and ban refusals on Linux.** Their Rust side is in
-  `carthago-core`, so only the Windows job runs it.
 - **TPM attestation on real hardware** (`tools/carthago-tpm-spike.ps1`) and the C++ sample
   in `sdk/native/sample` (CMake, Windows).
 - **Load tests** with many concurrent sessions.

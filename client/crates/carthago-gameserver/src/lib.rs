@@ -165,6 +165,41 @@ pub struct CarthagoGsMatch {
     held: VecDeque<pb::GameplayBatch>,
 }
 
+/// The sizes of the input structs in the first release of ABI version 1: the least a
+/// caller may declare. When a struct grows, its entry here stays, so a server built against
+/// the older header is still accepted and gets the default for the fields it does not have.
+const CONFIG_MIN_SIZE: usize =
+    std::mem::offset_of!(CarthagoGsConfig, max_attestation_age_secs) + std::mem::size_of::<u32>();
+const SHOT_MIN_SIZE: usize =
+    std::mem::offset_of!(CarthagoGsShot, weapon) + std::mem::size_of::<*const c_char>();
+
+/// Copies a caller's input struct without reading past the `struct_size` it declares, its
+/// first field: `None` when the pointer is NULL or the size is below `min`. Fields past
+/// the declared size are zero.
+///
+/// # Safety
+/// `p` is NULL or points to `struct_size` readable bytes, and all-zero is a valid `T`.
+unsafe fn read_sized<T>(p: *const T, min: usize) -> Option<T> {
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: `struct_size` is the first field of every version of every such struct.
+    let declared = unsafe { p.cast::<u32>().read_unaligned() } as usize;
+    if declared < min {
+        return None;
+    }
+    let mut v = std::mem::MaybeUninit::<T>::zeroed();
+    // SAFETY: at most `declared` bytes are read and at most the size of `T` written.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            p.cast::<u8>(),
+            v.as_mut_ptr().cast::<u8>(),
+            declared.min(std::mem::size_of::<T>()),
+        );
+        Some(v.assume_init())
+    }
+}
+
 fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
@@ -263,18 +298,15 @@ pub unsafe extern "C" fn carthago_gs_create(
     out: *mut *mut CarthagoGs,
 ) -> i32 {
     guard(CARTHAGO_GS_ERR_INTERNAL, || {
-        if cfg.is_null() || out.is_null() {
+        if out.is_null() {
             return CARTHAGO_GS_ERR_INVALID_ARGUMENT;
         }
         // SAFETY: `out` is valid per the contract.
         unsafe { *out = std::ptr::null_mut() };
-        // SAFETY: `struct_size` is the first field of every version of the struct.
-        let size = unsafe { (*cfg).struct_size } as usize;
-        if size < std::mem::size_of::<CarthagoGsConfig>() {
+        // SAFETY: the caller's struct holds the bytes it declares; zero is valid for it.
+        let Some(c) = (unsafe { read_sized(cfg, CONFIG_MIN_SIZE) }) else {
             return CARTHAGO_GS_ERR_INVALID_ARGUMENT;
-        }
-        // SAFETY: the caller's struct is at least as large as ours.
-        let c = unsafe { &*cfg };
+        };
         // SAFETY: strings per the contract.
         let (tenant, keys, gateway, ingest, key, pins) = unsafe {
             (
@@ -776,14 +808,10 @@ pub unsafe extern "C" fn carthago_gs_match_shot(
     m: *mut CarthagoGsMatch,
     shot: *const CarthagoGsShot,
 ) -> i32 {
-    // SAFETY: `struct_size` is the first field of every version of the struct.
-    if shot.is_null()
-        || (unsafe { (*shot).struct_size } as usize) < std::mem::size_of::<CarthagoGsShot>()
-    {
+    // SAFETY: the caller's struct holds the bytes it declares; zero is valid for it.
+    let Some(s) = (unsafe { read_sized(shot, SHOT_MIN_SIZE) }) else {
         return CARTHAGO_GS_ERR_INVALID_ARGUMENT;
-    }
-    // SAFETY: checked above to be at least our size.
-    let s = unsafe { &*shot };
+    };
     // SAFETY: a string per the contract.
     let weapon = unsafe { str_arg(s.weapon, MAX_ID) };
     if !s.weapon.is_null() && weapon.is_none() {

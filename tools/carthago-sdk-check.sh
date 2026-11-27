@@ -10,6 +10,8 @@
 #      -Wall -Wextra -Werror -pedantic;
 #   3. runs both against the gateway: the player is admitted on the client's token and the
 #      match's telemetry is acknowledged;
+#      and, when Mono is installed, the C# bindings of the Unity package do the same
+#      (a session, an admission, a match) in one process;
 #   4. stops the gateway: the client starts reconnecting, the server reports the channel
 #      down and, past its grace period, refuses a new player as gateway_unreachable;
 #   5. starts the gateway again: the client's session is restored with a new token, the
@@ -20,7 +22,8 @@
 # Linux has no scan jobs and no TPM, so this checks the SDK's session, reconnect and
 # game-server paths at trust level 0. Scans and attestation need Windows.
 #
-# Needs: cargo, go, a C and a C++ compiler. Uses port 18770. Takes about 40 seconds.
+# Needs: cargo, go, a C and a C++ compiler; mcs and mono for the C# step. Uses port 18770.
+# Takes about 40 seconds.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -100,6 +103,19 @@ wait_for "$run/client.log" '^SESSION 1 trust=0' 20 || fail "the client got no se
 wait_for "$run/server.log" '^ADMIT session=[0-9a-f]{32} trust=0' 10 || fail "the server did not admit the player (server.log)"
 first="$(sed -n 's/^ADMIT session=\([0-9a-f]*\).*/\1/p' "$run/server.log" | head -1)"
 echo "ok   session $first admitted on the client's token"
+
+step "the C# bindings of the Unity package, under Mono"
+if command -v mcs >/dev/null && command -v mono >/dev/null; then
+  unity="$root/sdk/unity/com.carthago.watchdog/Runtime"
+  mcs -langversion:7 -warnaserror -out:"$run/BindingsTest.exe" "$unity/CarthagoNative.cs" "$unity/CarthagoClient.cs" \
+    "$unity/CarthagoGameServer.cs" "$root/sdk/unity/tests/BindingsTest.cs"
+  # The component itself needs UnityEngine: it is only type-checked, against stubs.
+  mcs -langversion:7 -warnaserror -target:library -d:UNITY_5_3_OR_NEWER -out:"$run/unity-typecheck.dll" "$unity"/*.cs "$root/sdk/unity/tests/UnityStubs.cs"
+  mono "$run/BindingsTest.exe" "$key" "$run/data/public-keys.json" "127.0.0.1:$port" | tee "$run/bindings.log"
+  grep -q '^BINDINGS PASS' "$run/bindings.log" || fail "the C# bindings test did not pass"
+else
+  echo "skip: mcs or mono is not installed"
+fi
 
 step "the gateway goes away"
 kill "$gateway"; wait "$gateway" 2>/dev/null || true
