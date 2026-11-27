@@ -1,0 +1,191 @@
+name: Integration
+
+on:
+  push:
+    branches: [carthago-dev, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GOTOOLCHAIN: local
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: stable
+
+jobs:
+  protocol:
+    name: protocol vectors (Go and Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client
+          key: protocol
+      - name: Golden vectors are what the Go code generates
+        working-directory: backend
+        run: |
+          go run ./cmd/gen-testvectors
+          git diff --exit-code -- ../proto/testvectors
+      - name: Go reads the golden vectors
+        working-directory: backend
+        run: >-
+          ../.github/scripts/go-named-tests.sh ./internal/protocol/
+          TestTokenVectors TestTokenInteropGoPaseto TestHandshakeVectors
+          TestAEADVectors TestNoticeVectors TestBanRefusalVector
+      - name: Rust reads the same golden vectors
+        working-directory: client
+        run: cargo test --locked -p carthago-crypto --test vectors
+
+  migrations:
+    name: database migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: SQLite migrations and upgrades from older databases
+        working-directory: backend
+        run: >-
+          ../.github/scripts/go-named-tests.sh ./internal/store/
+          TestSQLiteMigratesPhase0Database TestNumberedMigrations TestUpgradeFromEachBranch
+          TestPositionBasedListIsClosed TestUnknownPositionIsStillRefused
+
+  restart:
+    name: state across a gateway restart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Evidence survives a reopened database
+        working-directory: backend
+        run: ../.github/scripts/go-named-tests.sh ./internal/store/ TestSQLiteReopenKeepsData
+      - name: Shadow pool ends after a restart
+        working-directory: backend
+        run: ../.github/scripts/go-named-tests.sh ./internal/bans/ TestShadowPoolEndsAfterARestart
+      - name: TLS certificate and pin survive a restart
+        working-directory: backend
+        run: ../.github/scripts/go-named-tests.sh ./internal/gateway/ TestDevCertPersistsAndPinIsSPKIHash
+      - name: Dashboard accounts and sessions survive a restart
+        working-directory: backend
+        run: ../.github/scripts/go-named-tests.sh ./internal/dashboard/ TestAccountsOnSQLite
+
+  e2e:
+    name: gateway, simulated clients and game-server SDK (${{ matrix.check }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [carthago-e2e, carthago-oracle-check]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client
+          key: e2e
+      - name: tools/${{ matrix.check }}.sh
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e"
+          TMPDIR="$RUNNER_TEMP/e2e" "tools/$CHECK.sh"
+      - name: Keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.check }}-logs
+          path: |
+            ${{ runner.temp }}/e2e/**/*.log
+            ${{ runner.temp }}/e2e/**/sessions.txt
+          retention-days: 7
+          if-no-files-found: ignore
+
+  bridge:
+    name: Counter-Strike 1.6 bridge to the gateway's scorer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: client
+          key: bridge
+      - name: Build the bridge
+        working-directory: client
+        run: cargo build --locked -p carthago-cs16-bridge
+      - name: Synthetic matches through the bridge and the scorer
+        working-directory: backend
+        run: |
+          export CARTHAGO_CS16_BRIDGE="$GITHUB_WORKSPACE/client/target/debug/carthago-cs16-bridge"
+          ../.github/scripts/go-named-tests.sh ./internal/knowledge/synth/ TestCSMatchesThroughTheBridge
+
+  demo:
+    name: carthago-demo -exit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: go run ./cmd/carthago-demo -exit
+        working-directory: backend
+        run: |
+          go run ./cmd/carthago-demo -exit | tee "$RUNNER_TEMP/demo.txt"
+          grep -q '^RESULT: PASS' "$RUNNER_TEMP/demo.txt"

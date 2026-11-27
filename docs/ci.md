@@ -1,0 +1,59 @@
+# Continuous integration
+
+Three GitHub Actions workflows in `.github/workflows/` run on every pull request and on
+pushes to `carthago-dev` and `main`. They need no secrets, read the repository with
+`contents: read` only, and pin every action to a commit.
+
+## Toolchains
+
+- **Go:** the version in `backend/go.mod`, with `GOTOOLCHAIN=local` so nothing newer is
+  fetched.
+- **Rust:** `stable`, as the README asks. The repository has no `rust-toolchain` file; add
+  one to hold CI and developers on the same release.
+- **Tools:** govulncheck, gosec and cargo-audit are installed at the versions named at the
+  top of each workflow.
+
+## Jobs
+
+| Workflow | Job | What it runs |
+| --- | --- | --- |
+| Go | gofmt, go vet | `gofmt -l .`, `go mod verify`, `go vet ./...` |
+| Go | unit tests | `go build ./...`, `go test -count=1 ./...` |
+| Go | race detector | `go test -race -count=1 -timeout 30m ./...` |
+| Go | govulncheck | `govulncheck ./...` |
+| Go | gosec | `gosec -exclude-generated ./...` |
+| Rust | rustfmt | `cargo fmt --all -- --check` |
+| Rust | clippy | `cargo clippy --all-targets -- -D warnings`: the portable crates on Linux, then the whole workspace for `x86_64-pc-windows-gnu` |
+| Rust | tests (Linux) | `cargo test --workspace` without the Windows-only crates |
+| Rust | cargo audit | `cargo audit` on `client/Cargo.lock` |
+| Rust | build and tests (Windows) | on `windows-latest`: `cargo build --workspace --all-targets`, `cargo test --workspace` |
+| Integration | protocol vectors | `gen-testvectors` changes nothing in `proto/testvectors/`; Go and Rust both pass the same golden vectors |
+| Integration | database migrations | the migration and upgrade tests of `backend/internal/store` |
+| Integration | state across a gateway restart | evidence, the shadow pool, the TLS pin and dashboard accounts after a reopen |
+| Integration | gateway, simulated clients and game-server SDK | `tools/carthago-e2e.sh` and `tools/carthago-oracle-check.sh` |
+| Integration | Counter-Strike 1.6 bridge | `TestCSMatchesThroughTheBridge` with the Rust bridge built |
+| Integration | carthago-demo -exit | `go run ./cmd/carthago-demo -exit` must print `RESULT: PASS` |
+
+All Go commands run in `backend/` and all cargo commands in `client/`, with `--locked`.
+The jobs that name single tests go through `.github/scripts/go-named-tests.sh`, which fails
+when a named test no longer exists: `go test -run` alone passes when nothing matches.
+
+## Not covered
+
+No job exists for these, because the repository has no test for them that a hosted runner
+can run:
+
+- **The real client against a gateway.** `carthago-core` and `carthago-sentinel` build for
+  Windows only. The Linux end-to-end checks drive the gateway with simulated clients
+  (`carthago-sim`) on the real protocol. `tools/carthago-e2e.ps1` and
+  `tools/carthago-sample.ps1` need a Windows machine; `tools/carthago-sample-check.sh` and
+  `tools/carthago-cs16-check.sh` need Wine and MinGW.
+- **A gateway process restarted under live sessions.** The restart job covers stored state
+  only.
+- **Protocol schema checks.** `buf lint`, `buf breaking`, and a check that `backend/gen`
+  matches `proto/`.
+- **Cross-language vectors for notices and ban refusals on Linux.** Their Rust side is in
+  `carthago-core`, so only the Windows job runs it.
+- **TPM attestation on real hardware** (`tools/carthago-tpm-spike.ps1`) and the C++ sample
+  in `sdk/native/sample` (CMake, Windows).
+- **Load tests** with many concurrent sessions.
