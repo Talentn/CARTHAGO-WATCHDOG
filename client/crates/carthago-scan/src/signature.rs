@@ -26,10 +26,17 @@ const CRYPT_E_SECURITY_SETTINGS: u32 = 0x8009_2026;
 pub fn state_of(status: i32) -> ModuleSignature {
     match status as u32 {
         0 => ModuleSignature::Valid,
-        TRUST_E_NOSIGNATURE | TRUST_E_SUBJECT_FORM_UNKNOWN | TRUST_E_PROVIDER_UNKNOWN => ModuleSignature::None,
+        TRUST_E_NOSIGNATURE | TRUST_E_SUBJECT_FORM_UNKNOWN | TRUST_E_PROVIDER_UNKNOWN => {
+            ModuleSignature::None
+        }
         TRUST_E_BAD_DIGEST => ModuleSignature::BadDigest,
-        TRUST_E_SUBJECT_NOT_TRUSTED | TRUST_E_EXPLICIT_DISTRUST | CERT_E_UNTRUSTEDROOT | CERT_E_CHAINING | CERT_E_UNTRUSTEDTESTROOT
-        | CERT_E_REVOKED | CRYPT_E_SECURITY_SETTINGS => ModuleSignature::Untrusted,
+        TRUST_E_SUBJECT_NOT_TRUSTED
+        | TRUST_E_EXPLICIT_DISTRUST
+        | CERT_E_UNTRUSTEDROOT
+        | CERT_E_CHAINING
+        | CERT_E_UNTRUSTEDTESTROOT
+        | CERT_E_REVOKED
+        | CRYPT_E_SECURITY_SETTINGS => ModuleSignature::Untrusted,
         CERT_E_EXPIRED => ModuleSignature::Expired,
         _ => ModuleSignature::Error,
     }
@@ -53,10 +60,13 @@ mod worker {
     use carthago_proto::v1::{ModulePathClass, ModuleSignature};
     use windows_sys::core::GUID;
     use windows_sys::Win32::Security::WinTrust::{
-        WinVerifyTrust, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE,
-        WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+        WinVerifyTrust, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
+        WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
+        WTD_STATEACTION_VERIFY, WTD_UI_NONE,
     };
-    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+    };
 
     use super::state_of;
     use crate::win;
@@ -75,7 +85,12 @@ mod worker {
     }
 
     /// WINTRUST_ACTION_GENERIC_VERIFY_V2.
-    const ACTION: GUID = GUID { data1: 0x00aa_c56b, data2: 0xcd44, data3: 0x11d0, data4: [0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee] };
+    const ACTION: GUID = GUID {
+        data1: 0x00aa_c56b,
+        data2: 0xcd44,
+        data3: 0x11d0,
+        data4: [0x8c, 0xc2, 0x00, 0xc0, 0x4f, 0xc2, 0x95, 0xee],
+    };
 
     /// Verifies the embedded Authenticode signature of a file. No UI, no revocation check and
     /// no network: only what is on this machine decides.
@@ -94,9 +109,21 @@ mod worker {
         data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
         let mut action = ACTION;
         let invalid = -1isize as windows_sys::Win32::Foundation::HWND;
-        let status = unsafe { WinVerifyTrust(invalid, &mut action, (&mut data as *mut WINTRUST_DATA).cast()) };
+        let status = unsafe {
+            WinVerifyTrust(
+                invalid,
+                &mut action,
+                (&mut data as *mut WINTRUST_DATA).cast(),
+            )
+        };
         data.dwStateAction = WTD_STATEACTION_CLOSE;
-        unsafe { WinVerifyTrust(invalid, &mut action, (&mut data as *mut WINTRUST_DATA).cast()) };
+        unsafe {
+            WinVerifyTrust(
+                invalid,
+                &mut action,
+                (&mut data as *mut WINTRUST_DATA).cast(),
+            )
+        };
         state_of(status)
     }
 
@@ -166,7 +193,11 @@ mod worker {
         let total = f.metadata().ok()?.len();
         let mut sha = (sha && total <= SHA_MAX).then(Sha256::new);
         loop {
-            let n = if len >= DIGEST_MAX && sha.is_none() { 0 } else { f.read(&mut buf).ok()? };
+            let n = if len >= DIGEST_MAX && sha.is_none() {
+                0
+            } else {
+                f.read(&mut buf).ok()?
+            };
             if n == 0 {
                 break;
             }
@@ -180,21 +211,40 @@ mod worker {
             }
             len += n as u64;
         }
-        Some((format!("{h:016x}{total:x}"), sha.map(|s| s.finalize().into())))
+        Some((
+            format!("{h:016x}{total:x}"),
+            sha.map(|s| s.finalize().into()),
+        ))
     }
 
     fn check(r: &Request) -> Fact {
         if r.want == Want::Hash {
             let sha256 = digests(&r.path, true).and_then(|d| d.1);
-            return Fact { state: ModuleSignature::Unspecified, digest: String::new(), shadows_system: false, sha256 };
+            return Fact {
+                state: ModuleSignature::Unspecified,
+                digest: String::new(),
+                shadows_system: false,
+                sha256,
+            };
         }
         let state = verify_file(&r.path);
-        let (digest, sha256) = digests(&r.path, r.want == Want::SignatureAndHash).unwrap_or_default();
+        let (digest, sha256) =
+            digests(&r.path, r.want == Want::SignatureAndHash).unwrap_or_default();
         let shadows_system = match &r.system_copy {
-            Some(sys) if !sys.eq_ignore_ascii_case(&r.path) && std::fs::metadata(sys).is_ok_and(|m| m.is_file()) => digests(sys, false).is_none_or(|d| d.0 != digest),
+            Some(sys)
+                if !sys.eq_ignore_ascii_case(&r.path)
+                    && std::fs::metadata(sys).is_ok_and(|m| m.is_file()) =>
+            {
+                digests(sys, false).is_none_or(|d| d.0 != digest)
+            }
             _ => false,
         };
-        Fact { state, digest, shadows_system, sha256 }
+        Fact {
+            state,
+            digest,
+            shadows_system,
+            sha256,
+        }
     }
 
     /// Handle to the signature thread; dropping it stops the thread after the file in hand.
@@ -215,63 +265,101 @@ mod worker {
         pub fn start() -> std::io::Result<Self> {
             let (tx, req) = sync_channel::<Request>(QUEUE);
             let (res, rx) = sync_channel::<Checked>(QUEUE);
-            std::thread::Builder::new().name("carthago-signature".into()).spawn(move || {
-                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
-                let mut cache: HashMap<String, Fact> = HashMap::new();
-                while let Ok(r) = req.recv() {
-                    let key = r.path.to_lowercase();
-                    let fact = match cache.get(&key) {
-                        Some(f) => f.clone(),
-                        None => {
-                            let f = check(&r);
-                            if cache.len() >= CACHE {
-                                cache.clear();
+            std::thread::Builder::new()
+                .name("carthago-signature".into())
+                .spawn(move || {
+                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+                    let mut cache: HashMap<String, Fact> = HashMap::new();
+                    while let Ok(r) = req.recv() {
+                        let key = r.path.to_lowercase();
+                        let fact = match cache.get(&key) {
+                            Some(f) => f.clone(),
+                            None => {
+                                let f = check(&r);
+                                if cache.len() >= CACHE {
+                                    cache.clear();
+                                }
+                                cache.insert(key, f.clone());
+                                CHECKED.fetch_add(1, Relaxed);
+                                CPU_NS.store(
+                                    carthago_sched::clock::cycles_to_ns(
+                                        carthago_sched::clock::thread_cycles(),
+                                    ),
+                                    Relaxed,
+                                );
+                                std::thread::sleep(if r.want == Want::Hash {
+                                    PAUSE_HASH
+                                } else {
+                                    PAUSE
+                                });
+                                f
                             }
-                            cache.insert(key, f.clone());
-                            CHECKED.fetch_add(1, Relaxed);
-                            CPU_NS.store(carthago_sched::clock::cycles_to_ns(carthago_sched::clock::thread_cycles()), Relaxed);
-                            std::thread::sleep(if r.want == Want::Hash { PAUSE_HASH } else { PAUSE });
-                            f
+                        };
+                        let name = crate::paths::base_name(&r.path).to_owned();
+                        let done = Checked {
+                            base: r.base,
+                            class: r.class,
+                            state: fact.state,
+                            name,
+                            path: r.path,
+                            digest: fact.digest,
+                            shadows_system: fact.shadows_system,
+                            sha256: fact.sha256,
+                            hash_only: r.want == Want::Hash,
+                        };
+                        if res.send(done).is_err() {
+                            return;
                         }
-                    };
-                    let name = crate::paths::base_name(&r.path).to_owned();
-                    let done = Checked {
-                        base: r.base,
-                        class: r.class,
-                        state: fact.state,
-                        name,
-                        path: r.path,
-                        digest: fact.digest,
-                        shadows_system: fact.shadows_system,
-                        sha256: fact.sha256,
-                        hash_only: r.want == Want::Hash,
-                    };
-                    if res.send(done).is_err() {
-                        return;
                     }
-                }
-            })?;
+                })?;
             Ok(Self { tx, rx })
         }
 
         fn send(&self, r: Request) -> bool {
-            !matches!(self.tx.try_send(r), Err(TrySendError::Full(_) | TrySendError::Disconnected(_)))
+            !matches!(
+                self.tx.try_send(r),
+                Err(TrySendError::Full(_) | TrySendError::Disconnected(_))
+            )
         }
 
         /// Queues a file; `false` when the queue is full (ask again on a later pass).
         pub fn submit(&self, base: u64, class: ModulePathClass, path: String) -> bool {
-            self.send(Request { base, class, path, system_copy: None, want: Want::Signature })
+            self.send(Request {
+                base,
+                class,
+                path,
+                system_copy: None,
+                want: Want::Signature,
+            })
         }
 
         /// A module of the game: as [`submit`](Self::submit), and also the file's SHA-256
         /// and whether the file stands in for the system library at `system_copy`.
-        pub fn submit_named(&self, base: u64, class: ModulePathClass, path: String, system_copy: Option<String>) -> bool {
-            self.send(Request { base, class, path, system_copy, want: Want::SignatureAndHash })
+        pub fn submit_named(
+            &self,
+            base: u64,
+            class: ModulePathClass,
+            path: String,
+            system_copy: Option<String>,
+        ) -> bool {
+            self.send(Request {
+                base,
+                class,
+                path,
+                system_copy,
+                want: Want::SignatureAndHash,
+            })
         }
 
         /// A module of the game under the Windows directory: its SHA-256 and nothing else.
         pub fn submit_hash(&self, base: u64, path: String) -> bool {
-            self.send(Request { base, class: ModulePathClass::Other, path, system_copy: None, want: Want::Hash })
+            self.send(Request {
+                base,
+                class: ModulePathClass::Other,
+                path,
+                system_copy: None,
+                want: Want::Hash,
+            })
         }
 
         /// A finished check, if any. Never blocks.
@@ -294,7 +382,11 @@ mod tests {
         assert_eq!(state_of(0x800B_0109u32 as i32), ModuleSignature::Untrusted);
         assert_eq!(state_of(0x800B_0111u32 as i32), ModuleSignature::Untrusted);
         assert_eq!(state_of(0x800B_0101u32 as i32), ModuleSignature::Expired);
-        assert_eq!(state_of(0x8007_0002u32 as i32), ModuleSignature::Error, "file not found is an error, not 'unsigned'");
+        assert_eq!(
+            state_of(0x8007_0002u32 as i32),
+            ModuleSignature::Error,
+            "file not found is an error, not 'unsigned'"
+        );
     }
 
     #[test]

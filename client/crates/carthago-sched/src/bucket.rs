@@ -14,7 +14,12 @@ pub struct TokenBucket {
 impl TokenBucket {
     /// `rate` is CPU-ns granted per wall-ns (0.01 = 1% of one core).
     pub fn new(rate: f64, capacity_ns: f64, now_ns: u64) -> Self {
-        Self { rate, capacity: capacity_ns, tokens: capacity_ns, last_ns: now_ns }
+        Self {
+            rate,
+            capacity: capacity_ns,
+            tokens: capacity_ns,
+            last_ns: now_ns,
+        }
     }
 
     pub fn refill(&mut self, now_ns: u64) {

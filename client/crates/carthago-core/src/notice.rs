@@ -52,12 +52,23 @@ impl Notice {
         if n.server_key_id != carthago_crypto::key_id(key) {
             return Err(NoticeError::KeyId);
         }
-        let sig = ed25519_dalek::Signature::from_slice(&n.server_sig).map_err(|_| NoticeError::Signature)?;
-        key.verify(&carthago_crypto::notice_sig_input(&n.body), &sig).map_err(|_| NoticeError::Signature)?;
-        let body = pb::EnforcementNoticeBody::decode(n.body.as_slice()).map_err(|_| NoticeError::Encoding)?;
+        let sig = ed25519_dalek::Signature::from_slice(&n.server_sig)
+            .map_err(|_| NoticeError::Signature)?;
+        key.verify(&carthago_crypto::notice_sig_input(&n.body), &sig)
+            .map_err(|_| NoticeError::Signature)?;
+        let body = pb::EnforcementNoticeBody::decode(n.body.as_slice())
+            .map_err(|_| NoticeError::Encoding)?;
         Ok(Notice {
-            notice_id: body.notice_id.as_slice().try_into().map_err(|_| NoticeError::Encoding)?,
-            session_id: body.session_id.as_slice().try_into().map_err(|_| NoticeError::Encoding)?,
+            notice_id: body
+                .notice_id
+                .as_slice()
+                .try_into()
+                .map_err(|_| NoticeError::Encoding)?,
+            session_id: body
+                .session_id
+                .as_slice()
+                .try_into()
+                .map_err(|_| NoticeError::Encoding)?,
             tenant_id: body.tenant_id,
             player_id_hash: body.player_id_hash,
             issued_at_ms: body.issued_at_ms,
@@ -69,11 +80,18 @@ impl Notice {
 
     /// Verifies a notice that was passed on as bytes ([`Notice::signed`]).
     pub fn from_signed(key: &VerifyingKey, signed: &[u8]) -> Result<Notice, NoticeError> {
-        Self::verify(key, &pb::EnforcementNotice::decode(signed).map_err(|_| NoticeError::Encoding)?)
+        Self::verify(
+            key,
+            &pb::EnforcementNotice::decode(signed).map_err(|_| NoticeError::Encoding)?,
+        )
     }
 
     /// As [`Notice::verify`], and the notice must be about `session_id`.
-    pub fn verify_for_session(key: &VerifyingKey, n: &pb::EnforcementNotice, session_id: &[u8]) -> Result<Notice, NoticeError> {
+    pub fn verify_for_session(
+        key: &VerifyingKey,
+        n: &pb::EnforcementNotice,
+        session_id: &[u8],
+    ) -> Result<Notice, NoticeError> {
         let notice = Self::verify(key, n)?;
         if notice.session_id != session_id {
             return Err(NoticeError::Session);
@@ -135,7 +153,10 @@ mod tests {
     use serde_json::Value;
 
     fn vectors() -> Value {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../proto/testvectors/notice.json");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../proto/testvectors/notice.json"
+        );
         serde_json::from_str(&std::fs::read_to_string(path).expect("notice.json")).unwrap()
     }
 
@@ -153,7 +174,8 @@ mod tests {
         let key = key(&v);
         for c in v["valid"].as_array().unwrap() {
             let signed = hx(&c["notice_bytes"]);
-            let n = Notice::from_signed(&key, &signed).unwrap_or_else(|e| panic!("{}: {e}", c["name"]));
+            let n =
+                Notice::from_signed(&key, &signed).unwrap_or_else(|e| panic!("{}: {e}", c["name"]));
             assert_eq!(n.notice_id.to_vec(), hx(&c["notice_id"]));
             assert_eq!(n.session_id.to_vec(), hx(&c["session_id"]));
             assert_eq!(n.tenant_id, c["tenant_id"].as_str().unwrap());
@@ -161,7 +183,10 @@ mod tests {
             assert_eq!(n.issued_at_ms, c["issued_at_ms"].as_u64().unwrap());
             assert_eq!(n.category as u64, c["category"].as_u64().unwrap());
             assert_eq!(n.severity as u64, c["severity"].as_u64().unwrap());
-            assert_eq!(n.signed, signed, "a notice is passed on as the bytes that arrived");
+            assert_eq!(
+                n.signed, signed,
+                "a notice is passed on as the bytes that arrived"
+            );
 
             // The body this client would encode from the same fields is the body Go signed.
             let body = pb::EnforcementNoticeBody {
@@ -175,14 +200,32 @@ mod tests {
             };
             assert_eq!(body.encode_to_vec(), hx(&c["body_bytes"]));
         }
-        let names: Vec<&str> = v["valid"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["test_notice", "aim_assistance_high", "game_integrity_critical"]);
+        let names: Vec<&str> = v["valid"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "test_notice",
+                "aim_assistance_high",
+                "game_integrity_critical"
+            ]
+        );
         let first = Notice::from_signed(&key, &hx(&v["valid"][0]["notice_bytes"])).unwrap();
         assert!(first.is_test());
-        assert_eq!((first.category_name(), first.severity_name()), ("test", "notice"));
+        assert_eq!(
+            (first.category_name(), first.severity_name()),
+            ("test", "notice")
+        );
         let aim = Notice::from_signed(&key, &hx(&v["valid"][1]["notice_bytes"])).unwrap();
         assert!(!aim.is_test());
-        assert_eq!((aim.category_name(), aim.severity_name()), ("aim_assistance", "high"));
+        assert_eq!(
+            (aim.category_name(), aim.severity_name()),
+            ("aim_assistance", "high")
+        );
     }
 
     #[test]
@@ -195,14 +238,21 @@ mod tests {
             let r = Notice::from_signed(&key, &hx(&c["notice_bytes"]));
             assert!(r.is_err(), "{} was accepted: {r:?}", c["name"]);
         }
-        assert_eq!(Notice::from_signed(&key, b"\xff\xff"), Err(NoticeError::Encoding));
+        assert_eq!(
+            Notice::from_signed(&key, b"\xff\xff"),
+            Err(NoticeError::Encoding)
+        );
 
         // A valid notice about another session is not for this client.
-        let n = pb::EnforcementNotice::decode(hx(&v["valid"][1]["notice_bytes"]).as_slice()).unwrap();
+        let n =
+            pb::EnforcementNotice::decode(hx(&v["valid"][1]["notice_bytes"]).as_slice()).unwrap();
         let own = hx(&v["valid"][1]["session_id"]);
         assert!(Notice::verify_for_session(&key, &n, &own).is_ok());
         let mut other = own.clone();
         other[0] ^= 1;
-        assert_eq!(Notice::verify_for_session(&key, &n, &other), Err(NoticeError::Session));
+        assert_eq!(
+            Notice::verify_for_session(&key, &n, &other),
+            Err(NoticeError::Session)
+        );
     }
 }

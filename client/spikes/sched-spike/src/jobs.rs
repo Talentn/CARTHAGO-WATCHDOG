@@ -3,16 +3,21 @@
 use std::time::Duration;
 
 use carthago_sched::{clock, Ctx, Job, JobBudget, Step};
-use windows_sys::Wdk::System::Threading::{NtQueryInformationThread, ThreadQuerySetWin32StartAddress};
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationThread, ThreadQuerySetWin32StartAddress,
+};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, NTSTATUS};
-use windows_sys::Win32::System::Diagnostics::Debug::{IMAGE_NT_HEADERS64, IMAGE_SCN_MEM_EXECUTE, IMAGE_SECTION_HEADER};
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    IMAGE_NT_HEADERS64, IMAGE_SCN_MEM_EXECUTE, IMAGE_SECTION_HEADER,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows_sys::Win32::System::Memory::{
     VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, PAGE_EXECUTE, PAGE_EXECUTE_READ,
     PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS,
 };
 use windows_sys::Win32::System::ProcessStatus::{
-    K32EnumProcessModulesEx, K32GetMappedFileNameW, K32GetModuleInformation, LIST_MODULES_ALL, MODULEINFO,
+    K32EnumProcessModulesEx, K32GetMappedFileNameW, K32GetModuleInformation, LIST_MODULES_ALL,
+    MODULEINFO,
 };
 use windows_sys::Win32::System::SystemServices::IMAGE_DOS_HEADER;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, THREAD_QUERY_INFORMATION};
@@ -26,12 +31,25 @@ pub const F_TEXT_MODIFIED: u32 = 5;
 #[link(name = "ntdll", kind = "raw-dylib")]
 unsafe extern "system" {
     /// Per-process, resumable thread enumeration (unlike the system-wide Toolhelp snapshot).
-    fn NtGetNextThread(process: HANDLE, thread: HANDLE, access: u32, attributes: u32, flags: u32, new: *mut HANDLE) -> NTSTATUS;
+    fn NtGetNextThread(
+        process: HANDLE,
+        thread: HANDLE,
+        access: u32,
+        attributes: u32,
+        flags: u32,
+        new: *mut HANDLE,
+    ) -> NTSTATUS;
 }
 
 fn query(addr: usize) -> Option<MEMORY_BASIC_INFORMATION> {
     let mut m: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-    let n = unsafe { VirtualQuery(addr as *const _, &mut m, size_of::<MEMORY_BASIC_INFORMATION>()) };
+    let n = unsafe {
+        VirtualQuery(
+            addr as *const _,
+            &mut m,
+            size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
     (n != 0).then_some(m)
 }
 
@@ -44,7 +62,13 @@ fn enum_modules(out: &mut Vec<usize>) {
     loop {
         let mut needed = 0u32;
         let ok = unsafe {
-            K32EnumProcessModulesEx(GetCurrentProcess(), buf.as_mut_ptr(), (buf.len() * size_of::<HMODULE>()) as u32, &mut needed, LIST_MODULES_ALL)
+            K32EnumProcessModulesEx(
+                GetCurrentProcess(),
+                buf.as_mut_ptr(),
+                (buf.len() * size_of::<HMODULE>()) as u32,
+                &mut needed,
+                LIST_MODULES_ALL,
+            )
         };
         let n = needed as usize / size_of::<HMODULE>();
         if ok == 0 || n <= buf.len() {
@@ -64,7 +88,13 @@ fn file_part(s: &[u16]) -> &[u16] {
 }
 
 fn eq_ignore_case(a: &[u16], b: &[u16]) -> bool {
-    let low = |c: u16| if (b'A' as u16..=b'Z' as u16).contains(&c) { c + 32 } else { c };
+    let low = |c: u16| {
+        if (b'A' as u16..=b'Z' as u16).contains(&c) {
+            c + 32
+        } else {
+            c
+        }
+    };
     a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| low(x) == low(y))
 }
 
@@ -78,7 +108,12 @@ pub struct ModuleInventory {
 
 impl ModuleInventory {
     pub fn new() -> Self {
-        Self { mods: Vec::new(), idx: 0, path: Vec::new(), mapped: Vec::new() }
+        Self {
+            mods: Vec::new(),
+            idx: 0,
+            path: Vec::new(),
+            mapped: Vec::new(),
+        }
     }
 }
 
@@ -106,10 +141,20 @@ impl Job for ModuleInventory {
     }
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         for _ in 0..4 {
-            let Some(&h) = self.mods.get(self.idx) else { return Step::Done };
+            let Some(&h) = self.mods.get(self.idx) else {
+                return Step::Done;
+            };
             self.idx += 1;
             let mut mi: MODULEINFO = unsafe { std::mem::zeroed() };
-            if unsafe { K32GetModuleInformation(GetCurrentProcess(), h as HMODULE, &mut mi, size_of::<MODULEINFO>() as u32) } == 0 {
+            if unsafe {
+                K32GetModuleInformation(
+                    GetCurrentProcess(),
+                    h as HMODULE,
+                    &mut mi,
+                    size_of::<MODULEINFO>() as u32,
+                )
+            } == 0
+            {
                 continue;
             }
             let base = mi.lpBaseOfDll as usize;
@@ -117,11 +162,21 @@ impl Job for ModuleInventory {
                 ctx.report(F_MODULE_NOT_IMAGE, base as u64, 0);
                 continue;
             }
-            let n1 = unsafe { GetModuleFileNameW(h as HMODULE, self.path.as_mut_ptr(), self.path.len() as u32) } as usize;
-            let n2 = unsafe {
-                K32GetMappedFileNameW(GetCurrentProcess(), base as *const _, self.mapped.as_mut_ptr(), self.mapped.len() as u32)
+            let n1 = unsafe {
+                GetModuleFileNameW(h as HMODULE, self.path.as_mut_ptr(), self.path.len() as u32)
             } as usize;
-            if n1 > 0 && n2 > 0 && !eq_ignore_case(file_part(&self.path[..n1]), file_part(&self.mapped[..n2])) {
+            let n2 = unsafe {
+                K32GetMappedFileNameW(
+                    GetCurrentProcess(),
+                    base as *const _,
+                    self.mapped.as_mut_ptr(),
+                    self.mapped.len() as u32,
+                )
+            } as usize;
+            if n1 > 0
+                && n2 > 0
+                && !eq_ignore_case(file_part(&self.path[..n1]), file_part(&self.mapped[..n2]))
+            {
                 ctx.report(F_MODULE_NAME_MISMATCH, base as u64, 0);
             }
         }
@@ -159,7 +214,9 @@ impl Job for MemoryWalk {
     }
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         for _ in 0..64 {
-            let Some(m) = query(self.addr) else { return Step::Done };
+            let Some(m) = query(self.addr) else {
+                return Step::Done;
+            };
             if m.State == MEM_COMMIT && is_exec(m.Protect) && m.Type != MEM_IMAGE {
                 ctx.report(F_UNBACKED_EXEC, m.BaseAddress as u64, m.RegionSize as u64);
             }
@@ -216,7 +273,16 @@ impl Job for ThreadAudit {
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         for _ in 0..8 {
             let mut next: HANDLE = std::ptr::null_mut();
-            let st = unsafe { NtGetNextThread(GetCurrentProcess(), self.cur as HANDLE, THREAD_QUERY_INFORMATION, 0, 0, &mut next) };
+            let st = unsafe {
+                NtGetNextThread(
+                    GetCurrentProcess(),
+                    self.cur as HANDLE,
+                    THREAD_QUERY_INFORMATION,
+                    0,
+                    0,
+                    &mut next,
+                )
+            };
             self.close();
             if st < 0 {
                 return Step::Done;
@@ -224,7 +290,13 @@ impl Job for ThreadAudit {
             self.cur = next as usize;
             let mut start = 0usize;
             unsafe {
-                NtQueryInformationThread(next, ThreadQuerySetWin32StartAddress, &mut start as *mut _ as *mut _, size_of::<usize>() as u32, std::ptr::null_mut())
+                NtQueryInformationThread(
+                    next,
+                    ThreadQuerySetWin32StartAddress,
+                    &mut start as *mut _ as *mut _,
+                    size_of::<usize>() as u32,
+                    std::ptr::null_mut(),
+                )
             };
             if start != 0 && !matches!(query(start), Some(m) if m.Type == MEM_IMAGE) {
                 ctx.report(F_THREAD_START_UNBACKED, start as u64, 0);
@@ -286,11 +358,16 @@ impl TextHash {
                 if nt.Signature != 0x4550 {
                     continue;
                 }
-                let first = (nt as *const _ as usize + 24 + nt.FileHeader.SizeOfOptionalHeader as usize) as *const IMAGE_SECTION_HEADER;
+                let first =
+                    (nt as *const _ as usize + 24 + nt.FileHeader.SizeOfOptionalHeader as usize)
+                        as *const IMAGE_SECTION_HEADER;
                 for i in 0..nt.FileHeader.NumberOfSections as usize {
                     let s = &*first.add(i);
                     if s.Characteristics & IMAGE_SCN_MEM_EXECUTE != 0 && s.Misc.VirtualSize > 0 {
-                        self.ranges.push((base + s.VirtualAddress as usize, s.Misc.VirtualSize as usize));
+                        self.ranges.push((
+                            base + s.VirtualAddress as usize,
+                            s.Misc.VirtualSize as usize,
+                        ));
                     }
                 }
             }
@@ -337,7 +414,8 @@ impl Job for TextHash {
             _ => false,
         };
         if readable {
-            let h = *blake3::hash(unsafe { std::slice::from_raw_parts(addr as *const u8, n) }).as_bytes();
+            let h = *blake3::hash(unsafe { std::slice::from_raw_parts(addr as *const u8, n) })
+                .as_bytes();
             if self.have_baseline {
                 if self.baseline.get(self.chunk_idx).is_some_and(|b| *b != h) {
                     ctx.report(F_TEXT_MODIFIED, addr as u64, n as u64);

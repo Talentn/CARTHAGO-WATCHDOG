@@ -1,7 +1,10 @@
 use std::error::Error;
 use std::path::PathBuf;
 
-const FILES: [&str; 2] = ["carthago/v1/handshake.proto", "carthago/v1/gameserver.proto"];
+const FILES: [&str; 2] = [
+    "carthago/v1/handshake.proto",
+    "carthago/v1/gameserver.proto",
+];
 
 fn main() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("../../../proto");

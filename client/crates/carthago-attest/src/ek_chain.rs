@@ -21,7 +21,11 @@ pub type IndexCerts = Vec<(u32, Result<Vec<Vec<u8>>>)>;
 /// Reads every EK chain index, with a per-index outcome. Only listing the indices can fail
 /// as a whole.
 pub(crate) fn read(ch: Channel, nv_buffer_max: Option<u32>) -> Result<IndexCerts> {
-    let chunk = nv_buffer_max.and_then(|n| u16::try_from(n).ok()).filter(|&n| n > 0).unwrap_or(DEFAULT_CHUNK).min(1024);
+    let chunk = nv_buffer_max
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(DEFAULT_CHUNK)
+        .min(1024);
     Ok(tpm2::handles(ch, FIRST_INDEX, LAST_INDEX)?
         .into_iter()
         .map(|index| {
@@ -43,9 +47,17 @@ pub fn split_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
             if rest.iter().all(|&b| b == tag) && (tag == 0x00 || tag == 0xFF) {
                 break;
             }
-            return Err(Error::Parse(format!("EK chain NV data: unexpected byte 0x{tag:02X} at offset {}", data.len() - rest.len())));
+            return Err(Error::Parse(format!(
+                "EK chain NV data: unexpected byte 0x{tag:02X} at offset {}",
+                data.len() - rest.len()
+            )));
         }
-        let len = der_len(rest).ok_or_else(|| Error::Parse(format!("EK chain NV data: bad DER length at offset {}", data.len() - rest.len())))?;
+        let len = der_len(rest).ok_or_else(|| {
+            Error::Parse(format!(
+                "EK chain NV data: bad DER length at offset {}",
+                data.len() - rest.len()
+            ))
+        })?;
         out.push(rest[..len].to_vec());
         rest = &rest[len..];
     }
@@ -60,7 +72,10 @@ fn der_len(b: &[u8]) -> Option<usize> {
         0x81..=0x84 => {
             let k = (first & 0x7F) as usize;
             let bytes = b.get(2..2 + k)?;
-            (2 + k, bytes.iter().fold(0usize, |acc, &x| (acc << 8) | x as usize))
+            (
+                2 + k,
+                bytes.iter().fold(0usize, |acc, &x| (acc << 8) | x as usize),
+            )
         }
         _ => return None,
     };
@@ -82,11 +97,17 @@ mod tests {
     fn splits_concatenated_certificates_and_ignores_fill() {
         let (a, b) = (der(300), der(5));
         let mut data = [a.clone(), b.clone()].concat();
-        assert_eq!(split_certificates(&data).unwrap(), vec![a.clone(), b.clone()]);
+        assert_eq!(
+            split_certificates(&data).unwrap(),
+            vec![a.clone(), b.clone()]
+        );
         data.extend([0xFF; 40]);
         assert_eq!(split_certificates(&data).unwrap(), vec![a.clone(), b]);
         let short = [vec![0x30, 0x03, 1, 2, 3], vec![0; 8]].concat();
-        assert_eq!(split_certificates(&short).unwrap(), vec![vec![0x30, 0x03, 1, 2, 3]]);
+        assert_eq!(
+            split_certificates(&short).unwrap(),
+            vec![vec![0x30, 0x03, 1, 2, 3]]
+        );
         assert!(split_certificates(&[]).unwrap().is_empty());
         assert!(split_certificates(&[0xFF; 16]).unwrap().is_empty());
     }

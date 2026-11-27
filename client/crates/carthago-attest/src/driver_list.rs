@@ -11,7 +11,10 @@
 
 use std::ffi::c_void;
 
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_DEVICE_NOT_CONNECTED, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_NOT_SUPPORTED};
+use windows_sys::Win32::Foundation::{
+    GetLastError, ERROR_DEVICE_NOT_CONNECTED, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA,
+    ERROR_NOT_SUPPORTED,
+};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
 /// The largest package passed on. Windows records at most 384 drivers, which is some tens
@@ -80,7 +83,13 @@ impl DriverList {
     }
 }
 
-type GetReport = unsafe extern "system" fn(nonce: *const u8, version: u16, reports: u64, buffer: *mut c_void, size: *mut u32) -> i32;
+type GetReport = unsafe extern "system" fn(
+    nonce: *const u8,
+    version: u16,
+    reports: u64,
+    buffer: *mut c_void,
+    size: *mut u32,
+) -> i32;
 
 fn resolve() -> Option<GetReport> {
     for dll in [c"kernelbase.dll", c"kernel32.dll"] {
@@ -89,8 +98,12 @@ fn resolve() -> Option<GetReport> {
         if module.is_null() {
             continue;
         }
-        if let Some(f) = unsafe { GetProcAddress(module, c"GetRuntimeAttestationReport".as_ptr().cast()) } {
-            return Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, GetReport>(f) });
+        if let Some(f) =
+            unsafe { GetProcAddress(module, c"GetRuntimeAttestationReport".as_ptr().cast()) }
+        {
+            return Some(unsafe {
+                std::mem::transmute::<unsafe extern "system" fn() -> isize, GetReport>(f)
+            });
         }
     }
     None
@@ -142,7 +155,11 @@ fn fetch(mut call: impl FnMut(*mut c_void, *mut u32) -> u32) -> DriverList {
             0 => {
                 buf.truncate(package_len(&buf, size as usize));
                 // "Success" with nothing in the buffer is no list.
-                return if buf.is_empty() { DriverList::Failed(0) } else { DriverList::Package(buf) };
+                return if buf.is_empty() {
+                    DriverList::Failed(0)
+                } else {
+                    DriverList::Package(buf)
+                };
             }
             e if more(e) => cap = (size as usize).max(cap * 2) + 4096,
             e => return refused(e),
@@ -179,7 +196,10 @@ pub fn summary(pkg: &[u8]) -> Option<Summary> {
     for _ in 0..reports {
         let (kind, size) = (le16(pkg, at)?, le32(pkg, at + 4)?);
         if kind == 0 {
-            return Some(Summary { drivers: le16(pkg, at + 8)? as u16, overflowed: le16(pkg, at + 10)? & 1 != 0 });
+            return Some(Summary {
+                drivers: le16(pkg, at + 8)? as u16,
+                overflowed: le16(pkg, at + 10)? & 1 != 0,
+            });
         }
         if size < 8 {
             return None;
@@ -220,22 +240,43 @@ mod tests {
     #[test]
     fn summary_reads_a_published_header() {
         let header: [u8; 40] = [
-            0x50, 0x52, 0x54, 0x52, 0x01, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x51, 0x4d, 0, 0, 0x0e, 0x80, 0x44, 0x00, 0, 0, 0x01, 0x00, 0x00, 0x01, 0, 0, 0xc5, 0x4b, 0, 0,
-            0, 0, 0, 0,
+            0x50, 0x52, 0x54, 0x52, 0x01, 0x00, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x51, 0x4d,
+            0, 0, 0x0e, 0x80, 0x44, 0x00, 0, 0, 0x01, 0x00, 0x00, 0x01, 0, 0, 0xc5, 0x4b, 0, 0, 0,
+            0, 0, 0,
         ];
         let mut p = vec![0u8; 19793];
         p[..40].copy_from_slice(&header);
         let report = 72 + 68 + 256;
         p[report..report + 12].copy_from_slice(&[0, 0, 0, 0, 0xc5, 0x4b, 0, 0, 0xb6, 0, 0, 0]);
-        assert_eq!(summary(&p), Some(Summary { drivers: 182, overflowed: false }));
+        assert_eq!(
+            summary(&p),
+            Some(Summary {
+                drivers: 182,
+                overflowed: false
+            })
+        );
         assert_eq!(package_len(&p, 20000), 19793);
-        assert!(DriverList::Package(p).describe().contains("182 kernel drivers"));
+        assert!(DriverList::Package(p)
+            .describe()
+            .contains("182 kernel drivers"));
     }
 
     #[test]
     fn summary_counts_and_refuses_what_is_not_a_package() {
-        assert_eq!(summary(&package(3, 1)), Some(Summary { drivers: 3, overflowed: true }));
-        assert_eq!(summary(&package(0, 0)), Some(Summary { drivers: 0, overflowed: false }));
+        assert_eq!(
+            summary(&package(3, 1)),
+            Some(Summary {
+                drivers: 3,
+                overflowed: true
+            })
+        );
+        assert_eq!(
+            summary(&package(0, 0)),
+            Some(Summary {
+                drivers: 0,
+                overflowed: false
+            })
+        );
         assert!(!DriverList::Package(package(0, 0)).supported());
         assert!(DriverList::Package(package(2, 0)).supported());
         assert_eq!(summary(b"not a package"), None);
@@ -268,7 +309,9 @@ mod tests {
         // A build whose size query succeeds.
         let got = fetch(|buffer, size| {
             if !buffer.is_null() {
-                unsafe { std::ptr::copy_nonoverlapping(pkg.as_ptr(), buffer.cast::<u8>(), pkg.len()) };
+                unsafe {
+                    std::ptr::copy_nonoverlapping(pkg.as_ptr(), buffer.cast::<u8>(), pkg.len())
+                };
             }
             unsafe { *size = pkg.len() as u32 };
             0
@@ -276,7 +319,10 @@ mod tests {
         assert_eq!(got, DriverList::Package(pkg));
 
         assert_eq!(fetch(|_, _| ERROR_NOT_SUPPORTED), DriverList::HvciOff(50));
-        assert_eq!(fetch(|_, _| ERROR_DEVICE_NOT_CONNECTED), DriverList::VbsOff(1167));
+        assert_eq!(
+            fetch(|_, _| ERROR_DEVICE_NOT_CONNECTED),
+            DriverList::VbsOff(1167)
+        );
         assert_eq!(fetch(|_, _| 87), DriverList::Failed(87));
         // Windows keeps asking for more than any list needs.
         let endless = fetch(|_, size| {
@@ -293,7 +339,13 @@ mod tests {
         );
         // Refused on the second call.
         let mut first = true;
-        let refused_later = fetch(|_, _| if std::mem::take(&mut first) { ERROR_INSUFFICIENT_BUFFER } else { ERROR_NOT_SUPPORTED });
+        let refused_later = fetch(|_, _| {
+            if std::mem::take(&mut first) {
+                ERROR_INSUFFICIENT_BUFFER
+            } else {
+                ERROR_NOT_SUPPORTED
+            }
+        });
         assert_eq!(refused_later, DriverList::HvciOff(50));
     }
 
@@ -306,6 +358,13 @@ mod tests {
             assert_eq!(got, DriverList::NoInterface);
             assert!(got.describe().contains("no signed driver list"));
         }
-        assert!(matches!(got, DriverList::NoInterface | DriverList::Package(_) | DriverList::HvciOff(_) | DriverList::VbsOff(_) | DriverList::Failed(_)));
+        assert!(matches!(
+            got,
+            DriverList::NoInterface
+                | DriverList::Package(_)
+                | DriverList::HvciOff(_)
+                | DriverList::VbsOff(_)
+                | DriverList::Failed(_)
+        ));
     }
 }

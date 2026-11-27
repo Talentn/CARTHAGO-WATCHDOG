@@ -9,15 +9,19 @@ use std::time::{Duration, Instant};
 use carthago_cs16_companion::AlertText;
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetMonitorInfoW, GetTextExtentPoint32W, GetTextFaceW, InvalidateRect, LineTo, MonitorFromPoint, MonitorFromWindow, MoveToEx, Polygon, SelectObject, SetBkMode,
-    SetTextCharacterExtra, SetTextColor, TextOutW, HDC, HFONT, MONITORINFO, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetMonitorInfoW,
+    GetTextExtentPoint32W, GetTextFaceW, InvalidateRect, LineTo, MonitorFromPoint,
+    MonitorFromWindow, MoveToEx, Polygon, SelectObject, SetBkMode, SetTextCharacterExtra,
+    SetTextColor, TextOutW, HDC, HFONT, MONITORINFO, PAINTSTRUCT, SRCCOPY,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect, GetMessageW, GetWindowThreadProcessId, IsWindowVisible, KillTimer, LoadCursorW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetProcessDPIAware, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, MSG, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClientRect,
+    GetMessageW, GetWindowThreadProcessId, IsWindowVisible, KillTimer, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SetForegroundWindow, SetProcessDPIAware, SetTimer,
+    SetWindowPos, ShowWindow, TranslateMessage, MSG, WNDCLASSW,
 };
 
 const WM_DESTROY: u32 = 0x0002;
@@ -102,7 +106,10 @@ pub fn windows_of(pid: u32) -> Vec<HWND> {
         }
         1
     }
-    let mut find = Find { pid, found: Vec::new() };
+    let mut find = Find {
+        pid,
+        found: Vec::new(),
+    };
     unsafe { EnumWindows(Some(each), &mut find as *mut Find as LPARAM) };
     find.found
 }
@@ -125,8 +132,15 @@ fn monitor_rect(game_pid: Option<u32>) -> RECT {
     };
     let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<MONITORINFO>() as u32;
-    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 || info.rcMonitor.right <= info.rcMonitor.left {
-        return RECT { left: 0, top: 0, right: 1280, bottom: 720 };
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0
+        || info.rcMonitor.right <= info.rcMonitor.left
+    {
+        return RECT {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        };
     }
     info.rcMonitor
 }
@@ -150,7 +164,13 @@ fn run(alert: Alert) -> bool {
     // Registering twice (a second alert) fails harmlessly; the class is already there.
     unsafe { RegisterClassW(&wc) };
     let r = monitor_rect(alert.game_pid);
-    SHOWN.with(|s| *s.borrow_mut() = Some(Shown { text: alert.text, since: Instant::now(), seconds: alert.seconds }));
+    SHOWN.with(|s| {
+        *s.borrow_mut() = Some(Shown {
+            text: alert.text,
+            since: Instant::now(),
+            seconds: alert.seconds,
+        })
+    });
     let title = wide("Carthago Watchdog");
     let hwnd = unsafe {
         CreateWindowExW(
@@ -174,7 +194,15 @@ fn run(alert: Alert) -> bool {
     }
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
-        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
         // Windows decides whether a background program may take the keyboard. If it may
         // not, the screen is still on top and closes on a click or by itself.
         SetForegroundWindow(hwnd);
@@ -193,7 +221,11 @@ fn run(alert: Alert) -> bool {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let (elapsed, seconds) = SHOWN.with(|s| s.borrow().as_ref().map_or((Duration::ZERO, 0), |s| (s.since.elapsed(), s.seconds)));
+    let (elapsed, seconds) = SHOWN.with(|s| {
+        s.borrow()
+            .as_ref()
+            .map_or((Duration::ZERO, 0), |s| (s.since.elapsed(), s.seconds))
+    });
     match msg {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
@@ -227,13 +259,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 // A full-screen game may put itself back on top; stay above it without
                 // taking the keyboard again.
                 unsafe {
-                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
             }
             0
         }
-        WM_KEYDOWN if matches!(wparam, VK_ESCAPE | VK_RETURN | VK_SPACE) && elapsed >= INPUT_GRACE => {
+        WM_KEYDOWN
+            if matches!(wparam, VK_ESCAPE | VK_RETURN | VK_SPACE) && elapsed >= INPUT_GRACE =>
+        {
             unsafe { DestroyWindow(hwnd) };
             0
         }
@@ -259,7 +301,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 /// A font of `face` if that face is installed.
 unsafe fn installed(dc: HDC, height: i32, weight: i32, face: &str) -> Option<HFONT> {
     let name = wide(face);
-    let f = unsafe { CreateFontW(-height, 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, 4, 0, name.as_ptr()) };
+    let f = unsafe {
+        CreateFontW(
+            -height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            4,
+            0,
+            name.as_ptr(),
+        )
+    };
     let old = unsafe { SelectObject(dc, f) };
     let mut got = [0u16; 64];
     let n = unsafe { GetTextFaceW(dc, got.len() as i32, got.as_mut_ptr()) }.max(1) as usize - 1;
@@ -280,7 +339,24 @@ unsafe fn font(dc: HDC, height: i32, weight: i32, faces: &[&str]) -> HFONT {
         }
     }
     let name = wide(faces.last().copied().unwrap_or("Arial"));
-    unsafe { CreateFontW(-height, 0, 0, 0, weight, 0, 0, 0, 0, 0, 0, 4, 0, name.as_ptr()) }
+    unsafe {
+        CreateFontW(
+            -height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            4,
+            0,
+            name.as_ptr(),
+        )
+    }
 }
 
 /// The title's face: tall, narrow and heavy. Where no such face is installed, a bold one
@@ -292,7 +368,24 @@ unsafe fn title_font(dc: HDC, height: i32) -> HFONT {
         }
     }
     let name = wide("Arial");
-    unsafe { CreateFontW(-height, height * 30 / 100, 0, 0, 700, 0, 0, 0, 0, 0, 0, 4, 0, name.as_ptr()) }
+    unsafe {
+        CreateFontW(
+            -height,
+            height * 30 / 100,
+            0,
+            0,
+            700,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            4,
+            0,
+            name.as_ptr(),
+        )
+    }
 }
 
 unsafe fn fill(dc: HDC, r: RECT, color: COLORREF) {
@@ -310,7 +403,15 @@ unsafe fn width_of(dc: HDC, text: &[u16]) -> i32 {
 }
 
 /// One centred line; returns its width.
-unsafe fn centred(dc: HDC, w: i32, y: i32, text: &str, f: HFONT, color: COLORREF, spacing: i32) -> i32 {
+unsafe fn centred(
+    dc: HDC,
+    w: i32,
+    y: i32,
+    text: &str,
+    f: HFONT,
+    color: COLORREF,
+    spacing: i32,
+) -> i32 {
     let t: Vec<u16> = text.encode_utf16().collect();
     unsafe {
         let old = SelectObject(dc, f);
@@ -335,9 +436,18 @@ unsafe fn stripes(dc: HDC, w: i32, top: i32, height: i32) {
         while x < w + step {
             let p = [
                 POINT { x, y: top + height },
-                POINT { x: x + height, y: top },
-                POINT { x: x + height + step / 2, y: top },
-                POINT { x: x + step / 2, y: top + height },
+                POINT {
+                    x: x + height,
+                    y: top,
+                },
+                POINT {
+                    x: x + height + step / 2,
+                    y: top,
+                },
+                POINT {
+                    x: x + step / 2,
+                    y: top + height,
+                },
             ];
             Polygon(dc, p.as_ptr(), 4);
             x += step;
@@ -353,11 +463,26 @@ unsafe fn stripes(dc: HDC, w: i32, top: i32, height: i32) {
 unsafe fn shield(dc: HDC, x: i32, y: i32, size: i32, color: COLORREF, inner: COLORREF) {
     let shape = |cx: i32, cy: i32, s: i32| {
         [
-            POINT { x: cx - s / 2, y: cy - s / 2 },
-            POINT { x: cx + s / 2, y: cy - s / 2 },
-            POINT { x: cx + s / 2, y: cy + s / 10 },
-            POINT { x: cx, y: cy + s / 2 },
-            POINT { x: cx - s / 2, y: cy + s / 10 },
+            POINT {
+                x: cx - s / 2,
+                y: cy - s / 2,
+            },
+            POINT {
+                x: cx + s / 2,
+                y: cy - s / 2,
+            },
+            POINT {
+                x: cx + s / 2,
+                y: cy + s / 10,
+            },
+            POINT {
+                x: cx,
+                y: cy + s / 2,
+            },
+            POINT {
+                x: cx - s / 2,
+                y: cy + s / 10,
+            },
         ]
     };
     unsafe {
@@ -384,7 +509,16 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, shown: &Shown) {
             let d = ((i * 2 - bands + 1).abs() as f32) / bands as f32;
             let k = 1.0 - 0.55 * d * d;
             let c = rgb((196.0 * k) as u8, (14.0 * k) as u8, (30.0 * k) as u8);
-            fill(dc, RECT { left: 0, top: h * i / bands, right: w, bottom: h * (i + 1) / bands }, c);
+            fill(
+                dc,
+                RECT {
+                    left: 0,
+                    top: h * i / bands,
+                    right: w,
+                    bottom: h * (i + 1) / bands,
+                },
+                c,
+            );
         }
         let band = (h / 22).max(12);
         stripes(dc, w, 0, band);
@@ -408,10 +542,20 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, shown: &Shown) {
             title_f = title_font(dc, title_h);
         }
         let caps = font(dc, unit * 3, 700, &["Bahnschrift", "Segoe UI", "Arial"]);
-        let sub = font(dc, unit * 5, 700, &["Bahnschrift Condensed", "Bahnschrift", "Segoe UI", "Arial"]);
+        let sub = font(
+            dc,
+            unit * 5,
+            700,
+            &["Bahnschrift Condensed", "Bahnschrift", "Segoe UI", "Arial"],
+        );
         let body = font(dc, unit * 3, 400, &["Segoe UI", "Arial"]);
         let small = font(dc, unit * 2, 400, &["Segoe UI", "Arial"]);
-        let mono = font(dc, unit * 5 / 2, 400, &["Consolas", "Lucida Console", "Courier New"]);
+        let mono = font(
+            dc,
+            unit * 5 / 2,
+            400,
+            &["Consolas", "Lucida Console", "Courier New"],
+        );
 
         let mut y = band + unit * 3;
         if let Some(tag) = &t.tag {
@@ -421,12 +565,29 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, shown: &Shown) {
             let tw = width_of(dc, &text);
             SetTextCharacterExtra(dc, 0);
             SelectObject(dc, old);
-            fill(dc, RECT { left: (w - tw) / 2 - unit * 3, top: y, right: (w + tw) / 2 + unit * 3, bottom: y + unit * 5 }, YELLOW);
+            fill(
+                dc,
+                RECT {
+                    left: (w - tw) / 2 - unit * 3,
+                    top: y,
+                    right: (w + tw) / 2 + unit * 3,
+                    bottom: y + unit * 5,
+                },
+                YELLOW,
+            );
             centred(dc, w, y + unit, tag, caps, BLACK, unit / 3);
         }
 
         // The block from the product name to the details, centred on the screen.
-        let block = unit * 4 + unit * 3 + title_h + unit * 3 + unit * 5 + unit * 5 + unit * 4 + unit * 4 + unit * 3 * t.details.len() as i32;
+        let block = unit * 4
+            + unit * 3
+            + title_h
+            + unit * 3
+            + unit * 5
+            + unit * 5
+            + unit * 4
+            + unit * 4
+            + unit * 3 * t.details.len() as i32;
         y = ((h - block) / 2).max(y + unit * 8);
 
         let brand: Vec<u16> = t.brand.encode_utf16().collect();
@@ -441,7 +602,13 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, shown: &Shown) {
         let old = SelectObject(dc, caps);
         SetTextColor(dc, WHITE);
         SetTextCharacterExtra(dc, unit);
-        TextOutW(dc, left + mark + unit * 2, y, brand.as_ptr(), brand.len() as i32);
+        TextOutW(
+            dc,
+            left + mark + unit * 2,
+            y,
+            brand.as_ptr(),
+            brand.len() as i32,
+        );
         SetTextCharacterExtra(dc, 0);
         SelectObject(dc, old);
         y += unit * 4 + unit * 3;
@@ -464,26 +631,60 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, shown: &Shown) {
         y += unit * 4 + unit * 3;
         // Two columns, centred as one block: labels right-aligned, values left-aligned.
         let old = SelectObject(dc, mono);
-        let cells: Vec<(Vec<u16>, Vec<u16>)> = t.details.iter().map(|(l, v)| (l.encode_utf16().collect(), v.encode_utf16().collect())).collect();
-        let label_w = cells.iter().map(|(l, _)| width_of(dc, l)).max().unwrap_or(0);
-        let value_w = cells.iter().map(|(_, v)| width_of(dc, v)).max().unwrap_or(0);
+        let cells: Vec<(Vec<u16>, Vec<u16>)> = t
+            .details
+            .iter()
+            .map(|(l, v)| (l.encode_utf16().collect(), v.encode_utf16().collect()))
+            .collect();
+        let label_w = cells
+            .iter()
+            .map(|(l, _)| width_of(dc, l))
+            .max()
+            .unwrap_or(0);
+        let value_w = cells
+            .iter()
+            .map(|(_, v)| width_of(dc, v))
+            .max()
+            .unwrap_or(0);
         let gap = unit * 2;
         let x0 = (w - label_w - gap - value_w) / 2;
         for (label, value) in &cells {
             SetTextColor(dc, PALE);
-            TextOutW(dc, x0 + label_w - width_of(dc, label), y, label.as_ptr(), label.len() as i32);
+            TextOutW(
+                dc,
+                x0 + label_w - width_of(dc, label),
+                y,
+                label.as_ptr(),
+                label.len() as i32,
+            );
             SetTextColor(dc, WHITE);
-            TextOutW(dc, x0 + label_w + gap, y, value.as_ptr(), value.len() as i32);
+            TextOutW(
+                dc,
+                x0 + label_w + gap,
+                y,
+                value.as_ptr(),
+                value.len() as i32,
+            );
             y += unit * 3;
         }
         SelectObject(dc, old);
 
         let closing = match shown.seconds {
             0 => String::new(),
-            s => format!("  Closes by itself in {} s.", (s as u64).saturating_sub(shown.since.elapsed().as_secs()).max(1)),
+            s => format!(
+                "  Closes by itself in {} s.",
+                (s as u64)
+                    .saturating_sub(shown.since.elapsed().as_secs())
+                    .max(1)
+            ),
         };
         let footer = wide(&format!("{}{closing}", t.footer));
-        let mut fr = RECT { left: w / 8, top: h - band - unit * 7, right: w - w / 8, bottom: h - band - unit };
+        let mut fr = RECT {
+            left: w / 8,
+            top: h - band - unit * 7,
+            right: w - w / 8,
+            bottom: h - band - unit,
+        };
         let old = SelectObject(dc, small);
         SetTextColor(dc, PALE);
         DrawTextW(dc, footer.as_ptr(), -1, &mut fr, DT_CENTER | DT_WORDBREAK);

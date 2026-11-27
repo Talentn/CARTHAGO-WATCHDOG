@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use carthago_proto::v1::{FindingCode, UnbackedFlags};
 use carthago_sched::{Ctx, Job, JobBudget, Step};
-use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE};
+use windows_sys::Win32::System::Memory::{
+    MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE,
+};
 
 use crate::seen::{fnv1a, Seen};
 use crate::win;
@@ -24,7 +26,13 @@ pub struct MemoryWalk {
 
 impl MemoryWalk {
     pub fn new() -> Self {
-        Self { addr: 0, loader: Vec::new(), pending: None, rechecks: 0, seen: Seen::new(512) }
+        Self {
+            addr: 0,
+            loader: Vec::new(),
+            pending: None,
+            rechecks: 0,
+            seen: Seen::new(512),
+        }
     }
 
     fn header_flags(base: usize) -> u64 {
@@ -43,14 +51,19 @@ impl MemoryWalk {
         let lfanew = u32::from_le_bytes(dos[0x3c..0x40].try_into().unwrap()) as usize;
         let mut sig = [0u8; 4];
         // Wiped-MZ manual maps often keep the NT signature.
-        if (0x40..0x1000).contains(&lfanew) && win::read_self(base + lfanew, &mut sig) && &sig == b"PE\0\0" {
+        if (0x40..0x1000).contains(&lfanew)
+            && win::read_self(base + lfanew, &mut sig)
+            && &sig == b"PE\0\0"
+        {
             f |= UnbackedFlags::PeSignature as u64;
         }
         f
     }
 
     fn flush_pending(&mut self, ctx: &Ctx<'_>) {
-        let Some((base, size, exec)) = self.pending.take() else { return };
+        let Some((base, size, exec)) = self.pending.take() else {
+            return;
+        };
         if !exec || !self.seen.first(fnv1a(&[b"img", &base.to_le_bytes()])) {
             return;
         }
@@ -64,7 +77,12 @@ impl MemoryWalk {
                 return;
             }
         }
-        ctx.report_detail(FindingCode::ImageNotInLoader as u32, base as u64, size as u64, &win::mapped_file_base_name(base));
+        ctx.report_detail(
+            FindingCode::ImageNotInLoader as u32,
+            base as u64,
+            size as u64,
+            &win::mapped_file_base_name(base),
+        );
     }
 
     fn region(&mut self, m: &MEMORY_BASIC_INFORMATION, ctx: &Ctx<'_>) {
@@ -80,7 +98,8 @@ impl MemoryWalk {
             if let Some(p) = self.pending.as_mut() {
                 p.1 += m.RegionSize;
                 p.2 |= exec;
-            } else if m.BaseAddress as usize == alloc && self.loader.binary_search(&alloc).is_err() {
+            } else if m.BaseAddress as usize == alloc && self.loader.binary_search(&alloc).is_err()
+            {
                 self.pending = Some((alloc, m.RegionSize, exec));
             }
             return;
@@ -98,7 +117,11 @@ impl MemoryWalk {
                 f |= UnbackedFlags::Writable as u64;
             }
             let size = (m.RegionSize as u64) & ((1 << 48) - 1);
-            ctx.report(FindingCode::UnbackedExec as u32, base as u64, size | f << 48);
+            ctx.report(
+                FindingCode::UnbackedExec as u32,
+                base as u64,
+                size | f << 48,
+            );
         }
     }
 }

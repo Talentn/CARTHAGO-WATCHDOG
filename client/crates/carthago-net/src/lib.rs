@@ -16,7 +16,10 @@ use std::time::Duration;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{CertificateError, ClientConfig, ClientConnection, DigitallySignedStruct, OtherError, SignatureScheme, StreamOwned};
+use rustls::{
+    CertificateError, ClientConfig, ClientConnection, DigitallySignedStruct, OtherError,
+    SignatureScheme, StreamOwned,
+};
 use sha2::{Digest, Sha256};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::WebSocketConfig;
@@ -52,7 +55,8 @@ pub fn parse_pins(s: &str) -> Result<Vec<Pin>, String> {
         .filter(|p| !p.is_empty())
         .map(|p| {
             let b = hex::decode(p).map_err(|e| format!("pin {p:?}: {e}"))?;
-            <Pin>::try_from(b.as_slice()).map_err(|_| format!("pin {p:?}: want 32 bytes (SHA-256 of the SPKI)"))
+            <Pin>::try_from(b.as_slice())
+                .map_err(|_| format!("pin {p:?}: want 32 bytes (SHA-256 of the SPKI)"))
         })
         .collect()
 }
@@ -138,35 +142,65 @@ impl ServerCertVerifier for PinVerifier {
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let got = spki_pin(end_entity).map_err(|_| rustls::Error::InvalidCertificate(CertificateError::BadEncoding))?;
+        let got = spki_pin(end_entity)
+            .map_err(|_| rustls::Error::InvalidCertificate(CertificateError::BadEncoding))?;
         // Pins are public values, so a plain comparison leaks nothing worth protecting.
         if self.pins.contains(&got) {
             Ok(ServerCertVerified::assertion())
         } else {
-            Err(rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(Arc::new(PinMismatch(hex::encode(got)))))))
+            Err(rustls::Error::InvalidCertificate(CertificateError::Other(
+                OtherError(Arc::new(PinMismatch(hex::encode(got)))),
+            )))
         }
     }
 
-    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
-    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider.signature_verification_algorithms.supported_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 
 /// A TLS 1.3-only client configuration that accepts exactly the pinned server keys.
 pub fn pinned_config(pins: &[Pin]) -> Result<Arc<ClientConfig>, NetError> {
     if pins.is_empty() {
-        return Err(NetError::Policy("wss:// requires at least one pinned gateway key"));
+        return Err(NetError::Policy(
+            "wss:// requires at least one pinned gateway key",
+        ));
     }
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let verifier = Arc::new(PinVerifier { pins: pins.to_vec(), provider: provider.clone() });
+    let verifier = Arc::new(PinVerifier {
+        pins: pins.to_vec(),
+        provider: provider.clone(),
+    });
     let cfg = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| NetError::Tls(e.to_string()))?
@@ -177,7 +211,9 @@ pub fn pinned_config(pins: &[Pin]) -> Result<Arc<ClientConfig>, NetError> {
 }
 
 fn map_tls_err(e: io::Error) -> NetError {
-    if let Some(rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(inner)))) = e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>()) {
+    if let Some(rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(inner)))) =
+        e.get_ref().and_then(|i| i.downcast_ref::<rustls::Error>())
+    {
         if let Some(PinMismatch(got)) = inner.downcast_ref::<PinMismatch>() {
             return NetError::PinMismatch { got: got.clone() };
         }
@@ -186,7 +222,11 @@ fn map_tls_err(e: io::Error) -> NetError {
 }
 
 fn is_loopback(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost") || host.trim_matches(|c| c == '[' || c == ']').parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_matches(|c| c == '[' || c == ']')
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The addresses a plaintext connection may go to. "localhost" is only a name: a hosts file
@@ -197,7 +237,11 @@ fn plaintext_targets(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
 
 /// Opens a WebSocket to the gateway. `wss://` performs a pinned TLS 1.3 handshake before
 /// any HTTP is sent; `ws://` is refused unless the host is loopback.
-pub fn connect<R: IntoClientRequest>(request: R, pins: &[Pin], connect_timeout: Duration) -> Result<WebSocket<Stream>, NetError> {
+pub fn connect<R: IntoClientRequest>(
+    request: R,
+    pins: &[Pin],
+    connect_timeout: Duration,
+) -> Result<WebSocket<Stream>, NetError> {
     connect_observed(request, pins, connect_timeout, &|_| {})
 }
 
@@ -210,19 +254,38 @@ pub fn connect_observed<R: IntoClientRequest>(
     connect_timeout: Duration,
     on_tcp: &dyn Fn(&TcpStream),
 ) -> Result<WebSocket<Stream>, NetError> {
-    let req = request.into_client_request().map_err(|e| NetError::Url(e.to_string()))?;
+    let req = request
+        .into_client_request()
+        .map_err(|e| NetError::Url(e.to_string()))?;
     let uri = req.uri().clone();
-    let host = uri.host().ok_or_else(|| NetError::Url("URL has no host".into()))?.to_owned();
+    let host = uri
+        .host()
+        .ok_or_else(|| NetError::Url("URL has no host".into()))?
+        .to_owned();
     let tls = match uri.scheme_str() {
         Some("wss") => true,
         Some("ws") if is_loopback(&host) => false,
-        Some("ws") => return Err(NetError::Policy("ws:// is allowed on loopback only; use wss:// with a pinned gateway key")),
+        Some("ws") => {
+            return Err(NetError::Policy(
+                "ws:// is allowed on loopback only; use wss:// with a pinned gateway key",
+            ))
+        }
         _ => return Err(NetError::Url(format!("unsupported scheme in {uri}"))),
     };
-    let config = if tls { Some(pinned_config(pins)?) } else { None };
+    let config = if tls {
+        Some(pinned_config(pins)?)
+    } else {
+        None
+    };
     let port = uri.port_u16().unwrap_or(if tls { 443 } else { 80 });
     let bare = host.trim_matches(|c| c == '[' || c == ']').to_owned();
-    let mut addrs: Vec<_> = (bare.as_str(), port).to_socket_addrs().map_err(|err| NetError::Connect { addr: format!("{bare}:{port}"), err })?.collect();
+    let mut addrs: Vec<_> = (bare.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|err| NetError::Connect {
+            addr: format!("{bare}:{port}"),
+            err,
+        })?
+        .collect();
     if !tls {
         addrs = plaintext_targets(addrs);
         if addrs.is_empty() {
@@ -237,10 +300,16 @@ pub fn connect_observed<R: IntoClientRequest>(
                 tcp = Some(s);
                 break;
             }
-            Err(err) => last = Some(NetError::Connect { addr: addr.to_string(), err }),
+            Err(err) => {
+                last = Some(NetError::Connect {
+                    addr: addr.to_string(),
+                    err,
+                })
+            }
         }
     }
-    let mut tcp = tcp.ok_or_else(|| last.unwrap_or_else(|| NetError::Url(format!("{bare} did not resolve"))))?;
+    let mut tcp = tcp
+        .ok_or_else(|| last.unwrap_or_else(|| NetError::Url(format!("{bare} did not resolve"))))?;
     tcp.set_nodelay(true).ok();
     tcp.set_read_timeout(Some(Duration::from_secs(30))).ok();
     tcp.set_write_timeout(Some(Duration::from_secs(30))).ok();
@@ -250,15 +319,19 @@ pub fn connect_observed<R: IntoClientRequest>(
         None => Stream::Plain(tcp),
         Some(cfg) => {
             let name = ServerName::try_from(bare).map_err(|e| NetError::Url(e.to_string()))?;
-            let mut conn = ClientConnection::new(cfg, name).map_err(|e| NetError::Tls(e.to_string()))?;
+            let mut conn =
+                ClientConnection::new(cfg, name).map_err(|e| NetError::Tls(e.to_string()))?;
             while conn.is_handshaking() {
                 conn.complete_io(&mut tcp).map_err(map_tls_err)?;
             }
             Stream::Tls(Box::new(StreamOwned::new(conn, tcp)))
         }
     };
-    let limits = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-    let (ws, _) = tungstenite::client::client_with_config(req, stream, Some(limits)).map_err(|e| NetError::WebSocket(e.to_string()))?;
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE));
+    let (ws, _) = tungstenite::client::client_with_config(req, stream, Some(limits))
+        .map_err(|e| NetError::WebSocket(e.to_string()))?;
     Ok(ws)
 }
 

@@ -45,14 +45,16 @@ fn mitigation_profile(flags: u32) -> carthago_core::MitigationProfile {
 }
 
 pub type CarthagoLogFn = unsafe extern "C" fn(level: i32, msg: *const c_char, user: *mut c_void);
-pub type CarthagoSessionCb = unsafe extern "C" fn(result: i32, trust_level: u32, attest_flags: u64, user: *mut c_void);
+pub type CarthagoSessionCb =
+    unsafe extern "C" fn(result: i32, trust_level: u32, attest_flags: u64, user: *mut c_void);
 pub type CarthagoKickCb = unsafe extern "C" fn(reason: *const c_char, user: *mut c_void);
 pub type CarthagoNoticeCb = unsafe extern "C" fn(notice: *const CarthagoNotice, user: *mut c_void);
 
 pub const CARTHAGO_NOTICE_TEST: u32 = carthago_core::notice::CATEGORY_TEST;
 pub const CARTHAGO_NOTICE_GAME_INTEGRITY: u32 = carthago_core::notice::CATEGORY_GAME_INTEGRITY;
 pub const CARTHAGO_NOTICE_DEBUGGER: u32 = carthago_core::notice::CATEGORY_DEBUGGER;
-pub const CARTHAGO_NOTICE_TIME_MANIPULATION: u32 = carthago_core::notice::CATEGORY_TIME_MANIPULATION;
+pub const CARTHAGO_NOTICE_TIME_MANIPULATION: u32 =
+    carthago_core::notice::CATEGORY_TIME_MANIPULATION;
 pub const CARTHAGO_NOTICE_AIM_ASSISTANCE: u32 = carthago_core::notice::CATEGORY_AIM_ASSISTANCE;
 pub const CARTHAGO_NOTICE_VISIBILITY: u32 = carthago_core::notice::CATEGORY_VISIBILITY;
 
@@ -206,12 +208,21 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
         let pins_hex = if cfg.tls_pins_hex.is_null() {
             String::new()
         } else {
-            let Some(p) = (unsafe { str_arg(cfg.tls_pins_hex, MAX_PINS) }) else { return CARTHAGO_ERR_INVALID_ARG };
+            let Some(p) = (unsafe { str_arg(cfg.tls_pins_hex, MAX_PINS) }) else {
+                return CARTHAGO_ERR_INVALID_ARG;
+            };
             p
         };
-        let Ok(tls_pins) = carthago_net::parse_pins(&pins_hex) else { return CARTHAGO_ERR_INVALID_ARG };
+        let Ok(tls_pins) = carthago_net::parse_pins(&pins_hex) else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
         let (Some(tenant_id), Some(build_id), Some(gateway_url), Some(key_hex)) = (unsafe {
-            (str_arg(cfg.tenant_id, MAX_ID), str_arg(cfg.build_id, MAX_ID), str_arg(cfg.gateway_url, MAX_URL), str_arg(cfg.server_identity_key_hex, MAX_ID))
+            (
+                str_arg(cfg.tenant_id, MAX_ID),
+                str_arg(cfg.build_id, MAX_ID),
+                str_arg(cfg.gateway_url, MAX_URL),
+                str_arg(cfg.server_identity_key_hex, MAX_ID),
+            )
         }) else {
             return CARTHAGO_ERR_INVALID_ARG;
         };
@@ -265,10 +276,18 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
 /// # Safety
 /// `player_id_hash` must be a NUL-terminated string (the studio's HMAC of the platform id).
 #[no_mangle]
-pub unsafe extern "C" fn carthago_begin_session(player_id_hash: *const c_char, on_ready: Option<CarthagoSessionCb>, user: *mut c_void) -> i32 {
+pub unsafe extern "C" fn carthago_begin_session(
+    player_id_hash: *const c_char,
+    on_ready: Option<CarthagoSessionCb>,
+    user: *mut c_void,
+) -> i32 {
     guard(CARTHAGO_ERR_INTERNAL, || {
-        let Some(player) = (unsafe { str_arg(player_id_hash, MAX_ID) }).filter(|p| is_id(p)) else { return CARTHAGO_ERR_INVALID_ARG };
-        let Some(rt) = runtime() else { return CARTHAGO_ERR_NOT_INITIALIZED };
+        let Some(player) = (unsafe { str_arg(player_id_hash, MAX_ID) }).filter(|p| is_id(p)) else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
+        let Some(rt) = runtime() else {
+            return CARTHAGO_ERR_NOT_INITIALIZED;
+        };
         let user = UserPtr(user);
         let ok = rt.begin_session(
             player,
@@ -279,7 +298,18 @@ pub unsafe extern "C" fn carthago_begin_session(player_id_hash: *const c_char, o
                         Ok(s) => unsafe { cb(CARTHAGO_OK, s.trust_level, s.attest_flags, user.0) },
                         Err(_) => {
                             let banned = runtime().is_some_and(|rt| rt.ban().is_some());
-                            unsafe { cb(if banned { CARTHAGO_ERR_BANNED } else { CARTHAGO_ERR_SESSION_FAILED }, 0, 0, user.0) }
+                            unsafe {
+                                cb(
+                                    if banned {
+                                        CARTHAGO_ERR_BANNED
+                                    } else {
+                                        CARTHAGO_ERR_SESSION_FAILED
+                                    },
+                                    0,
+                                    0,
+                                    user.0,
+                                )
+                            }
                         }
                     }
                 }
@@ -301,9 +331,15 @@ pub unsafe extern "C" fn carthago_begin_session(player_id_hash: *const c_char, o
 #[no_mangle]
 pub unsafe extern "C" fn carthago_get_session_token(buf: *mut c_char, len: *mut usize) -> i32 {
     guard(CARTHAGO_ERR_INTERNAL, || {
-        let Some(len) = (unsafe { len.as_mut() }) else { return CARTHAGO_ERR_INVALID_ARG };
-        let Some(rt) = runtime() else { return CARTHAGO_ERR_NOT_INITIALIZED };
-        let Some(tok) = rt.token() else { return CARTHAGO_ERR_NO_SESSION };
+        let Some(len) = (unsafe { len.as_mut() }) else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
+        let Some(rt) = runtime() else {
+            return CARTHAGO_ERR_NOT_INITIALIZED;
+        };
+        let Some(tok) = rt.token() else {
+            return CARTHAGO_ERR_NO_SESSION;
+        };
         let need = tok.len() + 1;
         if buf.is_null() || *len < need {
             *len = need;
@@ -329,14 +365,27 @@ pub unsafe extern "C" fn carthago_get_session_token(buf: *mut c_char, len: *mut 
 /// `len` must be valid; `reference` must have room for `*len` bytes (or be null to query
 /// the size). `signed`, if not null, must have room for `*signed_len` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn carthago_get_ban(reference: *mut c_char, len: *mut usize, signed: *mut u8, signed_len: *mut usize) -> i32 {
+pub unsafe extern "C" fn carthago_get_ban(
+    reference: *mut c_char,
+    len: *mut usize,
+    signed: *mut u8,
+    signed_len: *mut usize,
+) -> i32 {
     guard(CARTHAGO_ERR_INTERNAL, || {
-        let Some(len) = (unsafe { len.as_mut() }) else { return CARTHAGO_ERR_INVALID_ARG };
-        let Some(rt) = runtime() else { return CARTHAGO_ERR_NOT_INITIALIZED };
-        let Some(ban) = rt.ban() else { return CARTHAGO_ERR_NOT_BANNED };
+        let Some(len) = (unsafe { len.as_mut() }) else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
+        let Some(rt) = runtime() else {
+            return CARTHAGO_ERR_NOT_INITIALIZED;
+        };
+        let Some(ban) = rt.ban() else {
+            return CARTHAGO_ERR_NOT_BANNED;
+        };
         let need = ban.reference.len() + 1;
         let signed_len = unsafe { signed_len.as_mut() };
-        let signed_short = signed_len.as_ref().is_some_and(|l| signed.is_null() || **l < ban.signed.len());
+        let signed_short = signed_len
+            .as_ref()
+            .is_some_and(|l| signed.is_null() || **l < ban.signed.len());
         if reference.is_null() || *len < need || signed_short {
             *len = need;
             if let Some(l) = signed_len {
@@ -345,7 +394,11 @@ pub unsafe extern "C" fn carthago_get_ban(reference: *mut c_char, len: *mut usiz
             return CARTHAGO_ERR_BUFFER_TOO_SMALL;
         }
         unsafe {
-            std::ptr::copy_nonoverlapping(ban.reference.as_ptr(), reference.cast::<u8>(), ban.reference.len());
+            std::ptr::copy_nonoverlapping(
+                ban.reference.as_ptr(),
+                reference.cast::<u8>(),
+                ban.reference.len(),
+            );
             *reference.add(ban.reference.len()) = 0;
         }
         *len = ban.reference.len();
@@ -411,7 +464,9 @@ pub unsafe extern "C" fn carthago_get_status(out: *mut CarthagoStatus) -> i32 {
         if (unsafe { out.cast::<u32>().read_unaligned() } as usize) < size_of::<CarthagoStatus>() {
             return CARTHAGO_ERR_ABI_MISMATCH;
         }
-        let Some(rt) = runtime() else { return CARTHAGO_ERR_NOT_INITIALIZED };
+        let Some(rt) = runtime() else {
+            return CARTHAGO_ERR_NOT_INITIALIZED;
+        };
         let s = rt.status();
         let status = CarthagoStatus {
             struct_size: size_of::<CarthagoStatus>() as u32,
@@ -477,15 +532,25 @@ pub extern "C" fn carthago_set_notice_callback(cb: Option<CarthagoNoticeCb>, use
 /// `out` must point to a `CarthagoNotice` with `struct_size` set. `signed`, if not null,
 /// must have room for `*signed_len` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn carthago_poll_notice(out: *mut CarthagoNotice, signed: *mut u8, signed_len: *mut usize) -> i32 {
+pub unsafe extern "C" fn carthago_poll_notice(
+    out: *mut CarthagoNotice,
+    signed: *mut u8,
+    signed_len: *mut usize,
+) -> i32 {
     guard(CARTHAGO_ERR_INTERNAL, || {
-        let Some(out) = (unsafe { out.as_mut() }) else { return CARTHAGO_ERR_INVALID_ARG };
+        let Some(out) = (unsafe { out.as_mut() }) else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
         if (out.struct_size as usize) < size_of::<CarthagoNotice>() {
             return CARTHAGO_ERR_ABI_MISMATCH;
         }
-        let Some(rt) = runtime() else { return CARTHAGO_ERR_NOT_INITIALIZED };
+        let Some(rt) = runtime() else {
+            return CARTHAGO_ERR_NOT_INITIALIZED;
+        };
         let mut held = HELD_NOTICE.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(n) = held.take().or_else(|| rt.poll_notice()) else { return CARTHAGO_ERR_NO_NOTICE };
+        let Some(n) = held.take().or_else(|| rt.poll_notice()) else {
+            return CARTHAGO_ERR_NO_NOTICE;
+        };
         if let Some(len) = unsafe { signed_len.as_mut() } {
             if signed.is_null() || *len < n.signed.len() {
                 *len = n.signed.len();
@@ -559,7 +624,14 @@ mod tests {
             ],
             [1, 2, 3, 4, 5, 6]
         );
-        assert_eq!([CARTHAGO_NOTICE_SEVERITY_NOTICE, CARTHAGO_NOTICE_SEVERITY_HIGH, CARTHAGO_NOTICE_SEVERITY_CRITICAL], [1, 2, 3]);
+        assert_eq!(
+            [
+                CARTHAGO_NOTICE_SEVERITY_NOTICE,
+                CARTHAGO_NOTICE_SEVERITY_HIGH,
+                CARTHAGO_NOTICE_SEVERITY_CRITICAL
+            ],
+            [1, 2, 3]
+        );
         let n = carthago_core::Notice {
             notice_id: [7; 16],
             session_id: [9; 16],
@@ -571,7 +643,10 @@ mod tests {
             signed: vec![1, 2, 3],
         };
         let c = c_notice(&n);
-        assert_eq!((c.struct_size, c.category, c.severity, c.issued_at_ms), (56, 5, 2, 1_794_225_800_000));
+        assert_eq!(
+            (c.struct_size, c.category, c.severity, c.issued_at_ms),
+            (56, 5, 2, 1_794_225_800_000)
+        );
         assert_eq!((c.notice_id, c.session_id), ([7; 16], [9; 16]));
     }
 
@@ -595,22 +670,56 @@ mod tests {
             assert_eq!(carthago_init(&c), CARTHAGO_ERR_INVALID_ARG);
 
             let mut len = 0usize;
-            assert_eq!(carthago_get_session_token(std::ptr::null_mut(), &mut len), CARTHAGO_ERR_NOT_INITIALIZED);
-            assert_eq!(carthago_begin_session(c"p".as_ptr(), None, std::ptr::null_mut()), CARTHAGO_ERR_NOT_INITIALIZED);
+            assert_eq!(
+                carthago_get_session_token(std::ptr::null_mut(), &mut len),
+                CARTHAGO_ERR_NOT_INITIALIZED
+            );
+            assert_eq!(
+                carthago_begin_session(c"p".as_ptr(), None, std::ptr::null_mut()),
+                CARTHAGO_ERR_NOT_INITIALIZED
+            );
             carthago_tick();
             carthago_shutdown();
 
             assert_eq!(carthago_init(&cfg(good_key)), CARTHAGO_OK);
-            assert_eq!(carthago_init(&cfg(good_key)), CARTHAGO_ERR_ALREADY_INITIALIZED);
-            assert_eq!(carthago_get_session_token(std::ptr::null_mut(), &mut len), CARTHAGO_ERR_NO_SESSION);
-            assert_eq!(carthago_begin_session(c"".as_ptr(), None, std::ptr::null_mut()), CARTHAGO_ERR_INVALID_ARG);
-            let mut notice = CarthagoNotice { struct_size: size_of::<CarthagoNotice>() as u32, ..Default::default() };
-            assert_eq!(carthago_poll_notice(&mut notice, std::ptr::null_mut(), std::ptr::null_mut()), CARTHAGO_ERR_NO_NOTICE);
-            assert_eq!(carthago_poll_notice(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), CARTHAGO_ERR_INVALID_ARG);
+            assert_eq!(
+                carthago_init(&cfg(good_key)),
+                CARTHAGO_ERR_ALREADY_INITIALIZED
+            );
+            assert_eq!(
+                carthago_get_session_token(std::ptr::null_mut(), &mut len),
+                CARTHAGO_ERR_NO_SESSION
+            );
+            assert_eq!(
+                carthago_begin_session(c"".as_ptr(), None, std::ptr::null_mut()),
+                CARTHAGO_ERR_INVALID_ARG
+            );
+            let mut notice = CarthagoNotice {
+                struct_size: size_of::<CarthagoNotice>() as u32,
+                ..Default::default()
+            };
+            assert_eq!(
+                carthago_poll_notice(&mut notice, std::ptr::null_mut(), std::ptr::null_mut()),
+                CARTHAGO_ERR_NO_NOTICE
+            );
+            assert_eq!(
+                carthago_poll_notice(
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut()
+                ),
+                CARTHAGO_ERR_INVALID_ARG
+            );
             notice.struct_size = 8;
-            assert_eq!(carthago_poll_notice(&mut notice, std::ptr::null_mut(), std::ptr::null_mut()), CARTHAGO_ERR_ABI_MISMATCH);
+            assert_eq!(
+                carthago_poll_notice(&mut notice, std::ptr::null_mut(), std::ptr::null_mut()),
+                CARTHAGO_ERR_ABI_MISMATCH
+            );
             carthago_set_notice_callback(None, std::ptr::null_mut());
-            let mut st = CarthagoStatus { struct_size: size_of::<CarthagoStatus>() as u32, ..Default::default() };
+            let mut st = CarthagoStatus {
+                struct_size: size_of::<CarthagoStatus>() as u32,
+                ..Default::default()
+            };
             assert_eq!(carthago_get_status(&mut st), CARTHAGO_OK);
             st.struct_size = 4;
             assert_eq!(carthago_get_status(&mut st), CARTHAGO_ERR_ABI_MISMATCH);
@@ -618,7 +727,10 @@ mod tests {
                 carthago_tick();
             }
             carthago_shutdown();
-            assert_eq!(carthago_get_session_token(std::ptr::null_mut(), &mut len), CARTHAGO_ERR_NOT_INITIALIZED);
+            assert_eq!(
+                carthago_get_session_token(std::ptr::null_mut(), &mut len),
+                CARTHAGO_ERR_NOT_INITIALIZED
+            );
 
             // A caller built against the header without tls_pins_hex is still accepted;
             // the garbage past its struct_size is never read.
@@ -628,9 +740,15 @@ mod tests {
             assert_eq!(carthago_init(&c), CARTHAGO_OK);
             carthago_shutdown();
             // The same caller's struct really is shorter: only its own bytes are read.
-            let old = std::slice::from_raw_parts((&raw const c).cast::<u8>(), CARTHAGO_CONFIG_MIN_SIZE).to_vec();
+            let old =
+                std::slice::from_raw_parts((&raw const c).cast::<u8>(), CARTHAGO_CONFIG_MIN_SIZE)
+                    .to_vec();
             let copy = read_config(old.as_ptr().cast()).ok().unwrap();
-            assert!(copy.tls_pins_hex.is_null() && copy.tenant_id == c.tenant_id && copy.flags == c.flags);
+            assert!(
+                copy.tls_pins_hex.is_null()
+                    && copy.tenant_id == c.tenant_id
+                    && copy.flags == c.flags
+            );
 
             // Oversized or unprintable strings are refused before anything is started.
             let long = CString::new("a".repeat(MAX_ID + 1)).unwrap();
@@ -638,7 +756,11 @@ mod tests {
             for bad in [long.as_c_str(), c"line\nbreak", c""] {
                 let mut c = cfg(good_key);
                 c.tenant_id = bad.as_ptr();
-                assert_eq!(carthago_init(&c), CARTHAGO_ERR_INVALID_ARG, "tenant {bad:?}");
+                assert_eq!(
+                    carthago_init(&c),
+                    CARTHAGO_ERR_INVALID_ARG,
+                    "tenant {bad:?}"
+                );
             }
             let mut c = cfg(good_key);
             c.build_id = long.as_ptr();
@@ -651,7 +773,11 @@ mod tests {
             c.tenant_id = longest.as_ptr();
             assert_eq!(carthago_init(&c), CARTHAGO_OK);
             for bad in [long.as_c_str(), c"has space", c"\x01"] {
-                assert_eq!(carthago_begin_session(bad.as_ptr(), None, std::ptr::null_mut()), CARTHAGO_ERR_INVALID_ARG, "player {bad:?}");
+                assert_eq!(
+                    carthago_begin_session(bad.as_ptr(), None, std::ptr::null_mut()),
+                    CARTHAGO_ERR_INVALID_ARG,
+                    "player {bad:?}"
+                );
             }
             carthago_shutdown();
             assert_eq!(str_arg(c"abc".as_ptr(), 3).as_deref(), Some("abc"));
@@ -661,7 +787,10 @@ mod tests {
             // A status struct smaller than the current one is not written to.
             let mut small = [u32::MAX; 2];
             small[0] = 8;
-            assert_eq!(carthago_get_status(small.as_mut_ptr().cast()), CARTHAGO_ERR_ABI_MISMATCH);
+            assert_eq!(
+                carthago_get_status(small.as_mut_ptr().cast()),
+                CARTHAGO_ERR_ABI_MISMATCH
+            );
             assert_eq!(small, [8, u32::MAX]);
             let mut c = cfg(good_key);
             let pins = CString::new(format!("{},{}", "ab".repeat(32), "cd".repeat(32))).unwrap();

@@ -1,7 +1,7 @@
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, RawHandle};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -106,7 +106,13 @@ impl Scheduler {
         let (tx, rx) = sync_channel(cfg.findings_capacity);
         let tick_capacity = cfg.findings_capacity;
         let stats = SchedStats {
-            jobs: jobs.iter().map(|j| JobStats { name: j.name(), ..Default::default() }).collect(),
+            jobs: jobs
+                .iter()
+                .map(|j| JobStats {
+                    name: j.name(),
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         };
         let shared = Arc::new(Shared {
@@ -147,7 +153,9 @@ impl Scheduler {
                 self.frame_ema_ns = dt;
             } else {
                 if dt > self.frame_ema_ns * 1.5 && dt > self.frame_ema_ns + 2e6 {
-                    self.shared.hitch_until_ns.store(now + self.hitch_guard_ns, Relaxed);
+                    self.shared
+                        .hitch_until_ns
+                        .store(now + self.hitch_guard_ns, Relaxed);
                 }
                 self.frame_ema_ns += (dt - self.frame_ema_ns) / 32.0;
             }
@@ -187,7 +195,9 @@ impl Scheduler {
     pub fn requeue_findings(&mut self, rest: Vec<Finding>) {
         let room = self.findings.capacity() - self.findings.len();
         let keep = rest.len().min(room);
-        self.shared.dropped.fetch_add((rest.len() - keep) as u64, Relaxed);
+        self.shared
+            .dropped
+            .fetch_add((rest.len() - keep) as u64, Relaxed);
         self.findings.splice(0..0, rest.into_iter().take(keep));
     }
 
@@ -254,7 +264,11 @@ fn rand_below(state: &mut u64, n: u64) -> u64 {
     *state ^= *state << 13;
     *state ^= *state >> 7;
     *state ^= *state << 17;
-    if n == 0 { 0 } else { *state % n }
+    if n == 0 {
+        0
+    } else {
+        *state % n
+    }
 }
 
 /// ±20% jitter so scans don't line up with anything periodic in the game.
@@ -276,7 +290,11 @@ fn park_ns(ns: u64) {
 
 fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSender<Finding>) {
     let t0 = clock::now_ns();
-    sys::configure_worker(cfg.below_normal_priority, cfg.eco_qos, cfg.ideal_processor.or_else(sys::last_allowed_processor));
+    sys::configure_worker(
+        cfg.below_normal_priority,
+        cfg.eco_qos,
+        cfg.ideal_processor.or_else(sys::last_allowed_processor),
+    );
     if let Some(f) = cfg.worker_init {
         f();
     }
@@ -296,17 +314,27 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
 
     let mut rng = now | 1;
     let mut activity = Activity::from_u8(sh.activity.load(Relaxed));
-    let mut global = TokenBucket::new(cfg.cpu_fraction(activity), cfg.bucket_capacity.as_nanos() as f64, now);
+    let mut global = TokenBucket::new(
+        cfg.cpu_fraction(activity),
+        cfg.bucket_capacity.as_nanos() as f64,
+        now,
+    );
     let mut slots: Vec<Slot> = jobs
         .into_iter()
         .map(|job| {
             let budget = job.budget();
-            let first = budget.period(activity).map_or(0, |p| rand_below(&mut rng, p.min(Duration::from_secs(2)).as_nanos() as u64));
+            let first = budget.period(activity).map_or(0, |p| {
+                rand_below(&mut rng, p.min(Duration::from_secs(2)).as_nanos() as u64)
+            });
             Slot {
                 name: job.name(),
                 job,
                 budget,
-                bucket: TokenBucket::new(budget.share * cfg.cpu_fraction(activity), hard_cap_ns as f64, now),
+                bucket: TokenBucket::new(
+                    budget.share * cfg.cpu_fraction(activity),
+                    hard_cap_ns as f64,
+                    now,
+                ),
                 next_due_ns: now + first,
                 in_run: false,
                 run_cpu_ns: 0,
@@ -368,7 +396,9 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
             }
             let better = match pick {
                 None => true,
-                Some((_, prio, due)) => s.budget.priority > prio || (s.budget.priority == prio && s.next_due_ns < due),
+                Some((_, prio, due)) => {
+                    s.budget.priority > prio || (s.budget.priority == prio && s.next_due_ns < due)
+                }
             };
             if better {
                 pick = Some((i, s.budget.priority, s.next_due_ns));
@@ -391,11 +421,17 @@ fn worker_main(cfg: Config, jobs: Vec<Box<dyn Job>>, sh: Arc<Shared>, tx: SyncSe
 
         let s = &mut slots[i];
         s.throttle_noted = false;
-        let slice_budget_ns = (slice_target_ns as f64).min(global.tokens()).min(s.bucket.tokens()) as u64;
+        let slice_budget_ns = (slice_target_ns as f64)
+            .min(global.tokens())
+            .min(s.bucket.tokens()) as u64;
         let overrun_ns = overrun_threshold_ns(&s.budget, hard_cap_ns);
         let max_step_ns = s.budget.max_step.as_nanos() as u64;
         let max_run_ns = s.budget.max_cpu_per_run.as_nanos() as u64;
-        let ctx = Ctx { job: s.name, tx: &tx, dropped: &sh.dropped };
+        let ctx = Ctx {
+            job: s.name,
+            tx: &tx,
+            dropped: &sh.dropped,
+        };
 
         sh.slice_seq.fetch_add(1, Relaxed);
         let w0 = clock::now_ns();

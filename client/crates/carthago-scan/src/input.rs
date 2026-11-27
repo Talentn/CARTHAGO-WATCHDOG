@@ -15,11 +15,15 @@ use std::thread::JoinHandle;
 
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, SetThreadPriority,
+    THREAD_PRIORITY_ABOVE_NORMAL,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer, PeekMessageW, PostThreadMessageW, SetTimer,
-    SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, HC_ACTION, LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-    WH_MOUSE_LL, WM_QUIT, WM_TIMER,
+    CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, KillTimer,
+    PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
+    HHOOK, LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_MOUSE_LL,
+    WM_QUIT, WM_TIMER,
 };
 
 static EVENTS: AtomicU64 = AtomicU64::new(0);
@@ -112,7 +116,10 @@ fn run(tid_out: Arc<AtomicU32>) {
             unsafe { UnhookWindowsHookEx(hook) };
             hook = std::ptr::null_mut();
         }
-        THREAD_CPU_NS.store(carthago_sched::clock::cycles_to_ns(carthago_sched::clock::thread_cycles()), Relaxed);
+        THREAD_CPU_NS.store(
+            carthago_sched::clock::cycles_to_ns(carthago_sched::clock::thread_cycles()),
+            Relaxed,
+        );
     }
     if !hook.is_null() {
         unsafe { UnhookWindowsHookEx(hook) };
@@ -133,8 +140,15 @@ impl InputMonitor {
         }
         let tid = Arc::new(AtomicU32::new(0));
         let t = tid.clone();
-        match std::thread::Builder::new().name("carthago-input".into()).stack_size(64 * 1024).spawn(move || run(t)) {
-            Ok(thread) => Ok(Self { tid, thread: Some(thread) }),
+        match std::thread::Builder::new()
+            .name("carthago-input".into())
+            .stack_size(64 * 1024)
+            .spawn(move || run(t))
+        {
+            Ok(thread) => Ok(Self {
+                tid,
+                thread: Some(thread),
+            }),
             Err(e) => {
                 RUNNING.store(false, Relaxed);
                 Err(e)

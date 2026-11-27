@@ -84,11 +84,18 @@ fn pae(pieces: &[&[u8]]) -> Vec<u8> {
 
 pub fn sign_token(key: &SigningKey, claims: &Claims) -> String {
     let msg = serde_json::to_vec(claims).expect("claims serialize");
-    let footer = serde_json::to_vec(&Footer { kid: key_id(&key.verifying_key()) }).expect("footer serialize");
+    let footer = serde_json::to_vec(&Footer {
+        kid: key_id(&key.verifying_key()),
+    })
+    .expect("footer serialize");
     let sig = key.sign(&pae(&[HEADER.as_bytes(), &msg, &footer, b""]));
     let mut body = msg;
     body.extend_from_slice(&sig.to_bytes());
-    format!("{HEADER}{}.{}", URL_SAFE_NO_PAD.encode(body), URL_SAFE_NO_PAD.encode(footer))
+    format!(
+        "{HEADER}{}.{}",
+        URL_SAFE_NO_PAD.encode(body),
+        URL_SAFE_NO_PAD.encode(footer)
+    )
 }
 
 /// Trusted token keys, by key id. Game servers load these from the gateway's published
@@ -116,23 +123,42 @@ impl TokenKeys {
     }
 
     /// Checks format, key id, signature, `iat` and `exp` (with `leeway_secs` of clock skew).
-    pub fn verify(&self, token: &str, now_unix: i64, leeway_secs: i64) -> Result<Claims, TokenError> {
-        let rest = token.strip_prefix(HEADER).ok_or(TokenError::Malformed("not v4.public"))?;
-        let (payload, footer_b64) = rest.split_once('.').ok_or(TokenError::Malformed("want payload.footer"))?;
+    pub fn verify(
+        &self,
+        token: &str,
+        now_unix: i64,
+        leeway_secs: i64,
+    ) -> Result<Claims, TokenError> {
+        let rest = token
+            .strip_prefix(HEADER)
+            .ok_or(TokenError::Malformed("not v4.public"))?;
+        let (payload, footer_b64) = rest
+            .split_once('.')
+            .ok_or(TokenError::Malformed("want payload.footer"))?;
         if footer_b64.contains('.') {
             return Err(TokenError::Malformed("too many segments"));
         }
-        let body = URL_SAFE_NO_PAD.decode(payload).map_err(|_| TokenError::Malformed("payload base64url"))?;
-        let footer = URL_SAFE_NO_PAD.decode(footer_b64).map_err(|_| TokenError::Malformed("footer base64url"))?;
+        let body = URL_SAFE_NO_PAD
+            .decode(payload)
+            .map_err(|_| TokenError::Malformed("payload base64url"))?;
+        let footer = URL_SAFE_NO_PAD
+            .decode(footer_b64)
+            .map_err(|_| TokenError::Malformed("footer base64url"))?;
         if body.len() < 64 {
             return Err(TokenError::Malformed("payload shorter than a signature"));
         }
-        let f: Footer = serde_json::from_slice(&footer).map_err(|_| TokenError::Malformed("footer json"))?;
-        let key = self.0.get(&f.kid).ok_or_else(|| TokenError::UnknownKey(f.kid.clone()))?;
+        let f: Footer =
+            serde_json::from_slice(&footer).map_err(|_| TokenError::Malformed("footer json"))?;
+        let key = self
+            .0
+            .get(&f.kid)
+            .ok_or_else(|| TokenError::UnknownKey(f.kid.clone()))?;
         let (msg, sig) = body.split_at(body.len() - 64);
         let sig = Signature::from_bytes(sig.try_into().unwrap());
-        key.verify(&pae(&[HEADER.as_bytes(), msg, &footer, b""]), &sig).map_err(|_| TokenError::BadSignature)?;
-        let claims: Claims = serde_json::from_slice(msg).map_err(|_| TokenError::Malformed("claims json"))?;
+        key.verify(&pae(&[HEADER.as_bytes(), msg, &footer, b""]), &sig)
+            .map_err(|_| TokenError::BadSignature)?;
+        let claims: Claims =
+            serde_json::from_slice(msg).map_err(|_| TokenError::Malformed("claims json"))?;
         let exp = time::parse_rfc3339(&claims.exp).ok_or(TokenError::Malformed("exp"))?;
         let iat = time::parse_rfc3339(&claims.iat).ok_or(TokenError::Malformed("iat"))?;
         if now_unix >= exp + leeway_secs {

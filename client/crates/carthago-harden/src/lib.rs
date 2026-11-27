@@ -30,7 +30,12 @@ impl Profile {
         match self {
             Profile::Off => 0,
             Profile::Basic => NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES,
-            Profile::Strict => NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES | PREFER_SYSTEM32_IMAGES | EXTENSION_POINTS_DISABLED,
+            Profile::Strict => {
+                NO_REMOTE_IMAGES
+                    | NO_LOW_LABEL_IMAGES
+                    | PREFER_SYSTEM32_IMAGES
+                    | EXTENSION_POINTS_DISABLED
+            }
         }
     }
 }
@@ -43,7 +48,9 @@ pub struct Outcome {
 
 #[cfg(windows)]
 pub fn apply(profile: Profile) -> Outcome {
-    use windows_sys::Win32::System::Threading::{ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, SetProcessMitigationPolicy};
+    use windows_sys::Win32::System::Threading::{
+        ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, SetProcessMitigationPolicy,
+    };
 
     let want = profile.wanted();
     let mut out = Outcome::default();
@@ -52,7 +59,8 @@ pub fn apply(profile: Profile) -> Outcome {
             return;
         }
         // Every policy used here is a single 32-bit flags word.
-        let ok = unsafe { SetProcessMitigationPolicy(policy, (&flags as *const u32).cast(), 4) } != 0;
+        let ok =
+            unsafe { SetProcessMitigationPolicy(policy, (&flags as *const u32).cast(), 4) } != 0;
         if ok {
             out.applied |= bits;
         } else {
@@ -63,13 +71,20 @@ pub fn apply(profile: Profile) -> Outcome {
     // bit 1, PreferSystem32Images bit 2.
     let img = want & (NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES | PREFER_SYSTEM32_IMAGES);
     set(ProcessImageLoadPolicy, img as u32, img);
-    set(ProcessExtensionPointDisablePolicy, 1, want & EXTENSION_POINTS_DISABLED);
+    set(
+        ProcessExtensionPointDisablePolicy,
+        1,
+        want & EXTENSION_POINTS_DISABLED,
+    );
     out
 }
 
 #[cfg(not(windows))]
 pub fn apply(profile: Profile) -> Outcome {
-    Outcome { applied: 0, failed: profile.wanted() }
+    Outcome {
+        applied: 0,
+        failed: profile.wanted(),
+    }
 }
 
 #[cfg(test)]
@@ -80,7 +95,10 @@ mod tests {
     fn profiles_only_add_policies() {
         assert_eq!(Profile::Off.wanted(), 0);
         assert_eq!(Profile::Basic.wanted() & !Profile::Strict.wanted(), 0);
-        assert_eq!(Profile::Basic.wanted(), NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES);
+        assert_eq!(
+            Profile::Basic.wanted(),
+            NO_REMOTE_IMAGES | NO_LOW_LABEL_IMAGES
+        );
     }
 
     #[test]

@@ -7,8 +7,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use carthago_net::{Pin, Stream};
-use prost::Message as _;
 use carthago_proto::v1 as pb;
+use prost::Message as _;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::{Message as WsMessage, WebSocket};
 
@@ -16,8 +16,15 @@ use tungstenite::{Message as WsMessage, WebSocket};
 pub enum GsEvent {
     Connected,
     Disconnected(String),
-    WatchAck { session_id: String, known: bool },
-    Kick { session_id: String, reason: String, player_hash: String },
+    WatchAck {
+        session_id: String,
+        known: bool,
+    },
+    Kick {
+        session_id: String,
+        reason: String,
+        player_hash: String,
+    },
 }
 
 enum Cmd {
@@ -37,21 +44,39 @@ impl KickListener {
     pub fn start(url: &str, server_key: &str, tls_pins: &[Pin]) -> (Self, Receiver<GsEvent>) {
         let (url, key, pins) = (url.to_owned(), server_key.to_owned(), tls_pins.to_vec());
         Self::start_with(move |cmd_rx, ev_tx| {
-            std::thread::Builder::new().name("carthago-gs-kick".into()).spawn(move || run(&url, &key, &pins, cmd_rx, ev_tx))
+            std::thread::Builder::new()
+                .name("carthago-gs-kick".into())
+                .spawn(move || run(&url, &key, &pins, cmd_rx, ev_tx))
         })
     }
 
     /// A listener whose thread could not be started (the process is out of threads or
     /// memory) reports [`GsEvent::Disconnected`] once and stays disconnected; it does not
     /// take the game server down.
-    fn start_with(spawn: impl FnOnce(Receiver<Cmd>, Sender<GsEvent>) -> std::io::Result<JoinHandle<()>>) -> (Self, Receiver<GsEvent>) {
+    fn start_with(
+        spawn: impl FnOnce(Receiver<Cmd>, Sender<GsEvent>) -> std::io::Result<JoinHandle<()>>,
+    ) -> (Self, Receiver<GsEvent>) {
         let (cmd_tx, cmd_rx) = channel();
         let (ev_tx, ev_rx) = channel();
         match spawn(cmd_rx, ev_tx.clone()) {
-            Ok(thread) => (Self { cmd: Some(cmd_tx), thread: Some(thread) }, ev_rx),
+            Ok(thread) => (
+                Self {
+                    cmd: Some(cmd_tx),
+                    thread: Some(thread),
+                },
+                ev_rx,
+            ),
             Err(e) => {
-                let _ = ev_tx.send(GsEvent::Disconnected(format!("kick listener thread not started: {e}")));
-                (Self { cmd: None, thread: None }, ev_rx)
+                let _ = ev_tx.send(GsEvent::Disconnected(format!(
+                    "kick listener thread not started: {e}"
+                )));
+                (
+                    Self {
+                        cmd: None,
+                        thread: None,
+                    },
+                    ev_rx,
+                )
             }
         }
     }
@@ -80,14 +105,23 @@ impl Drop for KickListener {
 
 pub(crate) fn connect(url: &str, key: &str, pins: &[Pin]) -> Result<WebSocket<Stream>, String> {
     let mut req = url.into_client_request().map_err(|e| e.to_string())?;
-    req.headers_mut().insert("Authorization", format!("Bearer {key}").parse().map_err(|_| "bad server key")?);
+    req.headers_mut().insert(
+        "Authorization",
+        format!("Bearer {key}")
+            .parse()
+            .map_err(|_| "bad server key")?,
+    );
     let ws = carthago_net::connect(req, pins, Duration::from_secs(5)).map_err(|e| e.to_string())?;
-    ws.get_ref().set_read_timeout(Some(Duration::from_millis(50))).ok();
+    ws.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .ok();
     Ok(ws)
 }
 
 fn send(ws: &mut WebSocket<Stream>, body: pb::gs_client_msg::Body) -> tungstenite::Result<()> {
-    ws.send(WsMessage::Binary(pb::GsClientMsg { body: Some(body) }.encode_to_vec().into()))
+    ws.send(WsMessage::Binary(
+        pb::GsClientMsg { body: Some(body) }.encode_to_vec().into(),
+    ))
 }
 
 fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEvent>) {
@@ -118,16 +152,36 @@ fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEven
         };
         backoff = Duration::from_millis(250);
         let _ = ev.send(GsEvent::Connected);
-        let mut ok = watched.iter().all(|s| send(&mut ws, pb::gs_client_msg::Body::Watch(pb::WatchSession { session_id: s.clone() })).is_ok());
+        let mut ok = watched.iter().all(|s| {
+            send(
+                &mut ws,
+                pb::gs_client_msg::Body::Watch(pb::WatchSession {
+                    session_id: s.clone(),
+                }),
+            )
+            .is_ok()
+        });
         while ok {
             loop {
                 match cmd.try_recv() {
                     Ok(Cmd::Watch(s)) => {
-                        ok &= send(&mut ws, pb::gs_client_msg::Body::Watch(pb::WatchSession { session_id: s.clone() })).is_ok();
+                        ok &= send(
+                            &mut ws,
+                            pb::gs_client_msg::Body::Watch(pb::WatchSession {
+                                session_id: s.clone(),
+                            }),
+                        )
+                        .is_ok();
                         watched.insert(s);
                     }
                     Ok(Cmd::Unwatch(s)) => {
-                        ok &= send(&mut ws, pb::gs_client_msg::Body::Unwatch(pb::UnwatchSession { session_id: s.clone() })).is_ok();
+                        ok &= send(
+                            &mut ws,
+                            pb::gs_client_msg::Body::Unwatch(pb::UnwatchSession {
+                                session_id: s.clone(),
+                            }),
+                        )
+                        .is_ok();
                         watched.remove(&s);
                     }
                     Err(TryRecvError::Empty) => break,
@@ -139,19 +193,32 @@ fn run(url: &str, key: &str, pins: &[Pin], cmd: Receiver<Cmd>, ev: Sender<GsEven
                 }
             }
             match ws.read() {
-                Ok(WsMessage::Binary(b)) => match pb::GsServerMsg::decode(&b[..]).ok().and_then(|m| m.body) {
-                    Some(pb::gs_server_msg::Body::Kick(k)) => {
-                        watched.remove(&k.session_id);
-                        let _ = ev.send(GsEvent::Kick { session_id: k.session_id, reason: k.reason, player_hash: k.player_hash });
+                Ok(WsMessage::Binary(b)) => {
+                    match pb::GsServerMsg::decode(&b[..]).ok().and_then(|m| m.body) {
+                        Some(pb::gs_server_msg::Body::Kick(k)) => {
+                            watched.remove(&k.session_id);
+                            let _ = ev.send(GsEvent::Kick {
+                                session_id: k.session_id,
+                                reason: k.reason,
+                                player_hash: k.player_hash,
+                            });
+                        }
+                        Some(pb::gs_server_msg::Body::WatchAck(a)) => {
+                            let _ = ev.send(GsEvent::WatchAck {
+                                session_id: a.session_id,
+                                known: a.known,
+                            });
+                        }
+                        None => {}
                     }
-                    Some(pb::gs_server_msg::Body::WatchAck(a)) => {
-                        let _ = ev.send(GsEvent::WatchAck { session_id: a.session_id, known: a.known });
-                    }
-                    None => {}
-                },
+                }
                 Ok(WsMessage::Close(_)) => ok = false,
                 Ok(_) => {}
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(tungstenite::Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
                 Err(_) => ok = false,
             }
         }
@@ -165,7 +232,8 @@ mod tests {
 
     #[test]
     fn a_listener_without_a_thread_reports_it_and_stays_usable() {
-        let (listener, events) = KickListener::start_with(|_, _| Err(std::io::Error::other("no threads left")));
+        let (listener, events) =
+            KickListener::start_with(|_, _| Err(std::io::Error::other("no threads left")));
         match events.try_recv() {
             Ok(GsEvent::Disconnected(why)) => assert!(why.contains("no threads left"), "{why}"),
             other => panic!("expected a Disconnected event, got {other:?}"),

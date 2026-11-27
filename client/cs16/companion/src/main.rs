@@ -42,14 +42,16 @@ mod win {
 
     use carthago_core::{Config, MitigationProfile, Notice, Runtime, SessionReady, State};
     use carthago_cs16_companion::{
-        alert_text, banned_text, command_line, exit, never_the_game, parse_args, parse_keys, Game, Options, SessionFile, CODE_MODULES, ENGINE_MODULES, USAGE,
+        alert_text, banned_text, command_line, exit, never_the_game, parse_args, parse_keys, Game,
+        Options, SessionFile, CODE_MODULES, ENGINE_MODULES, USAGE,
     };
     use carthago_scan::external::{find_started_game, Target, TargetCell, Watch, WatchConfig};
     use carthago_scan::watch::{Settle, StartProfile};
     use carthago_sched::Activity;
     use windows_sys::Win32::Foundation::{CloseHandle, DuplicateHandle, HANDLE};
     use windows_sys::Win32::System::Threading::{
-        CreateProcessW, GetCurrentProcess, TerminateProcess, PROCESS_INFORMATION, PROCESS_TERMINATE, STARTUPINFOW,
+        CreateProcessW, GetCurrentProcess, TerminateProcess, PROCESS_INFORMATION,
+        PROCESS_TERMINATE, STARTUPINFOW,
     };
 
     use crate::alert::{self, Alert};
@@ -92,11 +94,18 @@ mod win {
         }
     }
 
-    fn launch(exe: &Path, args: &[String], keep_closer: bool) -> std::io::Result<(Target, Option<Closer>)> {
+    fn launch(
+        exe: &Path,
+        args: &[String],
+        keep_closer: bool,
+    ) -> std::io::Result<(Target, Option<Closer>)> {
         let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
         let app = wide(&exe.to_string_lossy());
         let mut cmd = wide(&command_line(exe, args));
-        let cwd = exe.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| wide(&p.to_string_lossy()));
+        let cwd = exe
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| wide(&p.to_string_lossy()));
         let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
         si.cb = size_of::<STARTUPINFOW>() as u32;
         let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
@@ -130,8 +139,12 @@ mod win {
         let mut closer = None;
         if keep_closer {
             let (me, mut h) = (unsafe { GetCurrentProcess() }, std::ptr::null_mut());
-            if unsafe { DuplicateHandle(me, pi.hProcess, me, &mut h, PROCESS_TERMINATE, 0, 0) } != 0 {
-                closer = Some(Closer { pid: pi.dwProcessId, handle: h });
+            if unsafe { DuplicateHandle(me, pi.hProcess, me, &mut h, PROCESS_TERMINATE, 0, 0) } != 0
+            {
+                closer = Some(Closer {
+                    pid: pi.dwProcessId,
+                    handle: h,
+                });
             }
         }
         unsafe { Target::from_created(pi.hProcess) }.map(|t| (t, closer))
@@ -144,7 +157,11 @@ mod win {
             return;
         }
         let asked = alert::ask_to_close(target.pid());
-        log.warn(&format!("END MATCH asked the game (pid={}) to close ({asked} window{})", target.pid(), if asked == 1 { "" } else { "s" }));
+        log.warn(&format!(
+            "END MATCH asked the game (pid={}) to close ({asked} window{})",
+            target.pid(),
+            if asked == 1 { "" } else { "s" }
+        ));
         if target.wait_exit(Duration::from_secs(5)) {
             log.info("END MATCH the game closed");
             return;
@@ -160,7 +177,14 @@ mod win {
 
     /// What happens when the gateway flags the session: a log line, the alert screen, and
     /// with `--end-match-on-detect` the end of the game.
-    fn on_notice(log: &Log, o: &Options, n: &Notice, target: &Target, closer: Option<&Closer>, alerts: &mut Vec<std::thread::JoinHandle<bool>>) {
+    fn on_notice(
+        log: &Log,
+        o: &Options,
+        n: &Notice,
+        target: &Target,
+        closer: Option<&Closer>,
+        alerts: &mut Vec<std::thread::JoinHandle<bool>>,
+    ) {
         log.warn(&format!(
             "ALERT notice={} category={} severity={} test={}: {}",
             n.notice_id_hex(),
@@ -170,8 +194,19 @@ mod win {
             n.reason()
         ));
         if o.alert {
-            let text = alert_text(n.reason(), n.is_test(), &o.player, &n.session_id_hex(), n.issued_at_ms, o.end_match_on_detect);
-            alerts.push(alert::show(Alert { text, seconds: o.alert_secs, game_pid: Some(target.pid()) }));
+            let text = alert_text(
+                n.reason(),
+                n.is_test(),
+                &o.player,
+                &n.session_id_hex(),
+                n.issued_at_ms,
+                o.end_match_on_detect,
+            );
+            alerts.push(alert::show(Alert {
+                text,
+                seconds: o.alert_secs,
+                game_pid: Some(target.pid()),
+            }));
             log.info("ALERT screen opened in this program's own window (Esc, a click or the timer closes it)");
         }
         if o.end_match_on_detect {
@@ -183,7 +218,9 @@ mod win {
 
     /// `--test-alert`: the alert screen as a preview, without a gateway or a game.
     fn preview(o: &Options) -> i32 {
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
         let test = Notice {
             notice_id: [0; 16],
             session_id: [0; 16],
@@ -194,12 +231,29 @@ mod win {
             severity: carthago_core::notice::SEVERITY_NOTICE,
             signed: Vec::new(),
         };
-        println!("ALERT preview: showing the alert screen now. Esc or a click closes it{}.", match o.alert_secs {
-            0 => String::new(),
-            s => format!("; it closes by itself after {s} s"),
-        });
-        let text = alert_text(test.reason(), true, &o.player, "", now_ms, o.end_match_on_detect);
-        if !alert::show(Alert { text, seconds: o.alert_secs, game_pid: None }).join().unwrap_or(false) {
+        println!(
+            "ALERT preview: showing the alert screen now. Esc or a click closes it{}.",
+            match o.alert_secs {
+                0 => String::new(),
+                s => format!("; it closes by itself after {s} s"),
+            }
+        );
+        let text = alert_text(
+            test.reason(),
+            true,
+            &o.player,
+            "",
+            now_ms,
+            o.end_match_on_detect,
+        );
+        if !alert::show(Alert {
+            text,
+            seconds: o.alert_secs,
+            game_pid: None,
+        })
+        .join()
+        .unwrap_or(false)
+        {
             eprintln!("carthago-cs16: the alert screen could not be opened on this desktop");
             return exit::USAGE;
         }
@@ -209,9 +263,18 @@ mod win {
 
     /// `--test-banned`: the BANNED screen as a preview, without a gateway or a game.
     fn preview_banned(o: &Options) -> i32 {
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
         println!("BANNED preview: showing the screen now. Esc or a click closes it.");
-        if !alert::show(Alert { text: banned_text(&o.player, "", now_ms), seconds: o.alert_secs, game_pid: None }).join().unwrap_or(false) {
+        if !alert::show(Alert {
+            text: banned_text(&o.player, "", now_ms),
+            seconds: o.alert_secs,
+            game_pid: None,
+        })
+        .join()
+        .unwrap_or(false)
+        {
             eprintln!("carthago-cs16: the screen could not be opened on this desktop");
             return exit::USAGE;
         }
@@ -226,8 +289,18 @@ mod win {
             "BANNED reference={} player={:?}: the gateway refused the session because this account or this PC's device key is banned. The game was not started.",
             ban.reference, o.player
         ));
-        if o.alert && !alert::show(Alert { text: banned_text(&o.player, &ban.reference, ban.issued_at_ms), seconds: o.alert_secs, game_pid: None }).join().unwrap_or(false) {
-            log.warn("BANNED screen could not be opened on this desktop; the line above is the message");
+        if o.alert
+            && !alert::show(Alert {
+                text: banned_text(&o.player, &ban.reference, ban.issued_at_ms),
+                seconds: o.alert_secs,
+                game_pid: None,
+            })
+            .join()
+            .unwrap_or(false)
+        {
+            log.warn(
+                "BANNED screen could not be opened on this desktop; the line above is the message",
+            );
         }
     }
 
@@ -261,10 +334,17 @@ mod win {
         ) {
             return Err("the SDK thread is not running".into());
         }
-        rx.recv_timeout(Duration::from_secs(90)).map_err(|_| "no answer from the gateway within 90 s".to_owned())?
+        rx.recv_timeout(Duration::from_secs(90))
+            .map_err(|_| "no answer from the gateway within 90 s".to_owned())?
     }
 
-    fn session_file(o: &Options, rt: &Runtime, ready: &SessionReady, pid: u32, state: &str) -> SessionFile {
+    fn session_file(
+        o: &Options,
+        rt: &Runtime,
+        ready: &SessionReady,
+        pid: u32,
+        state: &str,
+    ) -> SessionFile {
         SessionFile {
             session_id: rt.session_id().unwrap_or_default(),
             token: rt.token().unwrap_or_default(),
@@ -295,8 +375,14 @@ mod win {
             println!("{}", carthago_core::driver_list_probe().1);
             return exit::OK;
         }
-        let log = Arc::new(Log { file: Mutex::new(o.log.as_ref().and_then(|p| std::fs::File::create(p).ok())), t0: Instant::now() });
-        let keys = match std::fs::read_to_string(&o.keys).map_err(|e| format!("{}: {e}", o.keys.display())).and_then(|j| parse_keys(&j)) {
+        let log = Arc::new(Log {
+            file: Mutex::new(o.log.as_ref().and_then(|p| std::fs::File::create(p).ok())),
+            t0: Instant::now(),
+        });
+        let keys = match std::fs::read_to_string(&o.keys)
+            .map_err(|e| format!("{}: {e}", o.keys.display()))
+            .and_then(|j| parse_keys(&j))
+        {
             Ok(k) => k,
             Err(e) => {
                 log.error(&e);
@@ -304,7 +390,9 @@ mod win {
             }
         };
         if o.gateway.starts_with("wss://") && keys.tls_pins.is_empty() {
-            log.error("the gateway published no TLS key pins; refusing an unpinned wss:// connection");
+            log.error(
+                "the gateway published no TLS key pins; refusing an unpinned wss:// connection",
+            );
             return 1;
         }
         let exe_for_dirs = match &o.game {
@@ -351,11 +439,16 @@ mod win {
             },
         );
         let save_profile = |log: &Log| {
-            let (Some(path), Some(text)) = (&o.start_profile, watch.save_profile()) else { return };
+            let (Some(path), Some(text)) = (&o.start_profile, watch.save_profile()) else {
+                return;
+            };
             let tmp = path.with_extension("tmp");
             match std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
                 Ok(()) => log.info(&format!("START PROFILE written to {}", path.display())),
-                Err(e) => log.warn(&format!("START PROFILE could not be written to {}: {e}", path.display())),
+                Err(e) => log.warn(&format!(
+                    "START PROFILE could not be written to {}: {e}",
+                    path.display()
+                )),
             }
         };
         let mut baseline_logged = false;
@@ -367,12 +460,19 @@ mod win {
             server_identity: keys.server_identity,
             tls_pins: keys.tls_pins,
             allow_tpm: o.allow_tpm,
-            log: Some(Arc::new(move |level, msg| sdk_log.line(["debug", "info", "warn", "error"][level.min(3) as usize], msg))),
+            log: Some(Arc::new(move |level, msg| {
+                sdk_log.line(
+                    ["debug", "info", "warn", "error"][level.min(3) as usize],
+                    msg,
+                )
+            })),
             // The mitigation profile hardens the process it runs in. That is this companion,
             // not the game, so it would protect nothing that matters here.
             mitigations: MitigationProfile::Off,
             input_monitor: o.input_monitor,
-            jobs: Some(Box::new(move || carthago_scan::external::jobs(job_watch, dirs))),
+            jobs: Some(Box::new(move || {
+                carthago_scan::external::jobs(job_watch, dirs)
+            })),
         }) {
             Ok(rt) => rt,
             Err(e) => {
@@ -390,7 +490,10 @@ mod win {
         let mut alerts = Vec::new();
         let mut alerts_raised = 0u32;
 
-        log.info(&format!("connecting to {} as player {:?} (tenant {}, build {})", o.gateway, o.player, o.tenant, o.build));
+        log.info(&format!(
+            "connecting to {} as player {:?} (tenant {}, build {})",
+            o.gateway, o.player, o.tenant, o.build
+        ));
         let mut ready = match begin(&rt, &o.player) {
             Ok(r) => r,
             Err(e) => {
@@ -428,7 +531,11 @@ mod win {
             }
         };
         let bits = |t: &Target| if t.is_wow64() { "32-bit" } else { "64-bit" };
-        log.info(&format!("GAME pid={} {} watched with read-only access (query, read memory, wait)", target.pid(), bits(&target)));
+        log.info(&format!(
+            "GAME pid={} {} watched with read-only access (query, read memory, wait)",
+            target.pid(),
+            bits(&target)
+        ));
         if o.end_match_on_detect {
             log.info(match closer {
                 Some(_) => "--end-match-on-detect: if the session is flagged, the game is asked to close; the right to end the process started here is kept for that",
@@ -455,12 +562,23 @@ mod win {
         // is the form other processes' paths are reported in; the argument is the fallback
         // for a program that has already ended.
         let started_exe = match &o.game {
-            Game::Launch { exe, .. } => Some(Some(target.image_path()).filter(|p| !p.is_empty()).unwrap_or_else(|| {
-                std::fs::canonicalize(exe).unwrap_or_else(|_| exe.clone()).to_string_lossy().into_owned()
-            })),
+            Game::Launch { exe, .. } => Some(
+                Some(target.image_path())
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| {
+                        std::fs::canonicalize(exe)
+                            .unwrap_or_else(|_| exe.clone())
+                            .to_string_lossy()
+                            .into_owned()
+                    }),
+            ),
             Game::Attach(_) => None,
         };
-        let look_for_game = |skip: u32| started_exe.as_ref().and_then(|exe| find_started_game(exe, &ENGINE_MODULES, &[skip], &|name| !never_the_game(name)));
+        let look_for_game = |skip: u32| {
+            started_exe.as_ref().and_then(|exe| {
+                find_started_game(exe, &ENGINE_MODULES, &[skip], &|name| !never_the_game(name))
+            })
+        };
         let mut is_game = started_exe.is_none();
         let mut target_since = Instant::now();
         let mut last_look = Instant::now();
@@ -492,14 +610,29 @@ mod win {
                 ended = Some((Instant::now(), grace));
                 last_look = Instant::now() - Duration::from_secs(1);
             }
-            let look_every = if ended.is_some() { Duration::from_millis(250) } else { Duration::from_secs(1) };
-            if (ended.is_some() || (!is_game && target_since.elapsed() < Duration::from_secs(120))) && last_look.elapsed() >= look_every {
+            let look_every = if ended.is_some() {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(1)
+            };
+            if (ended.is_some() || (!is_game && target_since.elapsed() < Duration::from_secs(120)))
+                && last_look.elapsed() >= look_every
+            {
                 last_look = Instant::now();
-                if let Some(m) = (ended.is_none()).then(|| target.loaded_module(&ENGINE_MODULES)).flatten() {
+                if let Some(m) = (ended.is_none())
+                    .then(|| target.loaded_module(&ENGINE_MODULES))
+                    .flatten()
+                {
                     is_game = true;
-                    log.info(&format!("GAME pid={} has {m} loaded: the started program is the game itself", target.pid()));
+                    log.info(&format!(
+                        "GAME pid={} has {m} loaded: the started program is the game itself",
+                        target.pid()
+                    ));
                 } else if let Some((t, m)) = look_for_game(target.pid()) {
-                    let name = Path::new(&t.image_path()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let name = Path::new(&t.image_path())
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     log.info(&format!(
                         "GAME pid={} {} ({name}, {m} loaded) was started by pid={}; now watching it with read-only access",
                         t.pid(),
@@ -517,7 +650,10 @@ mod win {
                 }
             }
             if ended.is_some_and(|(at, grace)| at.elapsed() >= grace) {
-                if !is_game && target_since.elapsed() < Duration::from_secs(15) + ended.map_or(Duration::ZERO, |(_, g)| g) {
+                if !is_game
+                    && target_since.elapsed()
+                        < Duration::from_secs(15) + ended.map_or(Duration::ZERO, |(_, g)| g)
+                {
                     log.error(&format!(
                         "the started program ended after a few seconds (exit code {:#x}) and no game process with {} loaded appeared in its folder",
                         target.exit_code().unwrap_or(0),
@@ -536,7 +672,9 @@ mod win {
                     let engine = watch.engine_listed();
                     let engine = match engine.is_empty() {
                         true => format!("none of {}", ENGINE_MODULES.join(", ")),
-                        false => format!("{} (of {})", engine.join(", "), ENGINE_MODULES.join(", ")),
+                        false => {
+                            format!("{} (of {})", engine.join(", "), ENGINE_MODULES.join(", "))
+                        }
                     };
                     log.info(&format!(
                         "BASELINE taken {secs} s after pid={} started, {} modules loaded{}. Engine modules the module scan has listed: {engine}. From here on a new module, an image mapped by hand and rewritten code of {} are reported as changes.",
@@ -563,7 +701,12 @@ mod win {
                 break exit::OK;
             }
             let st = rt.status();
-            let down = [State::Kicked as u32, State::Failed as u32, State::Disconnected as u32].contains(&st.state);
+            let down = [
+                State::Kicked as u32,
+                State::Failed as u32,
+                State::Disconnected as u32,
+            ]
+            .contains(&st.state);
             if down && retry_at.is_none() {
                 if st.state == State::Kicked as u32 {
                     log.warn("the gateway ended the session. The game is left running; a kick never closes it.");
@@ -581,7 +724,11 @@ mod win {
                 match begin(&rt, &o.player) {
                     Ok(r) => {
                         ready = r;
-                        log.info(&format!("SESSION session_id={} trust_level={} (reconnected)", rt.session_id().unwrap_or_default(), ready.trust_level));
+                        log.info(&format!(
+                            "SESSION session_id={} trust_level={} (reconnected)",
+                            rt.session_id().unwrap_or_default(),
+                            ready.trust_level
+                        ));
                         write_session(&ready, target.pid(), "active");
                         last_token = rt.token();
                     }
@@ -608,7 +755,11 @@ mod win {
                 if st.heartbeats_acked > 0 {
                     reconnects = 0;
                 }
-                if !is_game && ended.is_none() && target_since.elapsed() >= Duration::from_secs(60) && target_since.elapsed() < Duration::from_secs(70) {
+                if !is_game
+                    && ended.is_none()
+                    && target_since.elapsed() >= Duration::from_secs(60)
+                    && target_since.elapsed() < Duration::from_secs(70)
+                {
                     log.warn(&format!(
                         "pid={} has not loaded {} after 60 s and no other game process is in its folder; watching the started program as it is",
                         target.pid(),
@@ -630,7 +781,10 @@ mod win {
         };
 
         match target.exit_code() {
-            Some(code) => log.info(&format!("GAME exited with code {code:#x} after {} s", started.elapsed().as_secs())),
+            Some(code) => log.info(&format!(
+                "GAME exited with code {code:#x} after {} s",
+                started.elapsed().as_secs()
+            )),
             None => log.info("leaving while the game is still running"),
         }
         cell.clear();
@@ -661,14 +815,27 @@ mod win {
         rt.heartbeat_now();
         let st0 = rt.status();
         let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline && rt.status().heartbeats_acked == st0.heartbeats_acked && st0.state == State::Active as u32 {
+        while Instant::now() < deadline
+            && rt.status().heartbeats_acked == st0.heartbeats_acked
+            && st0.state == State::Active as u32
+        {
             std::thread::sleep(Duration::from_millis(50));
         }
         // A notice that arrived with the last heartbeat is still shown; there is no game
         // left to close.
         while let Ok(n) = notices.try_recv() {
             alerts_raised += 1;
-            on_notice(&log, &Options { end_match_on_detect: false, ..o.clone() }, &n, &target, None, &mut alerts);
+            on_notice(
+                &log,
+                &Options {
+                    end_match_on_detect: false,
+                    ..o.clone()
+                },
+                &n,
+                &target,
+                None,
+                &mut alerts,
+            );
         }
         let st = rt.status();
         log.info(&format!(
@@ -680,7 +847,9 @@ mod win {
         ));
         rt.shutdown();
         if !alerts.is_empty() {
-            log.info("waiting for the alert screen to be closed (Esc, a click, or it closes by itself)");
+            log.info(
+                "waiting for the alert screen to be closed (Esc, a click, or it closes by itself)",
+            );
             for a in alerts {
                 if !a.join().unwrap_or(false) {
                     log.warn("ALERT screen could not be opened on this desktop; the lines above are the alert");

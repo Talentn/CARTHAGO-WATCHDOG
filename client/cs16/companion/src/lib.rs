@@ -43,7 +43,11 @@ reported as new. Without the file, everything present at start counts as the gam
 /// The game program in a GoldSrc folder: `hl.exe`, or `cstrike.exe` in builds that ship the
 /// same program under that name and no `hl.exe`. Nothing else in the folder is ever chosen.
 pub fn engine_exe(dir: &Path) -> PathBuf {
-    ["hl.exe", "cstrike.exe"].iter().map(|n| dir.join(n)).find(|p| p.is_file()).unwrap_or_else(|| dir.join("hl.exe"))
+    ["hl.exe", "cstrike.exe"]
+        .iter()
+        .map(|n| dir.join(n))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| dir.join("hl.exe"))
 }
 
 /// Modules that mark a process as the running game: the engine DLL (hardware or software
@@ -63,7 +67,9 @@ pub fn never_the_game(exe_name: &str) -> bool {
     let n = exe_name.to_lowercase();
     let stem = n.strip_suffix(".exe").unwrap_or(&n);
     matches!(stem, "crashpad_handler" | "hltv" | "hlds" | "hlds_run")
-        || ["unins", "uninst", "setup", "install", "carthago"].iter().any(|p| stem.starts_with(p))
+        || ["unins", "uninst", "setup", "install", "carthago"]
+            .iter()
+            .any(|p| stem.starts_with(p))
 }
 
 /// How the companion ends. The values are its process exit codes.
@@ -144,29 +150,53 @@ pub fn parse_args(argv: &[String]) -> Result<Options, String> {
     let (mut exe, mut attach) = (None, None);
     let mut it = own.iter();
     while let Some(a) = it.next() {
-        let mut val = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
+        let mut val = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{a} needs a value"))
+        };
         match a.as_str() {
             "--keys" => o.keys = val()?.into(),
             "--game-dir" => exe = Some(engine_exe(Path::new(&val()?))),
             "--exe" => exe = Some(PathBuf::from(val()?)),
-            "--attach" => attach = Some(val()?.parse::<u32>().map_err(|_| "--attach: not a process id")?),
+            "--attach" => {
+                attach = Some(
+                    val()?
+                        .parse::<u32>()
+                        .map_err(|_| "--attach: not a process id")?,
+                )
+            }
             "--gateway" => o.gateway = val()?,
             "--tenant" => o.tenant = val()?,
             "--build" => o.build = val()?,
             "--player" => o.player = val()?,
             "--session-file" => o.session_file = Some(val()?.into()),
             "--log" => o.log = Some(val()?.into()),
-            "--max-secs" => o.max_secs = Some(val()?.parse().map_err(|_| "--max-secs: not a number")?),
+            "--max-secs" => {
+                o.max_secs = Some(val()?.parse().map_err(|_| "--max-secs: not a number")?)
+            }
             "--no-tpm" => o.allow_tpm = false,
             "--input-monitor" => o.input_monitor = true,
             "--no-alert" => o.alert = false,
-            "--alert-secs" => o.alert_secs = val()?.parse().ok().filter(|s| *s <= 600).ok_or("--alert-secs: 0 to 600")?,
+            "--alert-secs" => {
+                o.alert_secs = val()?
+                    .parse()
+                    .ok()
+                    .filter(|s| *s <= 600)
+                    .ok_or("--alert-secs: 0 to 600")?
+            }
             "--end-match-on-detect" => o.end_match_on_detect = true,
             "--test-alert" => o.test_alert = true,
             "--test-banned" => o.test_banned = true,
             "--driver-list" => o.driver_list = true,
             "--start-profile" => o.start_profile = Some(val()?.into()),
-            "--baseline-secs" => o.baseline_secs = val()?.parse().ok().filter(|s| (2..=600).contains(s)).ok_or("--baseline-secs: 2 to 600")?,
+            "--baseline-secs" => {
+                o.baseline_secs = val()?
+                    .parse()
+                    .ok()
+                    .filter(|s| (2..=600).contains(s))
+                    .ok_or("--baseline-secs: 2 to 600")?
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -175,13 +205,17 @@ pub fn parse_args(argv: &[String]) -> Result<Options, String> {
     }
     if o.test_alert || o.test_banned {
         if exe.is_some() || attach.is_some() {
-            return Err("--test-alert and --test-banned show a screen only; they take no game".into());
+            return Err(
+                "--test-alert and --test-banned show a screen only; they take no game".into(),
+            );
         }
         return Ok(o);
     }
     if o.driver_list {
         if exe.is_some() || attach.is_some() {
-            return Err("--driver-list only asks Windows for its driver list; it takes no game".into());
+            return Err(
+                "--driver-list only asks Windows for its driver list; it takes no game".into(),
+            );
         }
         return Ok(o);
     }
@@ -189,7 +223,14 @@ pub fn parse_args(argv: &[String]) -> Result<Options, String> {
         return Err("--keys is required".into());
     }
     o.game = match (exe, attach) {
-        (Some(exe), None) => Game::Launch { exe, args: if game_args.is_empty() { vec!["-game".into(), "cstrike".into()] } else { game_args } },
+        (Some(exe), None) => Game::Launch {
+            exe,
+            args: if game_args.is_empty() {
+                vec!["-game".into(), "cstrike".into()]
+            } else {
+                game_args
+            },
+        },
         (None, Some(pid)) if pid != 0 => Game::Attach(pid),
         _ => return Err("give exactly one of --game-dir, --exe or --attach".into()),
     };
@@ -203,8 +244,11 @@ pub struct GatewayKeys {
 }
 
 pub fn parse_keys(json: &str) -> Result<GatewayKeys, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("public keys json: {e}"))?;
-    let key_hex = v["server_identity"]["public_key"].as_str().ok_or("public keys json: no server_identity.public_key")?;
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("public keys json: {e}"))?;
+    let key_hex = v["server_identity"]["public_key"]
+        .as_str()
+        .ok_or("public keys json: no server_identity.public_key")?;
     let server_identity = hex::decode(key_hex.trim())
         .ok()
         .and_then(|b| <[u8; 32]>::try_from(b).ok())
@@ -216,7 +260,10 @@ pub fn parse_keys(json: &str) -> Result<GatewayKeys, String> {
         _ => Vec::new(),
     };
     let tls_pins = carthago_net::parse_pins(&pins.join(","))?;
-    Ok(GatewayKeys { server_identity, tls_pins })
+    Ok(GatewayKeys {
+        server_identity,
+        tls_pins,
+    })
 }
 
 /// Quotes one argument the way the Microsoft C runtime parses a command line.
@@ -250,7 +297,10 @@ pub fn quote_arg(arg: &str) -> String {
 }
 
 pub fn command_line(exe: &Path, args: &[String]) -> String {
-    std::iter::once(quote_arg(&exe.to_string_lossy())).chain(args.iter().map(|a| quote_arg(a))).collect::<Vec<_>>().join(" ")
+    std::iter::once(quote_arg(&exe.to_string_lossy()))
+        .chain(args.iter().map(|a| quote_arg(a)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What the alert screen says. The companion draws it; the words are decided here.
@@ -269,9 +319,23 @@ pub struct AlertText {
 
 /// `reason` is the notice's one-line category text; it never names a rule. `session_id` is
 /// empty for a preview shown without a session.
-pub fn alert_text(reason: &str, test: bool, player: &str, session_id: &str, issued_at_ms: u64, closes_game: bool) -> AlertText {
+pub fn alert_text(
+    reason: &str,
+    test: bool,
+    player: &str,
+    session_id: &str,
+    issued_at_ms: u64,
+    closes_game: bool,
+) -> AlertText {
     let mut details = vec![("PLAYER".to_owned(), player.to_owned())];
-    details.push(("SESSION".to_owned(), if session_id.is_empty() { "none (preview)".to_owned() } else { session_id.to_owned() }));
+    details.push((
+        "SESSION".to_owned(),
+        if session_id.is_empty() {
+            "none (preview)".to_owned()
+        } else {
+            session_id.to_owned()
+        },
+    ));
     details.push(("TIME".to_owned(), utc_time(issued_at_ms)));
     AlertText {
         tag: test.then(|| "TEST ALERT - NOTHING WAS DETECTED".to_owned()),
@@ -293,7 +357,14 @@ pub fn alert_text(reason: &str, test: bool, player: &str, session_id: &str, issu
 /// preview shown without a gateway.
 pub fn banned_text(player: &str, reference: &str, issued_at_ms: u64) -> AlertText {
     let mut details = vec![("PLAYER".to_owned(), player.to_owned())];
-    details.push(("REFERENCE".to_owned(), if reference.is_empty() { "none (preview)".to_owned() } else { reference.to_owned() }));
+    details.push((
+        "REFERENCE".to_owned(),
+        if reference.is_empty() {
+            "none (preview)".to_owned()
+        } else {
+            reference.to_owned()
+        },
+    ));
     details.push(("TIME".to_owned(), utc_time(issued_at_ms)));
     AlertText {
         tag: reference.is_empty().then(|| "TEST SCREEN - NOBODY WAS BANNED".to_owned()),
@@ -317,9 +388,17 @@ pub fn utc_time(ms: u64) -> String {
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let (d, m) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
     let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC", rem / 3600, rem % 3600 / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 /// What the telemetry bridge needs to bind the local player's match slot to this session.
@@ -352,7 +431,8 @@ impl SessionFile {
     }
 
     pub fn parse(json: &str) -> Result<Self, String> {
-        let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("session file: {e}"))?;
+        let v: serde_json::Value =
+            serde_json::from_str(json).map_err(|e| format!("session file: {e}"))?;
         let s = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
         Ok(Self {
             session_id: s("session_id"),
@@ -384,10 +464,26 @@ mod tests {
     #[test]
     fn parses_launch_with_default_and_explicit_game_arguments() {
         let o = parse_args(&args(&["--keys", "k.json", "--game-dir", "E:/Games/CS"])).unwrap();
-        assert_eq!(o.game, Game::Launch { exe: PathBuf::from("E:/Games/CS").join("hl.exe"), args: args(&["-game", "cstrike"]) });
+        assert_eq!(
+            o.game,
+            Game::Launch {
+                exe: PathBuf::from("E:/Games/CS").join("hl.exe"),
+                args: args(&["-game", "cstrike"])
+            }
+        );
         assert!(o.allow_tpm && !o.input_monitor);
-        let o = parse_args(&args(&["--keys", "k.json", "--exe", "hl.exe", "--no-tpm", "--", "-game", "cstrike", "+map", "de_dust2"])).unwrap();
-        assert_eq!(o.game, Game::Launch { exe: "hl.exe".into(), args: args(&["-game", "cstrike", "+map", "de_dust2"]) });
+        let o = parse_args(&args(&[
+            "--keys", "k.json", "--exe", "hl.exe", "--no-tpm", "--", "-game", "cstrike", "+map",
+            "de_dust2",
+        ]))
+        .unwrap();
+        assert_eq!(
+            o.game,
+            Game::Launch {
+                exe: "hl.exe".into(),
+                args: args(&["-game", "cstrike", "+map", "de_dust2"])
+            }
+        );
         assert!(!o.allow_tpm);
     }
 
@@ -401,8 +497,20 @@ mod tests {
         assert_eq!(engine_exe(&dir), dir.join("hl.exe"));
         std::fs::write(dir.join("cstrike.exe"), b"x").unwrap();
         assert_eq!(engine_exe(&dir), dir.join("cstrike.exe"));
-        let o = parse_args(&args(&["--keys", "k.json", "--game-dir", dir.to_str().unwrap()])).unwrap();
-        assert_eq!(o.game, Game::Launch { exe: dir.join("cstrike.exe"), args: args(&["-game", "cstrike"]) });
+        let o = parse_args(&args(&[
+            "--keys",
+            "k.json",
+            "--game-dir",
+            dir.to_str().unwrap(),
+        ]))
+        .unwrap();
+        assert_eq!(
+            o.game,
+            Game::Launch {
+                exe: dir.join("cstrike.exe"),
+                args: args(&["-game", "cstrike"])
+            }
+        );
         std::fs::write(dir.join("hl.exe"), b"x").unwrap();
         assert_eq!(engine_exe(&dir), dir.join("hl.exe"));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -410,10 +518,24 @@ mod tests {
 
     #[test]
     fn helper_programs_are_never_the_game() {
-        for n in ["crashpad_handler.exe", "HLTV.exe", "hlds.exe", "unins000.exe", "Uninstall.exe", "setup.exe", "carthago-cs16.exe"] {
+        for n in [
+            "crashpad_handler.exe",
+            "HLTV.exe",
+            "hlds.exe",
+            "unins000.exe",
+            "Uninstall.exe",
+            "setup.exe",
+            "carthago-cs16.exe",
+        ] {
             assert!(never_the_game(n), "{n}");
         }
-        for n in ["hl.exe", "cstrike.exe", "CStrike.exe", "launcher.exe", "play.exe"] {
+        for n in [
+            "hl.exe",
+            "cstrike.exe",
+            "CStrike.exe",
+            "launcher.exe",
+            "play.exe",
+        ] {
             assert!(!never_the_game(n), "{n}");
         }
     }
@@ -423,11 +545,38 @@ mod tests {
         let o = parse_args(&args(&["--keys", "k.json", "--exe", "cstrike.exe"])).unwrap();
         assert!(o.alert && !o.end_match_on_detect && !o.test_alert);
         assert_eq!(o.alert_secs, 20);
-        let o = parse_args(&args(&["--keys", "k.json", "--exe", "cstrike.exe", "--end-match-on-detect", "--alert-secs", "0"])).unwrap();
+        let o = parse_args(&args(&[
+            "--keys",
+            "k.json",
+            "--exe",
+            "cstrike.exe",
+            "--end-match-on-detect",
+            "--alert-secs",
+            "0",
+        ]))
+        .unwrap();
         assert!(o.alert && o.end_match_on_detect);
         assert_eq!(o.alert_secs, 0);
-        assert!(!parse_args(&args(&["--keys", "k.json", "--exe", "cstrike.exe", "--no-alert"])).unwrap().alert);
-        assert!(parse_args(&args(&["--keys", "k.json", "--exe", "cstrike.exe", "--alert-secs", "soon"])).is_err());
+        assert!(
+            !parse_args(&args(&[
+                "--keys",
+                "k.json",
+                "--exe",
+                "cstrike.exe",
+                "--no-alert"
+            ]))
+            .unwrap()
+            .alert
+        );
+        assert!(parse_args(&args(&[
+            "--keys",
+            "k.json",
+            "--exe",
+            "cstrike.exe",
+            "--alert-secs",
+            "soon"
+        ]))
+        .is_err());
 
         // A preview needs neither the gateway's keys nor a game, and takes no game.
         let o = parse_args(&args(&["--test-alert", "--player", "ala"])).unwrap();
@@ -438,7 +587,10 @@ mod tests {
     #[test]
     fn banned_screen_carries_the_reference_and_no_reason_for_the_ban() {
         let t = banned_text("cs16-local-player", "CW-ABCD-2345", 1_794_225_800_000);
-        assert_eq!((t.brand.as_str(), t.title.as_str(), t.subtitle.as_str()), ("CARTHAGO WATCHDOG", "BANNED", "THE GAME WAS NOT STARTED"));
+        assert_eq!(
+            (t.brand.as_str(), t.title.as_str(), t.subtitle.as_str()),
+            ("CARTHAGO WATCHDOG", "BANNED", "THE GAME WAS NOT STARTED")
+        );
         assert_eq!(t.tag, None);
         assert_eq!(
             t.details,
@@ -449,10 +601,15 @@ mod tests {
             ]
         );
         let all = format!("{} {} {}", t.reason, t.subtitle, t.footer).to_lowercase();
-        for word in ["wallhack", "renderer", "opengl", "rule", "detected", "cheat"] {
+        for word in [
+            "wallhack", "renderer", "opengl", "rule", "detected", "cheat",
+        ] {
             assert!(!all.contains(word), "the banned screen says {word:?}");
         }
-        assert_eq!(banned_text("p", "", 0).tag.as_deref(), Some("TEST SCREEN - NOBODY WAS BANNED"));
+        assert_eq!(
+            banned_text("p", "", 0).tag.as_deref(),
+            Some("TEST SCREEN - NOBODY WAS BANNED")
+        );
 
         let o = parse_args(&args(&["--test-banned", "--player", "ala"])).unwrap();
         assert!(o.test_banned && !o.test_alert && o.player == "ala");
@@ -464,15 +621,32 @@ mod tests {
 
     #[test]
     fn alert_says_what_happened_and_never_more() {
-        let t = alert_text("Aim assistance was detected in this match.", false, "cs16-local-player", "00112233445566778899aabbccddeeff", 1_794_225_800_000, false);
-        assert_eq!((t.brand.as_str(), t.title.as_str(), t.subtitle.as_str()), ("CARTHAGO WATCHDOG", "CHEATER DETECTED", "THIS MATCH HAS BEEN FLAGGED"));
+        let t = alert_text(
+            "Aim assistance was detected in this match.",
+            false,
+            "cs16-local-player",
+            "00112233445566778899aabbccddeeff",
+            1_794_225_800_000,
+            false,
+        );
+        assert_eq!(
+            (t.brand.as_str(), t.title.as_str(), t.subtitle.as_str()),
+            (
+                "CARTHAGO WATCHDOG",
+                "CHEATER DETECTED",
+                "THIS MATCH HAS BEEN FLAGGED"
+            )
+        );
         assert_eq!(t.tag, None);
         assert_eq!(t.reason, "Aim assistance was detected in this match.");
         assert_eq!(
             t.details,
             vec![
                 ("PLAYER".to_owned(), "cs16-local-player".to_owned()),
-                ("SESSION".to_owned(), "00112233445566778899aabbccddeeff".to_owned()),
+                (
+                    "SESSION".to_owned(),
+                    "00112233445566778899aabbccddeeff".to_owned()
+                ),
                 ("TIME".to_owned(), "2026-11-09 12:03:20 UTC".to_owned()),
             ]
         );
@@ -480,7 +654,14 @@ mod tests {
         assert_eq!(t.subtitle, "MATCH TERMINATED");
 
         // A test is labelled as one on the screen itself.
-        let t = alert_text("Test of the alert screen. Nothing was detected.", true, "p", "", 0, false);
+        let t = alert_text(
+            "Test of the alert screen. Nothing was detected.",
+            true,
+            "p",
+            "",
+            0,
+            false,
+        );
         assert_eq!(t.tag.as_deref(), Some("TEST ALERT - NOTHING WAS DETECTED"));
         assert_eq!(t.details[1].1, "none (preview)");
     }
@@ -496,9 +677,17 @@ mod tests {
     #[test]
     fn rejects_ambiguous_or_missing_targets() {
         assert!(parse_args(&args(&["--keys", "k.json"])).is_err());
-        assert!(parse_args(&args(&["--keys", "k.json", "--exe", "hl.exe", "--attach", "4"])).is_err());
+        assert!(parse_args(&args(&[
+            "--keys", "k.json", "--exe", "hl.exe", "--attach", "4"
+        ]))
+        .is_err());
         assert!(parse_args(&args(&["--game-dir", "x"])).is_err());
-        assert_eq!(parse_args(&args(&["--keys", "k.json", "--attach", "1234"])).unwrap().game, Game::Attach(1234));
+        assert_eq!(
+            parse_args(&args(&["--keys", "k.json", "--attach", "1234"]))
+                .unwrap()
+                .game,
+            Game::Attach(1234)
+        );
     }
 
     #[test]
@@ -508,7 +697,10 @@ mod tests {
         assert_eq!(quote_arg(r"C:\dir with space\"), r#""C:\dir with space\\""#);
         assert_eq!(quote_arg(r#"say "hi""#), r#""say \"hi\"""#);
         assert_eq!(quote_arg(""), r#""""#);
-        assert_eq!(command_line(Path::new(r"E:\CS 1.6\hl.exe"), &args(&["-game", "cstrike"])), r#""E:\CS 1.6\hl.exe" -game cstrike"#);
+        assert_eq!(
+            command_line(Path::new(r"E:\CS 1.6\hl.exe"), &args(&["-game", "cstrike"])),
+            r#""E:\CS 1.6\hl.exe" -game cstrike"#
+        );
     }
 
     #[test]
@@ -517,7 +709,10 @@ mod tests {
         let pin = "aa".repeat(32);
         let k = parse_keys(&format!(r#"{{"server_identity":{{"kid":"x","public_key":"{key}"}},"tls_spki_sha256":["{pin}"]}}"#)).unwrap();
         assert_eq!(k.tls_pins, vec![[0xaa; 32]]);
-        let k = parse_keys(&format!(r#"{{"server_identity":{{"kid":"x","public_key":"{key}"}}}}"#)).unwrap();
+        let k = parse_keys(&format!(
+            r#"{{"server_identity":{{"kid":"x","public_key":"{key}"}}}}"#
+        ))
+        .unwrap();
         assert!(k.tls_pins.is_empty());
         assert!(parse_keys(r#"{"server_identity":{"public_key":"zz"}}"#).is_err());
     }
@@ -539,7 +734,10 @@ mod tests {
         let p = dir.join("session.json");
         s.write(&p).unwrap();
         s.write(&p).unwrap();
-        assert_eq!(SessionFile::parse(&std::fs::read_to_string(&p).unwrap()).unwrap(), s);
+        assert_eq!(
+            SessionFile::parse(&std::fs::read_to_string(&p).unwrap()).unwrap(),
+            s
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

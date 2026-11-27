@@ -44,7 +44,15 @@ pub struct DecoyRules {
 
 impl Default for DecoyRules {
     fn default() -> Self {
-        Self { min_dist_m: 20.0, max_dist_m: 40.0, peek_m: 1.5, enemy_clear_m: 10.0, keep_clear_m: 7.0, info_clear_m: 10.0, chest_drop_m: 0.3 }
+        Self {
+            min_dist_m: 20.0,
+            max_dist_m: 40.0,
+            peek_m: 1.5,
+            enemy_clear_m: 10.0,
+            keep_clear_m: 7.0,
+            info_clear_m: 10.0,
+            chest_drop_m: 0.3,
+        }
     }
 }
 
@@ -83,14 +91,22 @@ impl DecoyPlanner {
     pub fn new(geometry: &pb::MapGeometry, rules: DecoyRules) -> Self {
         let mut prisms = Vec::with_capacity(geometry.occluders.len());
         for o in &geometry.occluders {
-            let mut poly: Vec<[f32; 2]> = o.xy_cm.as_chunks::<2>().0.iter().map(|c| [c[0] as f32 / 100.0, c[1] as f32 / 100.0]).collect();
+            let mut poly: Vec<[f32; 2]> = o
+                .xy_cm
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| [c[0] as f32 / 100.0, c[1] as f32 / 100.0])
+                .collect();
             if poly.len() < 3 {
                 continue;
             }
-            let area: f32 = (0..poly.len()).map(|i| {
-                let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
-                p[0] * q[1] - q[0] * p[1]
-            }).sum();
+            let area: f32 = (0..poly.len())
+                .map(|i| {
+                    let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+                    p[0] * q[1] - q[0] * p[1]
+                })
+                .sum();
             if area < 0.0 {
                 poly.reverse();
             }
@@ -100,7 +116,13 @@ impl DecoyPlanner {
                 min = [min[0].min(p[0]), min[1].min(p[1])];
                 max = [max[0].max(p[0]), max[1].max(p[1])];
             }
-            prisms.push(Prism { poly, z_min: o.z_min_cm as f32 / 100.0, z_max: o.z_max_cm as f32 / 100.0, min, max });
+            prisms.push(Prism {
+                poly,
+                z_min: o.z_min_cm as f32 / 100.0,
+                z_max: o.z_max_cm as f32 / 100.0,
+                min,
+                max,
+            });
         }
         Self { prisms, rules }
     }
@@ -111,8 +133,17 @@ impl DecoyPlanner {
 
     /// True when no occluder blocks the segment from `a` to `b`.
     pub fn line_of_sight(&self, a: [f32; 3], b: [f32; 3]) -> bool {
-        let (lo, hi) = ([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]);
-        !self.prisms.iter().any(|p| p.max[0] >= lo[0] && p.min[0] <= hi[0] && p.max[1] >= lo[1] && p.min[1] <= hi[1] && blocks(p, a, b))
+        let (lo, hi) = (
+            [a[0].min(b[0]), a[1].min(b[1])],
+            [a[0].max(b[0]), a[1].max(b[1])],
+        );
+        !self.prisms.iter().any(|p| {
+            p.max[0] >= lo[0]
+                && p.min[0] <= hi[0]
+                && p.max[1] >= lo[1]
+                && p.min[1] <= hi[1]
+                && blocks(p, a, b)
+        })
     }
 
     /// True when nobody at `eyes` can see `pos` (eye or chest), in any direction, even from
@@ -128,13 +159,17 @@ impl DecoyPlanner {
                 from[1] = [e[0] + sx, e[1] + sy, e[2]];
                 from[2] = [e[0] - sx, e[1] - sy, e[2]];
             }
-            from.iter().all(|&f| !self.line_of_sight(f, pos) && !self.line_of_sight(f, chest))
+            from.iter()
+                .all(|&f| !self.line_of_sight(f, pos) && !self.line_of_sight(f, chest))
         })
     }
 
     fn valid(&self, pos: [f32; 3], view: &DecoyView<'_>, enemy_clear: f32) -> bool {
         !view.recipients.is_empty()
-            && view.recipients.iter().all(|&r| (self.rules.min_dist_m..=self.rules.max_dist_m).contains(&dist(r, pos)))
+            && view
+                .recipients
+                .iter()
+                .all(|&r| (self.rules.min_dist_m..=self.rules.max_dist_m).contains(&dist(r, pos)))
             && view.enemies.iter().all(|&e| dist(e, pos) >= enemy_clear)
             && self.hidden_from(pos, view.recipients)
     }
@@ -143,19 +178,34 @@ impl DecoyPlanner {
     /// recipient, hidden from all of them, clear of real enemies and of recently shared
     /// positions.
     pub fn can_replicate(&self, pos: [f32; 3], view: &DecoyView<'_>) -> bool {
-        view.shared.iter().all(|&s| dist(s, pos) >= self.rules.info_clear_m) && self.valid(pos, view, self.rules.enemy_clear_m)
+        view.shared
+            .iter()
+            .all(|&s| dist(s, pos) >= self.rules.info_clear_m)
+            && self.valid(pos, view, self.rules.enemy_clear_m)
     }
 
     /// Picks a starting point among `candidates` (for example navigation points at eye height)
     /// where the decoy could be replicated now. `pick` chooses among the valid ones, so
     /// placement varies per session; pass a random number.
-    pub fn place(&self, candidates: &[[f32; 3]], view: &DecoyView<'_>, pick: u64) -> Option<[f32; 3]> {
-        let valid = candidates.iter().filter(|&&c| self.can_replicate(c, view)).count();
+    pub fn place(
+        &self,
+        candidates: &[[f32; 3]],
+        view: &DecoyView<'_>,
+        pick: u64,
+    ) -> Option<[f32; 3]> {
+        let valid = candidates
+            .iter()
+            .filter(|&&c| self.can_replicate(c, view))
+            .count();
         if valid == 0 {
             return None;
         }
         let k = (pick % valid as u64) as usize;
-        candidates.iter().copied().filter(|&c| self.can_replicate(c, view)).nth(k)
+        candidates
+            .iter()
+            .copied()
+            .filter(|&c| self.can_replicate(c, view))
+            .nth(k)
     }
 
     /// Whether a replicated decoy at `pos` may stay replicated. False means stop replicating
@@ -201,12 +251,21 @@ mod tests {
     use super::*;
 
     fn wall(x0: i32, y0: i32, x1: i32, y1: i32, h: i32) -> pb::Occluder {
-        pb::Occluder { xy_cm: vec![x0, y0, x1, y0, x1, y1, x0, y1], z_min_cm: 0, z_max_cm: h }
+        pb::Occluder {
+            xy_cm: vec![x0, y0, x1, y0, x1, y1, x0, y1],
+            z_min_cm: 0,
+            z_max_cm: h,
+        }
     }
 
     /// A 40 x 40 m square with a 3 m wall along x = 20 from y = 0 to y = 30.
     fn planner() -> DecoyPlanner {
-        let g = pb::MapGeometry { map_id: "t".into(), version: 1, occluders: vec![wall(2000, 0, 2100, 3000, 300)], ..Default::default() };
+        let g = pb::MapGeometry {
+            map_id: "t".into(),
+            version: 1,
+            occluders: vec![wall(2000, 0, 2100, 3000, 300)],
+            ..Default::default()
+        };
         DecoyPlanner::new(&g, DecoyRules::default())
     }
 
@@ -214,11 +273,25 @@ mod tests {
     fn line_of_sight_matches_prisms_and_height() {
         let p = planner();
         assert!(!p.line_of_sight([10.0, 10.0, 1.6], [30.0, 10.0, 1.6]));
-        assert!(p.line_of_sight([10.0, 35.0, 1.6], [30.0, 35.0, 1.6]), "past the wall's end");
-        assert!(p.line_of_sight([10.0, 10.0, 4.0], [30.0, 10.0, 4.0]), "over the wall");
+        assert!(
+            p.line_of_sight([10.0, 35.0, 1.6], [30.0, 35.0, 1.6]),
+            "past the wall's end"
+        );
+        assert!(
+            p.line_of_sight([10.0, 10.0, 4.0], [30.0, 10.0, 4.0]),
+            "over the wall"
+        );
         // Clockwise input is normalised.
-        let g = pb::MapGeometry { occluders: vec![pb::Occluder { xy_cm: vec![2000, 0, 2000, 3000, 2100, 3000, 2100, 0], z_min_cm: 0, z_max_cm: 300 }], ..Default::default() };
-        assert!(!DecoyPlanner::new(&g, DecoyRules::default()).line_of_sight([10.0, 10.0, 1.6], [30.0, 10.0, 1.6]));
+        let g = pb::MapGeometry {
+            occluders: vec![pb::Occluder {
+                xy_cm: vec![2000, 0, 2000, 3000, 2100, 3000, 2100, 0],
+                z_min_cm: 0,
+                z_max_cm: 300,
+            }],
+            ..Default::default()
+        };
+        assert!(!DecoyPlanner::new(&g, DecoyRules::default())
+            .line_of_sight([10.0, 10.0, 1.6], [30.0, 10.0, 1.6]));
     }
 
     #[test]
@@ -226,35 +299,108 @@ mod tests {
         let p = planner();
         let me = [[10.0, 10.0, 1.6]];
         let behind = [32.0, 12.0, 1.6];
-        let view = DecoyView { recipients: &me, enemies: &[], shared: &[] };
+        let view = DecoyView {
+            recipients: &me,
+            enemies: &[],
+            shared: &[],
+        };
         assert!(p.can_replicate(behind, &view));
-        assert!(!p.can_replicate([16.0, 38.0, 1.6], &view), "visible past the wall's end");
-        assert!(!p.can_replicate([21.5, 5.0, 1.6], &view), "behind the wall but within footstep range");
-        assert!(!p.can_replicate([55.0, 10.0, 1.6], &view), "beyond the band");
+        assert!(
+            !p.can_replicate([16.0, 38.0, 1.6], &view),
+            "visible past the wall's end"
+        );
+        assert!(
+            !p.can_replicate([21.5, 5.0, 1.6], &view),
+            "behind the wall but within footstep range"
+        );
+        assert!(
+            !p.can_replicate([55.0, 10.0, 1.6], &view),
+            "beyond the band"
+        );
         let enemies = [[30.0, 14.0, 1.6]];
-        assert!(!p.can_replicate(behind, &DecoyView { enemies: &enemies, ..view }), "a real enemy is next to it");
+        assert!(
+            !p.can_replicate(
+                behind,
+                &DecoyView {
+                    enemies: &enemies,
+                    ..view
+                }
+            ),
+            "a real enemy is next to it"
+        );
         let shared = [[33.0, 10.0, 1.6]];
-        assert!(!p.can_replicate(behind, &DecoyView { shared: &shared, ..view }), "the team was just pinged there");
-        assert!(p.keep(behind, &DecoyView { shared: &shared, ..view }), "shared positions only gate the start");
+        assert!(
+            !p.can_replicate(
+                behind,
+                &DecoyView {
+                    shared: &shared,
+                    ..view
+                }
+            ),
+            "the team was just pinged there"
+        );
+        assert!(
+            p.keep(
+                behind,
+                &DecoyView {
+                    shared: &shared,
+                    ..view
+                }
+            ),
+            "shared positions only gate the start"
+        );
         let cands = [[16.0, 38.0, 1.6], behind, [21.5, 5.0, 1.6]];
         for pick in 0..5 {
             assert_eq!(p.place(&cands, &view, pick), Some(behind));
         }
         let moved = [[18.0, 33.0, 1.6]];
-        assert!(!p.keep(behind, &DecoyView { recipients: &moved, ..view }), "the recipient walked round the wall");
-        assert!(!p.keep(behind, &DecoyView { recipients: &[], ..view }), "no recipient, nothing to replicate");
+        assert!(
+            !p.keep(
+                behind,
+                &DecoyView {
+                    recipients: &moved,
+                    ..view
+                }
+            ),
+            "the recipient walked round the wall"
+        );
+        assert!(
+            !p.keep(
+                behind,
+                &DecoyView {
+                    recipients: &[],
+                    ..view
+                }
+            ),
+            "no recipient, nothing to replicate"
+        );
     }
 
     #[test]
     fn peek_margin_keeps_decoys_off_corners() {
         let p = planner();
-        let strict = DecoyPlanner::new(&pb::MapGeometry { occluders: vec![wall(2000, 0, 2100, 3000, 300)], ..Default::default() }, DecoyRules { peek_m: 0.0, ..DecoyRules::default() });
+        let strict = DecoyPlanner::new(
+            &pb::MapGeometry {
+                occluders: vec![wall(2000, 0, 2100, 3000, 300)],
+                ..Default::default()
+            },
+            DecoyRules {
+                peek_m: 0.0,
+                ..DecoyRules::default()
+            },
+        );
         // Just past the wall's end: hidden from the recipient's eye, but a half-step strafe
         // toward the end would reveal it.
         let me = [[10.0, 28.5, 1.6]];
         let near_edge = [34.0, 31.0, 1.6];
-        assert!(strict.hidden_from(near_edge, &me), "hidden from the eye alone");
+        assert!(
+            strict.hidden_from(near_edge, &me),
+            "hidden from the eye alone"
+        );
         assert!(!p.hidden_from(near_edge, &me), "a 1.5 m peek reveals it");
-        assert!(p.hidden_from([34.0, 10.0, 1.6], &me), "deep behind the wall stays hidden");
+        assert!(
+            p.hidden_from([34.0, 10.0, 1.6], &me),
+            "deep behind the wall stays hidden"
+        );
     }
 }

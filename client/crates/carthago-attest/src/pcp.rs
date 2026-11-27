@@ -51,13 +51,21 @@ fn get_property(handle: usize, name: &str) -> Result<Vec<u8>> {
 fn set_property(handle: usize, name: &str, value: &[u8]) -> Result<()> {
     let wname = wide(name);
     check(&format!("NCryptSetProperty({name})"), unsafe {
-        NCryptSetProperty(handle, wname.as_ptr(), value.as_ptr(), value.len() as u32, 0)
+        NCryptSetProperty(
+            handle,
+            wname.as_ptr(),
+            value.as_ptr(),
+            value.len() as u32,
+            0,
+        )
     })
 }
 
 fn utf16_bytes_to_string(buf: &[u8]) -> String {
     let units: Vec<u16> = buf
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .take_while(|&u| u != 0)
         .collect();
@@ -100,7 +108,10 @@ impl Provider {
     pub fn cert_store_property(&self, name: &str) -> Result<Vec<Vec<u8>>> {
         let raw = self.property(name)?;
         if raw.len() < std::mem::size_of::<usize>() {
-            return Err(Error::Parse(format!("{name}: short HCERTSTORE ({} bytes)", raw.len())));
+            return Err(Error::Parse(format!(
+                "{name}: short HCERTSTORE ({} bytes)",
+                raw.len()
+            )));
         }
         let store = usize::from_le_bytes(raw[..8].try_into().unwrap()) as HCERTSTORE;
         let mut out = Vec::new();
@@ -112,7 +123,9 @@ impl Provider {
                     break;
                 }
                 let c = &*ctx;
-                out.push(std::slice::from_raw_parts(c.pbCertEncoded, c.cbCertEncoded as usize).to_vec());
+                out.push(
+                    std::slice::from_raw_parts(c.pbCertEncoded, c.cbCertEncoded as usize).to_vec(),
+                );
             }
             CertCloseStore(store, 0);
         }
@@ -134,14 +147,26 @@ impl Provider {
         let walg = wide(alg);
         let wname = wide(name);
         let mut handle = 0usize;
-        check(&format!("NCryptCreatePersistedKey({alg}, {name})"), unsafe {
-            NCryptCreatePersistedKey(self.handle, &mut handle, walg.as_ptr(), wname.as_ptr(), 0, 0)
-        })?;
+        check(
+            &format!("NCryptCreatePersistedKey({alg}, {name})"),
+            unsafe {
+                NCryptCreatePersistedKey(
+                    self.handle,
+                    &mut handle,
+                    walg.as_ptr(),
+                    wname.as_ptr(),
+                    0,
+                    0,
+                )
+            },
+        )?;
         let key = Key { handle };
         for (prop, value) in props {
             set_property(key.handle, prop, value)?;
         }
-        check("NCryptFinalizeKey", unsafe { NCryptFinalizeKey(key.handle, 0) })?;
+        check("NCryptFinalizeKey", unsafe {
+            NCryptFinalizeKey(key.handle, 0)
+        })?;
         Ok(key)
     }
 
@@ -152,7 +177,10 @@ impl Provider {
             name,
             &[
                 ("Length", 2048u32.to_le_bytes().to_vec()),
-                ("PCP_KEY_USAGE_POLICY", PCP_KEY_USAGE_POLICY_IDENTITY.to_le_bytes().to_vec()),
+                (
+                    "PCP_KEY_USAGE_POLICY",
+                    PCP_KEY_USAGE_POLICY_IDENTITY.to_le_bytes().to_vec(),
+                ),
             ],
         )
     }
@@ -226,11 +254,29 @@ impl Key {
         let wblob = wide(blob);
         let mut size = 0u32;
         check("NCryptExportKey", unsafe {
-            NCryptExportKey(self.handle, 0, wblob.as_ptr(), ptr::null(), ptr::null_mut(), 0, &mut size, 0)
+            NCryptExportKey(
+                self.handle,
+                0,
+                wblob.as_ptr(),
+                ptr::null(),
+                ptr::null_mut(),
+                0,
+                &mut size,
+                0,
+            )
         })?;
         let mut buf = vec![0u8; size as usize];
         check("NCryptExportKey", unsafe {
-            NCryptExportKey(self.handle, 0, wblob.as_ptr(), ptr::null(), buf.as_mut_ptr(), size, &mut size, 0)
+            NCryptExportKey(
+                self.handle,
+                0,
+                wblob.as_ptr(),
+                ptr::null(),
+                buf.as_mut_ptr(),
+                size,
+                &mut size,
+                0,
+            )
         })?;
         buf.truncate(size as usize);
         Ok(buf)
@@ -239,18 +285,41 @@ impl Key {
     /// Signs a SHA-256 digest. ECDSA yields raw `r || s`; RSA yields PKCS#1 v1.5.
     pub fn sign_sha256(&self, digest: &[u8; 32]) -> Result<Vec<u8>> {
         let sha256 = wide("SHA256");
-        let pad = BCRYPT_PKCS1_PADDING_INFO { pszAlgId: sha256.as_ptr() };
+        let pad = BCRYPT_PKCS1_PADDING_INFO {
+            pszAlgId: sha256.as_ptr(),
+        };
         let (padding, flags) = match self.algorithm()? {
             SigningAlg::EcdsaP256 => (ptr::null(), 0),
-            SigningAlg::Rsa2048 => (&pad as *const _ as *const core::ffi::c_void, BCRYPT_PAD_PKCS1),
+            SigningAlg::Rsa2048 => (
+                &pad as *const _ as *const core::ffi::c_void,
+                BCRYPT_PAD_PKCS1,
+            ),
         };
         let mut size = 0u32;
         check("NCryptSignHash", unsafe {
-            NCryptSignHash(self.handle, padding, digest.as_ptr(), 32, ptr::null_mut(), 0, &mut size, flags)
+            NCryptSignHash(
+                self.handle,
+                padding,
+                digest.as_ptr(),
+                32,
+                ptr::null_mut(),
+                0,
+                &mut size,
+                flags,
+            )
         })?;
         let mut sig = vec![0u8; size as usize];
         check("NCryptSignHash", unsafe {
-            NCryptSignHash(self.handle, padding, digest.as_ptr(), 32, sig.as_mut_ptr(), size, &mut size, flags)
+            NCryptSignHash(
+                self.handle,
+                padding,
+                digest.as_ptr(),
+                32,
+                sig.as_mut_ptr(),
+                size,
+                &mut size,
+                flags,
+            )
         })?;
         sig.truncate(size as usize);
         Ok(sig)

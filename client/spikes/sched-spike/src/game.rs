@@ -17,7 +17,9 @@ pub fn work(buf: &mut [u64], units: u64, seed: u64) -> u64 {
     let mut idx = 0usize;
     for _ in 0..units {
         for _ in 0..16 {
-            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             idx = (idx + (x >> 33) as usize) & mask;
             buf[idx] ^= x;
         }
@@ -103,7 +105,15 @@ impl Game {
                     .unwrap()
             })
             .collect();
-        Self { cfg, period_ns, shared, handles, units, buf: vec![0u64; BUF_WORDS], seed: 1 }
+        Self {
+            cfg,
+            period_ns,
+            shared,
+            handles,
+            units,
+            buf: vec![0u64; BUF_WORDS],
+            seed: 1,
+        }
     }
 
     /// Runs one frame; `tick` is called on the main thread at the end of the frame.

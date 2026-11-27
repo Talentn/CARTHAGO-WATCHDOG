@@ -2,10 +2,14 @@ use std::time::Duration;
 
 use carthago_proto::v1::{FindingCode, WatchedApi};
 use carthago_sched::{Ctx, Job, JobBudget, Step};
-use windows_sys::Wdk::System::Threading::{NtQueryInformationThread, ThreadQuerySetWin32StartAddress};
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationThread, ThreadQuerySetWin32StartAddress,
+};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_IMAGE};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetThreadId, THREAD_QUERY_INFORMATION};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetThreadId, THREAD_QUERY_INFORMATION,
+};
 
 use crate::seen::Seen;
 use crate::win::{self, NtGetNextThread, Owned};
@@ -38,14 +42,37 @@ impl ThreadAudit {
     /// Resolves loader entry points once; call off the game thread (SDK init).
     pub fn new() -> Self {
         let entries = [
-            ("kernel32.dll", &b"LoadLibraryA"[..], WatchedApi::Kernel32LoadLibraryA),
-            ("kernel32.dll", b"LoadLibraryW", WatchedApi::Kernel32LoadLibraryW),
-            ("kernelbase.dll", b"LoadLibraryExA", WatchedApi::KernelbaseLoadLibraryExA),
-            ("kernelbase.dll", b"LoadLibraryExW", WatchedApi::KernelbaseLoadLibraryExW),
+            (
+                "kernel32.dll",
+                &b"LoadLibraryA"[..],
+                WatchedApi::Kernel32LoadLibraryA,
+            ),
+            (
+                "kernel32.dll",
+                b"LoadLibraryW",
+                WatchedApi::Kernel32LoadLibraryW,
+            ),
+            (
+                "kernelbase.dll",
+                b"LoadLibraryExA",
+                WatchedApi::KernelbaseLoadLibraryExA,
+            ),
+            (
+                "kernelbase.dll",
+                b"LoadLibraryExW",
+                WatchedApi::KernelbaseLoadLibraryExW,
+            ),
             ("ntdll.dll", b"LdrLoadDll", WatchedApi::NtdllLdrLoadDll),
         ];
-        let loader_entries = entries.iter().filter_map(|(m, n, id)| export(m, n).map(|a| (a, *id))).collect();
-        Self { cur: Owned(std::ptr::null_mut()), loader_entries, seen: Seen::new(1024) }
+        let loader_entries = entries
+            .iter()
+            .filter_map(|(m, n, id)| export(m, n).map(|a| (a, *id)))
+            .collect();
+        Self {
+            cur: Owned(std::ptr::null_mut()),
+            loader_entries,
+            seen: Seen::new(1024),
+        }
     }
 }
 
@@ -75,7 +102,16 @@ impl Job for ThreadAudit {
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         for _ in 0..16 {
             let mut next = std::ptr::null_mut();
-            let st = unsafe { NtGetNextThread(GetCurrentProcess(), self.cur.0, THREAD_QUERY_INFORMATION, 0, 0, &mut next) };
+            let st = unsafe {
+                NtGetNextThread(
+                    GetCurrentProcess(),
+                    self.cur.0,
+                    THREAD_QUERY_INFORMATION,
+                    0,
+                    0,
+                    &mut next,
+                )
+            };
             if st < 0 {
                 self.cur = Owned(std::ptr::null_mut());
                 return Step::Done;
@@ -83,7 +119,13 @@ impl Job for ThreadAudit {
             self.cur = Owned(next);
             let mut start = 0usize;
             let st = unsafe {
-                NtQueryInformationThread(next, ThreadQuerySetWin32StartAddress, (&mut start as *mut usize).cast(), size_of::<usize>() as u32, std::ptr::null_mut())
+                NtQueryInformationThread(
+                    next,
+                    ThreadQuerySetWin32StartAddress,
+                    (&mut start as *mut usize).cast(),
+                    size_of::<usize>() as u32,
+                    std::ptr::null_mut(),
+                )
             };
             if st < 0 || start == 0 {
                 continue;
@@ -93,7 +135,12 @@ impl Job for ThreadAudit {
                 continue;
             }
             if let Some((_, api)) = self.loader_entries.iter().find(|(a, _)| *a == start) {
-                ctx.report_detail(FindingCode::ThreadStartLoader as u32, start as u64, tid, api.as_str_name());
+                ctx.report_detail(
+                    FindingCode::ThreadStartLoader as u32,
+                    start as u64,
+                    tid,
+                    api.as_str_name(),
+                );
                 continue;
             }
             match win::query(start) {

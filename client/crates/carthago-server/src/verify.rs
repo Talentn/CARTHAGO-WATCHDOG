@@ -1,9 +1,11 @@
 use std::path::Path;
 
-use serde::Deserialize;
 use carthago_crypto::time::now_unix;
-use carthago_crypto::token::{key_id, Claims, TokenError, TokenKeys, DEFAULT_LEEWAY_SECS, TOKEN_ISSUER};
+use carthago_crypto::token::{
+    key_id, Claims, TokenError, TokenKeys, DEFAULT_LEEWAY_SECS, TOKEN_ISSUER,
+};
 use carthago_crypto::VerifyingKey;
+use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 struct PublishedKey {
@@ -25,7 +27,8 @@ pub struct PublicKeys {
 
 impl PublicKeys {
     pub fn parse(json: &str) -> Result<Self, String> {
-        let j: PublicKeysJson = serde_json::from_str(json).map_err(|e| format!("public keys json: {e}"))?;
+        let j: PublicKeysJson =
+            serde_json::from_str(json).map_err(|e| format!("public keys json: {e}"))?;
         let server_identity = parse_key(&j.server_identity)?;
         let mut token_keys = TokenKeys::new();
         for k in &j.token_keys {
@@ -34,7 +37,10 @@ impl PublicKeys {
         if token_keys.is_empty() {
             return Err("public keys json: no token keys".into());
         }
-        Ok(Self { server_identity, token_keys })
+        Ok(Self {
+            server_identity,
+            token_keys,
+        })
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
@@ -48,7 +54,8 @@ fn parse_key(k: &PublishedKey) -> Result<VerifyingKey, String> {
         .ok()
         .and_then(|b| b.try_into().ok())
         .ok_or_else(|| format!("key {}: not 32 hex bytes", k.kid))?;
-    let key = VerifyingKey::from_bytes(&b).map_err(|_| format!("key {}: invalid Ed25519 point", k.kid))?;
+    let key = VerifyingKey::from_bytes(&b)
+        .map_err(|_| format!("key {}: invalid Ed25519 point", k.kid))?;
     if key_id(&key) != k.kid {
         return Err(format!("key {}: kid does not match the key", k.kid));
     }
@@ -89,7 +96,12 @@ pub struct Verifier {
 
 impl Verifier {
     pub fn new(keys: TokenKeys, tenant: impl Into<String>) -> Self {
-        Self { keys, tenant: tenant.into(), min_trust: 0, leeway_secs: DEFAULT_LEEWAY_SECS }
+        Self {
+            keys,
+            tenant: tenant.into(),
+            min_trust: 0,
+            leeway_secs: DEFAULT_LEEWAY_SECS,
+        }
     }
 
     /// Ranked queues can require e.g. trust level 2 (attested TPM device key).
@@ -113,10 +125,16 @@ impl Verifier {
             return Err(VerifyError::WrongIssuer(c.iss));
         }
         if c.tenant != self.tenant {
-            return Err(VerifyError::WrongTenant { got: c.tenant, want: self.tenant.clone() });
+            return Err(VerifyError::WrongTenant {
+                got: c.tenant,
+                want: self.tenant.clone(),
+            });
         }
         if c.trust_level < self.min_trust {
-            return Err(VerifyError::TrustTooLow { got: c.trust_level, need: self.min_trust });
+            return Err(VerifyError::TrustTooLow {
+                got: c.trust_level,
+                need: self.min_trust,
+            });
         }
         Ok(c)
     }
@@ -158,9 +176,15 @@ mod tests {
         let tok = sign_token(&sk, &claims("demo", 2));
         assert_eq!(v.verify_at(&tok, NOW + 10).unwrap().trust_level, 2);
 
-        assert_eq!(v.verify_at(&tok, NOW + 900 + 31).unwrap_err().class(), "expired");
+        assert_eq!(
+            v.verify_at(&tok, NOW + 900 + 31).unwrap_err().class(),
+            "expired"
+        );
         assert!(v.verify_at(&tok, NOW + 900 + 29).is_ok(), "within leeway");
-        assert_eq!(v.verify_at(&tok, NOW - 31).unwrap_err().class(), "not_yet_valid");
+        assert_eq!(
+            v.verify_at(&tok, NOW - 31).unwrap_err().class(),
+            "not_yet_valid"
+        );
 
         // Flip one bit in each part of the payload (claims, then signature).
         let prefix = "v4.public.".len();
@@ -171,12 +195,25 @@ mod tests {
             assert!(v.verify_at(&t, NOW).is_err(), "tamper at {pos} accepted");
         }
 
-        assert_eq!(v.verify_at(&sign_token(&sk, &claims("other", 2)), NOW).unwrap_err().class(), "wrong_tenant");
+        assert_eq!(
+            v.verify_at(&sign_token(&sk, &claims("other", 2)), NOW)
+                .unwrap_err()
+                .class(),
+            "wrong_tenant"
+        );
         let strict = setup().1.with_min_trust(3);
-        assert_eq!(strict.verify_at(&tok, NOW).unwrap_err().class(), "trust_too_low");
+        assert_eq!(
+            strict.verify_at(&tok, NOW).unwrap_err().class(),
+            "trust_too_low"
+        );
 
         let other = SigningKey::from_bytes(&[8; 32]);
-        assert_eq!(v.verify_at(&sign_token(&other, &claims("demo", 2)), NOW).unwrap_err().class(), "unknown_key");
+        assert_eq!(
+            v.verify_at(&sign_token(&other, &claims("demo", 2)), NOW)
+                .unwrap_err()
+                .class(),
+            "unknown_key"
+        );
     }
 
     #[test]

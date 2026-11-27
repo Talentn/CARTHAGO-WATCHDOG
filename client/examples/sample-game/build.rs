@@ -8,13 +8,24 @@ fn main() {
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }
-    cc::Build::new().file("game.c").include("../../../sdk/native/include").warnings(true).compile("carthago_sample_game_c");
+    cc::Build::new()
+        .file("game.c")
+        .include("../../../sdk/native/include")
+        .warnings(true)
+        .compile("carthago_sample_game_c");
     // OUT_DIR is under <target>/<profile>/build; the DLL and its import library are in
     // <target>/<profile> and <target>/<profile>/deps.
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let profile = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()).expect("OUT_DIR is not under a build directory");
+    let profile = out
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(|p| p.parent())
+        .expect("OUT_DIR is not under a build directory");
     println!("cargo:rustc-link-search=native={}", profile.display());
-    println!("cargo:rustc-link-search=native={}", profile.join("deps").display());
+    println!(
+        "cargo:rustc-link-search=native={}",
+        profile.join("deps").display()
+    );
     println!("cargo:rustc-link-lib=dylib=carthago_sentinel.dll");
     println!("cargo:rustc-link-lib=dylib=user32");
 }

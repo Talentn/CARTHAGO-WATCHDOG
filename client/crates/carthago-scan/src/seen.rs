@@ -21,7 +21,10 @@ pub struct Seen {
 
 impl Seen {
     pub fn new(cap: usize) -> Self {
-        Self { keys: Vec::with_capacity(cap.min(64)), cap }
+        Self {
+            keys: Vec::with_capacity(cap.min(64)),
+            cap,
+        }
     }
 
     pub fn contains(&self, key: u64) -> bool {

@@ -39,5 +39,9 @@ pub const FLAG_NAMES: [(u64, &str); 14] = [
 ];
 
 pub fn flag_names(flags: u64) -> Vec<&'static str> {
-    FLAG_NAMES.iter().filter(|(b, _)| flags & b != 0).map(|(_, n)| *n).collect()
+    FLAG_NAMES
+        .iter()
+        .filter(|(b, _)| flags & b != 0)
+        .map(|(_, n)| *n)
+        .collect()
 }

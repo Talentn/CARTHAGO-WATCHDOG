@@ -97,9 +97,14 @@ pub struct SessionKeys {
 /// HKDF-SHA256(ikm = shared secret, salt = transcript hash), one key per direction.
 pub fn derive_keys(shared: &[u8; 32], th: &[u8; 32]) -> SessionKeys {
     let hk = Hkdf::<Sha256>::new(Some(th), shared);
-    let mut keys = SessionKeys { c2s: [0; 32], s2c: [0; 32] };
-    hk.expand(INFO_C2S, &mut keys.c2s).expect("32 bytes is a valid HKDF length");
-    hk.expand(INFO_S2C, &mut keys.s2c).expect("32 bytes is a valid HKDF length");
+    let mut keys = SessionKeys {
+        c2s: [0; 32],
+        s2c: [0; 32],
+    };
+    hk.expand(INFO_C2S, &mut keys.c2s)
+        .expect("32 bytes is a valid HKDF length");
+    hk.expand(INFO_S2C, &mut keys.s2c)
+        .expect("32 bytes is a valid HKDF length");
     keys
 }
 

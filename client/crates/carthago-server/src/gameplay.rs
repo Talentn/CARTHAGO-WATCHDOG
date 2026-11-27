@@ -10,13 +10,16 @@
 //! only enqueues, and a full queue hands the batch back to the caller.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError};
+use std::sync::mpsc::{
+    channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError,
+    TrySendError,
+};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use carthago_net::{Pin, Stream};
-use prost::Message as _;
 use carthago_proto::v1 as pb;
+use prost::Message as _;
 use tungstenite::{Message as WsMessage, WebSocket};
 
 use crate::kick::connect;
@@ -139,14 +142,22 @@ impl MatchRecorder {
     /// [`MatchRecorder::decoy_replicated`]. Returns false, and counts a drop, when `id` is 0 or
     /// already exists, or [`MAX_DECOYS_ALIVE`] exist; recipients past
     /// [`MAX_DECOY_RECIPIENTS`] are dropped.
-    pub fn decoy_create(&mut self, id: u32, team: u32, recipients: &[u32], cloned_from: Option<u32>) -> bool {
+    pub fn decoy_create(
+        &mut self,
+        id: u32,
+        team: u32,
+        recipients: &[u32],
+        cloned_from: Option<u32>,
+    ) -> bool {
         self.v2 = true;
         if id == 0 || self.decoys.contains_key(&id) || self.decoys.len() >= MAX_DECOYS_ALIVE {
             self.dropped = self.dropped.saturating_add(1);
             return false;
         }
         let keep = recipients.len().min(MAX_DECOY_RECIPIENTS);
-        self.dropped = self.dropped.saturating_add((recipients.len() - keep) as u32);
+        self.dropped = self
+            .dropped
+            .saturating_add((recipients.len() - keep) as u32);
         let meta = pb::DecoyTrack {
             decoy_id: id,
             recipients: recipients[..keep].to_vec(),
@@ -157,8 +168,22 @@ impl MatchRecorder {
             cloned_from_slot: cloned_from.map_or(-1, |s| s as i32),
         };
         let stride = self.motion_stride;
-        let buf = MotionBuf { track: pb::MotionTrack { stride, ..Default::default() }, last_tick: 0, last: [0; 6] };
-        self.decoys.insert(id, DecoyBuf { meta, buf, ended: false });
+        let buf = MotionBuf {
+            track: pb::MotionTrack {
+                stride,
+                ..Default::default()
+            },
+            last_tick: 0,
+            last: [0; 6],
+        };
+        self.decoys.insert(
+            id,
+            DecoyBuf {
+                meta,
+                buf,
+                ended: false,
+            },
+        );
         true
     }
 
@@ -175,7 +200,9 @@ impl MatchRecorder {
     /// reporting its motion, for the post-roll before [`MatchRecorder::decoy_end`].
     pub fn decoy_unreplicated(&mut self, id: u32, tick: u32) {
         match self.decoys.get_mut(&id) {
-            Some(d) if !d.ended && d.meta.spawn_tick != 0 && d.meta.despawn_tick == 0 => d.meta.despawn_tick = tick.max(d.meta.spawn_tick),
+            Some(d) if !d.ended && d.meta.spawn_tick != 0 && d.meta.despawn_tick == 0 => {
+                d.meta.despawn_tick = tick.max(d.meta.spawn_tick)
+            }
             _ => self.dropped = self.dropped.saturating_add(1),
         }
     }
@@ -205,11 +232,27 @@ impl MatchRecorder {
             return;
         }
         self.decoy_samples += 1;
-        let v = [cm(pos_m[0]), cm(pos_m[1]), cm(pos_m[2]), cm(vel_m_s[0]), cm(vel_m_s[1]), cm(vel_m_s[2])];
+        let v = [
+            cm(pos_m[0]),
+            cm(pos_m[1]),
+            cm(pos_m[2]),
+            cm(vel_m_s[0]),
+            cm(vel_m_s[1]),
+            cm(vel_m_s[2]),
+        ];
         let b = &mut d.buf;
         if !b.track.x_cm.is_empty() && tick != b.last_tick + stride {
-            let done = std::mem::replace(&mut b.track, pb::MotionTrack { stride, ..Default::default() });
-            self.decoys_done.push(pb::DecoyTrack { track: Some(done), ..d.meta.clone() });
+            let done = std::mem::replace(
+                &mut b.track,
+                pb::MotionTrack {
+                    stride,
+                    ..Default::default()
+                },
+            );
+            self.decoys_done.push(pb::DecoyTrack {
+                track: Some(done),
+                ..d.meta.clone()
+            });
             b.last = [0; 6];
         }
         let t = &mut b.track;
@@ -227,12 +270,20 @@ impl MatchRecorder {
         b.last_tick = tick;
     }
 
-
     /// v2: the player's team (0 = solo), input device and whether the game assists their aim.
     /// These select the calibration segment the leak scorer judges them in.
-    pub fn player_profile(&mut self, slot: u32, team: u32, device: pb::InputDevice, aim_assist: bool) {
+    pub fn player_profile(
+        &mut self,
+        slot: u32,
+        team: u32,
+        device: pb::InputDevice,
+        aim_assist: bool,
+    ) {
         self.v2 = true;
-        let p = self.players.entry(slot).or_insert_with(|| pb::MatchPlayer { slot, ..Default::default() });
+        let p = self.players.entry(slot).or_insert_with(|| pb::MatchPlayer {
+            slot,
+            ..Default::default()
+        });
         let (t, d) = (team, device as i32);
         if p.team != t || p.input_device != d || p.aim_assist != aim_assist {
             p.team = t;
@@ -252,14 +303,20 @@ impl MatchRecorder {
     /// matches on the same version may call [`MatchRecorder::set_map_ref`] instead.
     pub fn set_map(&mut self, geometry: pb::MapGeometry) {
         self.v2 = true;
-        self.map = Some(pb::MapRef { map_id: geometry.map_id.clone(), version: geometry.version });
+        self.map = Some(pb::MapRef {
+            map_id: geometry.map_id.clone(),
+            version: geometry.version,
+        });
         self.geometry = Some(geometry);
     }
 
     /// v2: names a map version the gateway already holds, without resending its geometry.
     pub fn set_map_ref(&mut self, map_id: &str, version: u32) {
         self.v2 = true;
-        self.map = Some(pb::MapRef { map_id: map_id.into(), version });
+        self.map = Some(pb::MapRef {
+            map_id: map_id.into(),
+            version,
+        });
     }
 
     /// v2: motion is kept every `stride` ticks (default 4). Call before recording motion.
@@ -281,8 +338,24 @@ impl MatchRecorder {
             return;
         }
         self.motion_samples += 1;
-        let v = [cm(pos_m[0]), cm(pos_m[1]), cm(pos_m[2]), cm(vel_m_s[0]), cm(vel_m_s[1]), cm(vel_m_s[2])];
-        let fresh = |tick| MotionBuf { track: pb::MotionTrack { slot, first_tick: tick, stride, ..Default::default() }, last_tick: tick, last: [0; 6] };
+        let v = [
+            cm(pos_m[0]),
+            cm(pos_m[1]),
+            cm(pos_m[2]),
+            cm(vel_m_s[0]),
+            cm(vel_m_s[1]),
+            cm(vel_m_s[2]),
+        ];
+        let fresh = |tick| MotionBuf {
+            track: pb::MotionTrack {
+                slot,
+                first_tick: tick,
+                stride,
+                ..Default::default()
+            },
+            last_tick: tick,
+            last: [0; 6],
+        };
         let b = self.motion.entry(slot).or_insert_with(|| fresh(tick));
         if !b.track.x_cm.is_empty() && tick != b.last_tick + stride {
             let done = std::mem::replace(b, fresh(tick));
@@ -301,7 +374,14 @@ impl MatchRecorder {
     }
 
     /// v2: a sound the game played. `radius_m` is the game's own audibility rule for it.
-    pub fn sound(&mut self, tick: u32, source_slot: Option<u32>, kind: pb::SoundKind, pos_m: [f32; 3], radius_m: f32) {
+    pub fn sound(
+        &mut self,
+        tick: u32,
+        source_slot: Option<u32>,
+        kind: pb::SoundKind,
+        pos_m: [f32; 3],
+        radius_m: f32,
+    ) {
         self.v2 = true;
         if self.sounds.len() >= MAX_SOUNDS_PER_FLUSH {
             self.dropped = self.dropped.saturating_add(1);
@@ -341,7 +421,10 @@ impl MatchRecorder {
     /// Declares or updates a slot. `session_id` is the verified token's session ("" for bots),
     /// so the gateway can attach evidence to the session the client is running.
     pub fn player(&mut self, slot: u32, session_id: &str, player_hash: &str, mmr: i32) {
-        let p = self.players.entry(slot).or_insert_with(|| pb::MatchPlayer { slot, ..Default::default() });
+        let p = self.players.entry(slot).or_insert_with(|| pb::MatchPlayer {
+            slot,
+            ..Default::default()
+        });
         if p.session_id != session_id || p.player_hash != player_hash || p.mmr != mmr {
             p.session_id = session_id.into();
             p.player_hash = player_hash.into();
@@ -354,7 +437,10 @@ impl MatchRecorder {
     /// never counts toward a player's risk. The gateway ignores the mark on a slot that names
     /// a verified session.
     pub fn bot(&mut self, slot: u32, bot: bool) {
-        let p = self.players.entry(slot).or_insert_with(|| pb::MatchPlayer { slot, ..Default::default() });
+        let p = self.players.entry(slot).or_insert_with(|| pb::MatchPlayer {
+            slot,
+            ..Default::default()
+        });
         if p.bot != bot {
             p.bot = bot;
             self.players_dirty = true;
@@ -386,9 +472,20 @@ impl MatchRecorder {
         if self.view_reset.remove(&slot) {
             return;
         }
-        let t = self.aim.entry(slot).or_insert_with(|| pb::AimTrack { slot, first_tick: tick, ..Default::default() });
+        let t = self.aim.entry(slot).or_insert_with(|| pb::AimTrack {
+            slot,
+            first_tick: tick,
+            ..Default::default()
+        });
         if !t.yaw.is_empty() && t.first_tick + t.yaw.len() as u32 != tick {
-            let done = std::mem::replace(t, pb::AimTrack { slot, first_tick: tick, ..Default::default() });
+            let done = std::mem::replace(
+                t,
+                pb::AimTrack {
+                    slot,
+                    first_tick: tick,
+                    ..Default::default()
+                },
+            );
             self.aim_done.push(done);
         }
         t.yaw.push(yaw);
@@ -406,7 +503,12 @@ impl MatchRecorder {
 
     /// Server-side line-of-sight changes: `visible` when `target` enters `observer`'s view.
     pub fn visibility(&mut self, observer: u32, target: u32, tick: u32, visible: bool) {
-        self.visibility.push(pb::VisibilityEvent { observer_slot: observer, target_slot: target, tick, visible });
+        self.visibility.push(pb::VisibilityEvent {
+            observer_slot: observer,
+            target_slot: target,
+            tick,
+            visible,
+        });
     }
 
     /// Which opponents `observer` could see at `tick`, by the server's own line-of-sight
@@ -436,7 +538,11 @@ impl MatchRecorder {
     /// the crosshair arrives, not on every tick it stays there. The gateway measures how soon
     /// and how evenly the player's fire follows, which is what gives a trigger bot away.
     pub fn crosshair(&mut self, slot: u32, target: u32, tick: u32) {
-        self.crosshair.push(pb::CrosshairEvent { slot, target_slot: target, tick });
+        self.crosshair.push(pb::CrosshairEvent {
+            slot,
+            target_slot: target,
+            tick,
+        });
     }
 
     /// The client timestamp (µs) of a trigger press, as carried in the user command.
@@ -457,22 +563,44 @@ impl MatchRecorder {
         if self.tick > self.window_from {
             commands = std::mem::take(&mut self.commands)
                 .into_iter()
-                .map(|(slot, n)| pb::CommandWindow { slot, tick_from: self.window_from, tick_to: self.tick, commands: n })
+                .map(|(slot, n)| pb::CommandWindow {
+                    slot,
+                    tick_from: self.window_from,
+                    tick_to: self.tick,
+                    commands: n,
+                })
                 .collect();
             self.window_from = self.tick;
         }
-        let players = if std::mem::take(&mut self.players_dirty) { self.players.values().cloned().collect() } else { Vec::new() };
+        let players = if std::mem::take(&mut self.players_dirty) {
+            self.players.values().cloned().collect()
+        } else {
+            Vec::new()
+        };
         // Every batch's tracks start from absolute values, so a lost or rejected batch never
         // corrupts the next one.
         let mut motion = std::mem::take(&mut self.motion_done);
-        motion.extend(std::mem::take(&mut self.motion).into_values().map(|b| b.track));
+        motion.extend(
+            std::mem::take(&mut self.motion)
+                .into_values()
+                .map(|b| b.track),
+        );
         self.motion_samples = 0;
         let mut decoys = std::mem::take(&mut self.decoys_done);
         let stride = self.motion_stride;
         for d in self.decoys.values_mut() {
-            let track = std::mem::replace(&mut d.buf.track, pb::MotionTrack { stride, ..Default::default() });
+            let track = std::mem::replace(
+                &mut d.buf.track,
+                pb::MotionTrack {
+                    stride,
+                    ..Default::default()
+                },
+            );
             d.buf.last = [0; 6];
-            decoys.push(pb::DecoyTrack { track: (!track.x_cm.is_empty()).then_some(track), ..d.meta.clone() });
+            decoys.push(pb::DecoyTrack {
+                track: (!track.x_cm.is_empty()).then_some(track),
+                ..d.meta.clone()
+            });
         }
         self.decoys.retain(|_, d| !d.ended);
         self.decoy_samples = 0;
@@ -486,7 +614,13 @@ impl MatchRecorder {
             visibility: std::mem::take(&mut self.visibility),
             crosshair: std::mem::take(&mut self.crosshair),
             commands,
-            triggers: std::mem::take(&mut self.triggers).into_iter().map(|(slot, t)| pb::TriggerPresses { slot, client_time_us: t }).collect(),
+            triggers: std::mem::take(&mut self.triggers)
+                .into_iter()
+                .map(|(slot, t)| pb::TriggerPresses {
+                    slot,
+                    client_time_us: t,
+                })
+                .collect(),
             match_over,
             schema_version: if self.v2 { SCHEMA_V2 } else { 0 },
             mode: self.mode as i32,
@@ -509,9 +643,18 @@ pub enum IngestEvent {
     /// `accepted = false` means the gateway already had this batch (a resend after reconnect).
     /// `warning` is set when the gateway could only partly use it (for example it refused the
     /// map geometry); the batch is not resent.
-    Acked { match_id: String, batch_seq: u64, accepted: bool, warning: String },
+    Acked {
+        match_id: String,
+        batch_seq: u64,
+        accepted: bool,
+        warning: String,
+    },
     /// The gateway refused the batch for good (malformed); it is not retried.
-    Rejected { match_id: String, batch_seq: u64, error: String },
+    Rejected {
+        match_id: String,
+        batch_seq: u64,
+        error: String,
+    },
 }
 
 pub struct GameplayStream {
@@ -530,7 +673,9 @@ impl GameplayStream {
     pub fn start(url: &str, server_key: &str, tls_pins: &[Pin]) -> (Self, Receiver<IngestEvent>) {
         let (url, key, pins) = (url.to_owned(), server_key.to_owned(), tls_pins.to_vec());
         Self::start_with(move |rx, ev_tx| {
-            std::thread::Builder::new().name("carthago-gs-ingest".into()).spawn(move || run(&url, &key, &pins, rx, ev_tx))
+            std::thread::Builder::new()
+                .name("carthago-gs-ingest".into())
+                .spawn(move || run(&url, &key, &pins, rx, ev_tx))
         })
     }
 
@@ -538,22 +683,41 @@ impl GameplayStream {
     /// reports [`IngestEvent::Disconnected`] once and hands every batch back from
     /// [`GameplayStream::send`]; it does not take the game server down.
     fn start_with(
-        spawn: impl FnOnce(Receiver<pb::GameplayBatch>, Sender<IngestEvent>) -> std::io::Result<JoinHandle<()>>,
+        spawn: impl FnOnce(
+            Receiver<pb::GameplayBatch>,
+            Sender<IngestEvent>,
+        ) -> std::io::Result<JoinHandle<()>>,
     ) -> (Self, Receiver<IngestEvent>) {
         let (tx, rx) = sync_channel(QUEUE);
         let (ev_tx, ev_rx) = channel();
         match spawn(rx, ev_tx.clone()) {
-            Ok(thread) => (Self { tx: Some(tx), thread: Some(thread) }, ev_rx),
+            Ok(thread) => (
+                Self {
+                    tx: Some(tx),
+                    thread: Some(thread),
+                },
+                ev_rx,
+            ),
             Err(e) => {
-                let _ = ev_tx.send(IngestEvent::Disconnected(format!("gameplay stream thread not started: {e}")));
-                (Self { tx: None, thread: None }, ev_rx)
+                let _ = ev_tx.send(IngestEvent::Disconnected(format!(
+                    "gameplay stream thread not started: {e}"
+                )));
+                (
+                    Self {
+                        tx: None,
+                        thread: None,
+                    },
+                    ev_rx,
+                )
             }
         }
     }
 
     /// Queues a batch. Never blocks; a full queue returns the batch to the caller.
     pub fn send(&self, batch: pb::GameplayBatch) -> Result<(), Box<pb::GameplayBatch>> {
-        let Some(tx) = &self.tx else { return Err(Box::new(batch)) };
+        let Some(tx) = &self.tx else {
+            return Err(Box::new(batch));
+        };
         tx.try_send(batch).map_err(|e| match e {
             TrySendError::Full(b) | TrySendError::Disconnected(b) => Box::new(b),
         })
@@ -585,32 +749,53 @@ fn deliver(ws: &mut WebSocket<Stream>, b: &pb::GameplayBatch, ev: &Sender<Ingest
     while Instant::now() < deadline {
         match ws.read() {
             Ok(WsMessage::Binary(data)) => {
-                let Ok(ack) = pb::IngestAck::decode(&data[..]) else { return Outcome::Lost("undecodable ack".into()) };
+                let Ok(ack) = pb::IngestAck::decode(&data[..]) else {
+                    return Outcome::Lost("undecodable ack".into());
+                };
                 if ack.match_id != b.match_id || ack.batch_seq != b.batch_seq {
                     continue;
                 }
                 return match ack.error.as_str() {
                     "" => {
-                        let _ = ev.send(IngestEvent::Acked { match_id: ack.match_id, batch_seq: ack.batch_seq, accepted: ack.accepted, warning: ack.warning });
+                        let _ = ev.send(IngestEvent::Acked {
+                            match_id: ack.match_id,
+                            batch_seq: ack.batch_seq,
+                            accepted: ack.accepted,
+                            warning: ack.warning,
+                        });
                         Outcome::Done
                     }
                     "busy" | "context deadline exceeded" => Outcome::Retry,
                     _ => {
-                        let _ = ev.send(IngestEvent::Rejected { match_id: ack.match_id, batch_seq: ack.batch_seq, error: ack.error });
+                        let _ = ev.send(IngestEvent::Rejected {
+                            match_id: ack.match_id,
+                            batch_seq: ack.batch_seq,
+                            error: ack.error,
+                        });
                         Outcome::Done
                     }
                 };
             }
             Ok(WsMessage::Close(_)) => return Outcome::Lost("closed by gateway".into()),
             Ok(_) => {}
-            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
             Err(e) => return Outcome::Lost(e.to_string()),
         }
     }
     Outcome::Lost("no ack".into())
 }
 
-fn run(url: &str, key: &str, pins: &[Pin], rx: Receiver<pb::GameplayBatch>, ev: Sender<IngestEvent>) {
+fn run(
+    url: &str,
+    key: &str,
+    pins: &[Pin],
+    rx: Receiver<pb::GameplayBatch>,
+    ev: Sender<IngestEvent>,
+) {
     let mut pending: VecDeque<pb::GameplayBatch> = VecDeque::new();
     let mut closed = false;
     let mut backoff = Duration::from_millis(250);
@@ -682,13 +867,20 @@ mod tests {
 
     #[test]
     fn a_stream_that_cannot_start_reports_it_and_returns_batches() {
-        let (stream, events) = GameplayStream::start_with(|_, _| Err(std::io::Error::other("no threads left")));
+        let (stream, events) =
+            GameplayStream::start_with(|_, _| Err(std::io::Error::other("no threads left")));
         match events.try_recv() {
             Ok(IngestEvent::Disconnected(why)) => assert!(why.contains("no threads left"), "{why}"),
             other => panic!("expected a Disconnected event, got {other:?}"),
         }
-        let batch = pb::GameplayBatch { match_id: "m".into(), batch_seq: 1, ..Default::default() };
-        let back = stream.send(batch.clone()).expect_err("nothing can deliver the batch");
+        let batch = pb::GameplayBatch {
+            match_id: "m".into(),
+            batch_seq: 1,
+            ..Default::default()
+        };
+        let back = stream
+            .send(batch.clone())
+            .expect_err("nothing can deliver the batch");
         assert_eq!(*back, batch);
         drop(stream);
         assert!(events.try_recv().is_err());
@@ -703,16 +895,33 @@ mod tests {
         r.visible_now(1, 40, &[4, 7]);
         r.visible_now(3, 40, &[1]);
         r.visible_now(1, 50, &[]);
-        let got: Vec<(u32, u32, u32, bool)> =
-            r.flush(false).visibility.iter().map(|v| (v.observer_slot, v.target_slot, v.tick, v.visible)).collect();
+        let got: Vec<(u32, u32, u32, bool)> = r
+            .flush(false)
+            .visibility
+            .iter()
+            .map(|v| (v.observer_slot, v.target_slot, v.tick, v.visible))
+            .collect();
         assert_eq!(
             got,
-            vec![(1, 2, 20, true), (1, 4, 20, true), (1, 7, 40, true), (1, 2, 40, false), (3, 1, 40, true), (1, 4, 50, false), (1, 7, 50, false)]
+            vec![
+                (1, 2, 20, true),
+                (1, 4, 20, true),
+                (1, 7, 40, true),
+                (1, 2, 40, false),
+                (3, 1, 40, true),
+                (1, 4, 50, false),
+                (1, 7, 50, false)
+            ]
         );
         // The last list is kept across a flush.
         r.visible_now(3, 60, &[1]);
         r.visible_now(3, 70, &[]);
-        let got: Vec<(u32, u32, bool)> = r.flush(true).visibility.iter().map(|v| (v.target_slot, v.tick, v.visible)).collect();
+        let got: Vec<(u32, u32, bool)> = r
+            .flush(true)
+            .visibility
+            .iter()
+            .map(|v| (v.target_slot, v.tick, v.visible))
+            .collect();
         assert_eq!(got, vec![(1, 70, false)]);
     }
 
@@ -749,17 +958,40 @@ mod tests {
         r.set_tick(110);
         r.trigger(1, 1000);
         r.crosshair(1, 2, 101);
-        r.shot(pb::ShotEvent { slot: 1, tick: 102, target_slot: -1, ..Default::default() });
+        r.shot(pb::ShotEvent {
+            slot: 1,
+            tick: 102,
+            target_slot: -1,
+            ..Default::default()
+        });
         let b = r.flush(false);
-        assert_eq!((b.match_id.as_str(), b.batch_seq, b.tick_rate), ("m", 1, 64));
+        assert_eq!(
+            (b.match_id.as_str(), b.batch_seq, b.tick_rate),
+            ("m", 1, 64)
+        );
         assert_eq!(b.players.len(), 1);
         assert_eq!(b.aim.len(), 2);
         assert_eq!((b.aim[0].first_tick, b.aim[0].yaw.len()), (100, 4));
         assert_eq!((b.aim[1].first_tick, b.aim[1].yaw.len()), (110, 1));
-        assert_eq!(b.commands, vec![pb::CommandWindow { slot: 1, tick_from: 100, tick_to: 110, commands: 4 }]);
+        assert_eq!(
+            b.commands,
+            vec![pb::CommandWindow {
+                slot: 1,
+                tick_from: 100,
+                tick_to: 110,
+                commands: 4
+            }]
+        );
         assert_eq!(b.triggers[0].client_time_us, vec![1000]);
         assert_eq!(b.shots.len(), 1);
-        assert_eq!(b.crosshair, vec![pb::CrosshairEvent { slot: 1, target_slot: 2, tick: 101 }]);
+        assert_eq!(
+            b.crosshair,
+            vec![pb::CrosshairEvent {
+                slot: 1,
+                target_slot: 2,
+                tick: 101
+            }]
+        );
 
         // Unchanged players are not resent; an empty window carries its commands forward.
         r.player(1, "sess", "p1", 1500);
@@ -769,7 +1001,15 @@ mod tests {
         assert!(b.players.is_empty() && b.commands.is_empty() && b.aim.is_empty());
         r.set_tick(120);
         let b = r.flush(true);
-        assert_eq!(b.commands, vec![pb::CommandWindow { slot: 1, tick_from: 110, tick_to: 120, commands: 1 }]);
+        assert_eq!(
+            b.commands,
+            vec![pb::CommandWindow {
+                slot: 1,
+                tick_from: 110,
+                tick_to: 120,
+                commands: 1
+            }]
+        );
         assert!(b.match_over);
     }
 
@@ -777,7 +1017,12 @@ mod tests {
         let mut cur = [0i32; 6];
         (0..t.x_cm.len())
             .map(|i| {
-                for (k, v) in [&t.x_cm, &t.y_cm, &t.z_cm, &t.vx_cm_s, &t.vy_cm_s, &t.vz_cm_s].iter().enumerate() {
+                for (k, v) in [
+                    &t.x_cm, &t.y_cm, &t.z_cm, &t.vx_cm_s, &t.vy_cm_s, &t.vz_cm_s,
+                ]
+                .iter()
+                .enumerate()
+                {
                     cur[k] = cur[k].wrapping_add(v[i]);
                 }
                 cur
@@ -799,7 +1044,11 @@ mod tests {
     fn motion_is_strided_delta_coded_and_absolute_per_batch() {
         let mut r = MatchRecorder::new("m", 64);
         r.set_mode(pb::GameMode::Extraction);
-        r.set_map(pb::MapGeometry { map_id: "yard".into(), version: 3, ..Default::default() });
+        r.set_map(pb::MapGeometry {
+            map_id: "yard".into(),
+            version: 3,
+            ..Default::default()
+        });
         r.player(2, "s", "p", 0);
         r.player_profile(2, 1, pb::InputDevice::Controller, true);
         for t in 0..16u32 {
@@ -809,31 +1058,66 @@ mod tests {
         let b = r.flush(false);
         assert_eq!(b.schema_version, SCHEMA_V2);
         assert_eq!(b.mode, pb::GameMode::Extraction as i32);
-        assert_eq!(b.map, Some(pb::MapRef { map_id: "yard".into(), version: 3 }));
+        assert_eq!(
+            b.map,
+            Some(pb::MapRef {
+                map_id: "yard".into(),
+                version: 3
+            })
+        );
         assert!(b.map_geometry.is_some());
-        assert_eq!((b.players[0].team, b.players[0].input_device, b.players[0].aim_assist), (1, pb::InputDevice::Controller as i32, true));
+        assert_eq!(
+            (
+                b.players[0].team,
+                b.players[0].input_device,
+                b.players[0].aim_assist
+            ),
+            (1, pb::InputDevice::Controller as i32, true)
+        );
         assert_eq!(b.motion.len(), 2);
         let t = &b.motion[0];
-        assert_eq!((t.slot, t.first_tick, t.stride, t.x_cm.len()), (2, 100, 4, 4));
+        assert_eq!(
+            (t.slot, t.first_tick, t.stride, t.x_cm.len()),
+            (2, 100, 4, 4)
+        );
         let s = decode_track(t);
         assert_eq!(s[0], [0, 100, 170, 400, 0, 0]);
         assert_eq!(s[3], [300, 100, 170, 400, 0, 0]);
-        assert_eq!((b.motion[1].first_tick, decode_track(&b.motion[1])[0][0]), (140, 900));
+        assert_eq!(
+            (b.motion[1].first_tick, decode_track(&b.motion[1])[0][0]),
+            (140, 900)
+        );
 
         r.motion(2, 144, [9.5, 9.0, 1.7], [0.0; 3]);
         let b = r.flush(true);
-        assert!(b.map_geometry.is_none(), "geometry goes with one batch only");
+        assert!(
+            b.map_geometry.is_none(),
+            "geometry goes with one batch only"
+        );
         assert_eq!(b.map.as_ref().unwrap().map_id, "yard");
-        assert_eq!(decode_track(&b.motion[0])[0][0], 950, "each batch starts absolute");
+        assert_eq!(
+            decode_track(&b.motion[0])[0][0],
+            950,
+            "each batch starts absolute"
+        );
     }
 
     #[test]
     fn v2_events_are_capped_and_counted() {
         let mut r = MatchRecorder::new("m", 64);
         for i in 0..(MAX_SOUNDS_PER_FLUSH + 5) {
-            r.sound(i as u32, Some(1), pb::SoundKind::Footstep, [1.0, 2.0, 0.0], 18.0);
+            r.sound(
+                i as u32,
+                Some(1),
+                pb::SoundKind::Footstep,
+                [1.0, 2.0, 0.0],
+                18.0,
+            );
         }
-        r.item(pb::ItemEvent { item_id: 0, ..Default::default() });
+        r.item(pb::ItemEvent {
+            item_id: 0,
+            ..Default::default()
+        });
         for slot in 0..200u32 {
             for t in 0..400u32 {
                 r.motion(slot, t * 4, [0.0; 3], [0.0; 3]);
@@ -844,16 +1128,25 @@ mod tests {
         assert_eq!(b.sounds[0].radius_cm, 1800);
         let samples: usize = b.motion.iter().map(|t| t.x_cm.len()).sum();
         assert_eq!(samples, MAX_MOTION_SAMPLES_PER_FLUSH);
-        assert_eq!(b.dropped_events as usize, 5 + 1 + (200 * 400 - MAX_MOTION_SAMPLES_PER_FLUSH));
+        assert_eq!(
+            b.dropped_events as usize,
+            5 + 1 + (200 * 400 - MAX_MOTION_SAMPLES_PER_FLUSH)
+        );
         assert_eq!(r.flush(false).dropped_events, 0);
     }
 
     #[test]
     fn decoys_report_lifecycle_track_and_recipients() {
         let mut r = MatchRecorder::new("m", 64);
-        assert!(r.flush(false).decoys.is_empty(), "no decoys unless the game creates one");
+        assert!(
+            r.flush(false).decoys.is_empty(),
+            "no decoys unless the game creates one"
+        );
         assert!(r.decoy_create(7, 2, &[3], Some(5)));
-        assert!(!r.decoy_create(7, 2, &[3], None), "ids are unique while the decoy exists");
+        assert!(
+            !r.decoy_create(7, 2, &[3], None),
+            "ids are unique while the decoy exists"
+        );
         assert!(!r.decoy_create(0, 2, &[3], None));
         for t in 100..112u32 {
             r.decoy_motion(7, t, [30.0 + t as f32 * 0.05, 12.0, 1.6], [3.2, 0.0, 0.0]);
@@ -864,7 +1157,17 @@ mod tests {
         assert_eq!(b.schema_version, SCHEMA_V2);
         assert_eq!(b.dropped_events, 4);
         let d = &b.decoys[0];
-        assert_eq!((d.decoy_id, d.team, d.spawn_tick, d.despawn_tick, d.cloned_from_slot), (7, 2, 0, 0, 5), "pre-roll: reported, not replicated");
+        assert_eq!(
+            (
+                d.decoy_id,
+                d.team,
+                d.spawn_tick,
+                d.despawn_tick,
+                d.cloned_from_slot
+            ),
+            (7, 2, 0, 0, 5),
+            "pre-roll: reported, not replicated"
+        );
         assert_eq!(d.recipients, vec![3]);
         let t = d.track.as_ref().unwrap();
         assert_eq!((t.first_tick, t.stride, t.x_cm.len()), (100, 4, 3));
@@ -878,22 +1181,42 @@ mod tests {
         r.decoy_motion(7, 120, [36.0, 13.0, 1.6], [0.0; 3]); // post-roll
         let b = r.flush(false);
         let d = &b.decoys[0];
-        assert_eq!((d.spawn_tick, d.despawn_tick, b.dropped_events), (113, 118, 1));
-        assert_eq!(decode_track(d.track.as_ref().unwrap())[0][0], 3600, "each batch starts absolute");
-        assert_eq!(d.track.as_ref().unwrap().x_cm.len(), 3, "post-roll motion is kept");
+        assert_eq!(
+            (d.spawn_tick, d.despawn_tick, b.dropped_events),
+            (113, 118, 1)
+        );
+        assert_eq!(
+            decode_track(d.track.as_ref().unwrap())[0][0],
+            3600,
+            "each batch starts absolute"
+        );
+        assert_eq!(
+            d.track.as_ref().unwrap().x_cm.len(),
+            3,
+            "post-roll motion is kept"
+        );
 
         r.decoy_end(7);
         r.decoy_motion(7, 124, [36.0, 12.0, 1.6], [0.0; 3]); // after the end
         let b = r.flush(false);
-        assert_eq!((b.decoys.len(), b.decoys[0].despawn_tick, b.dropped_events), (1, 118, 1));
-        assert!(r.flush(false).decoys.is_empty(), "forgotten once its end was sent");
+        assert_eq!(
+            (b.decoys.len(), b.decoys[0].despawn_tick, b.dropped_events),
+            (1, 118, 1)
+        );
+        assert!(
+            r.flush(false).decoys.is_empty(),
+            "forgotten once its end was sent"
+        );
 
         for id in 1..=(MAX_DECOYS_ALIVE as u32 + 2) {
             r.decoy_create(id, 1, &[1; MAX_DECOY_RECIPIENTS + 1], None);
         }
         let b = r.flush(false);
         assert_eq!(b.decoys.len(), MAX_DECOYS_ALIVE);
-        assert!(b.decoys.iter().all(|d| d.recipients.len() == MAX_DECOY_RECIPIENTS && d.track.is_none()));
+        assert!(b
+            .decoys
+            .iter()
+            .all(|d| d.recipients.len() == MAX_DECOY_RECIPIENTS && d.track.is_none()));
         assert_eq!(b.dropped_events as usize, MAX_DECOYS_ALIVE + 2);
     }
 
@@ -936,20 +1259,28 @@ mod tests {
                 let (tcp, _) = listener.accept().unwrap();
                 let mut ws = tungstenite::accept(tcp).unwrap();
                 while let Ok(msg) = ws.read() {
-                    let WsMessage::Binary(data) = msg else { continue };
+                    let WsMessage::Binary(data) = msg else {
+                        continue;
+                    };
                     let b = pb::GameplayBatch::decode(&data[..]).unwrap();
                     if b.batch_seq == 2 && !dropped_once {
                         dropped_once = true;
                         break; // connection lost before the ack
                     }
-                    let mut ack = pb::IngestAck { match_id: b.match_id.clone(), batch_seq: b.batch_seq, accepted: true, ..Default::default() };
+                    let mut ack = pb::IngestAck {
+                        match_id: b.match_id.clone(),
+                        batch_seq: b.batch_seq,
+                        accepted: true,
+                        ..Default::default()
+                    };
                     if busy_sent.insert(b.batch_seq) {
                         ack.accepted = false;
                         ack.error = "busy".into();
                     } else {
                         seen.push(b.batch_seq);
                     }
-                    ws.send(WsMessage::Binary(ack.encode_to_vec().into())).unwrap();
+                    ws.send(WsMessage::Binary(ack.encode_to_vec().into()))
+                        .unwrap();
                     if seen.len() == batches {
                         break;
                     }
@@ -974,7 +1305,11 @@ mod tests {
         let acked: Vec<u64> = events
             .try_iter()
             .filter_map(|e| match e {
-                IngestEvent::Acked { batch_seq, accepted: true, .. } => Some(batch_seq),
+                IngestEvent::Acked {
+                    batch_seq,
+                    accepted: true,
+                    ..
+                } => Some(batch_seq),
                 _ => None,
             })
             .collect();
@@ -983,9 +1318,16 @@ mod tests {
 
     #[test]
     fn drop_does_not_hang_without_a_gateway() {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let (stream, _events) = GameplayStream::start(&format!("ws://127.0.0.1:{port}/v1/ingest"), "k", &[]);
-        stream.send(MatchRecorder::new("m", 64).flush(true)).unwrap();
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let (stream, _events) =
+            GameplayStream::start(&format!("ws://127.0.0.1:{port}/v1/ingest"), "k", &[]);
+        stream
+            .send(MatchRecorder::new("m", 64).flush(true))
+            .unwrap();
         let t = Instant::now();
         drop(stream);
         assert!(t.elapsed() < Duration::from_secs(15));

@@ -3,13 +3,20 @@ use std::time::Duration;
 use carthago_proto::v1::{DebugSignal, FindingCode};
 use carthago_sched::{Ctx, Job, JobBudget, Step};
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
-use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessDebugFlags, ProcessDebugObjectHandle, ProcessDebugPort};
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationProcess, ProcessDebugFlags, ProcessDebugObjectHandle, ProcessDebugPort,
+};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
-use windows_sys::Win32::System::Diagnostics::Debug::{GetThreadContext, IsDebuggerPresent, CONTEXT, CONTEXT_DEBUG_REGISTERS_AMD64};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThread};
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    GetThreadContext, IsDebuggerPresent, CONTEXT, CONTEXT_DEBUG_REGISTERS_AMD64,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThread,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetTopWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-    GWL_EXSTYLE, GW_HWNDNEXT, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    GetForegroundWindow, GetTopWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, GW_HWNDNEXT, WS_EX_LAYERED,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 use crate::drivers;
@@ -44,12 +51,23 @@ pub struct OverlayWindows {
 impl OverlayWindows {
     pub fn new() -> Self {
         let self_pid = unsafe { GetCurrentProcessId() };
-        Self { self_pid, game_pid: self_pid, cell: None, game: None, cur: 0, seen: Seen::new(128) }
+        Self {
+            self_pid,
+            game_pid: self_pid,
+            cell: None,
+            game: None,
+            cur: 0,
+            seen: Seen::new(128),
+        }
     }
 
     /// Watches the windows over a companion's target process. Idle until the target is set.
     pub fn for_target(cell: std::sync::Arc<TargetCell>) -> Self {
-        Self { game_pid: 0, cell: Some(cell), ..Self::new() }
+        Self {
+            game_pid: 0,
+            cell: Some(cell),
+            ..Self::new()
+        }
     }
 }
 
@@ -90,7 +108,9 @@ impl Job for OverlayWindows {
         }
     }
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
-        let Some(game) = self.game else { return Step::Done };
+        let Some(game) = self.game else {
+            return Step::Done;
+        };
         const WANT: isize = (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST) as isize;
         for _ in 0..32 {
             let h = self.cur as HWND;
@@ -104,11 +124,20 @@ impl Job for OverlayWindows {
             }
             let pid = window_pid(h);
             let mut r: RECT = unsafe { std::mem::zeroed() };
-            if pid == self.self_pid || pid == self.game_pid || unsafe { GetWindowRect(h, &mut r) } == 0 || !overlaps(&r, &game) {
+            if pid == self.self_pid
+                || pid == self.game_pid
+                || unsafe { GetWindowRect(h, &mut r) } == 0
+                || !overlaps(&r, &game)
+            {
                 continue;
             }
             if self.seen.first(pid as u64) {
-                ctx.report_detail(FindingCode::OverlayWindow as u32, pid as u64, ex as u64, &win::process_image_name(pid));
+                ctx.report_detail(
+                    FindingCode::OverlayWindow as u32,
+                    pid as u64,
+                    ex as u64,
+                    &win::process_image_name(pid),
+                );
             }
         }
         Step::Continue
@@ -133,25 +162,54 @@ impl DebuggerSignals {
             m |= DebugSignal::PebBeingDebugged as u64;
         }
         let mut port = 0usize;
-        if unsafe { NtQueryInformationProcess(p, ProcessDebugPort, (&mut port as *mut usize).cast(), size_of::<usize>() as u32, std::ptr::null_mut()) } >= 0
+        if unsafe {
+            NtQueryInformationProcess(
+                p,
+                ProcessDebugPort,
+                (&mut port as *mut usize).cast(),
+                size_of::<usize>() as u32,
+                std::ptr::null_mut(),
+            )
+        } >= 0
             && port != 0
         {
             m |= DebugSignal::DebugPort as u64;
         }
         let mut obj: usize = 0;
-        if unsafe { NtQueryInformationProcess(p, ProcessDebugObjectHandle, (&mut obj as *mut usize).cast(), size_of::<usize>() as u32, std::ptr::null_mut()) } >= 0 {
+        if unsafe {
+            NtQueryInformationProcess(
+                p,
+                ProcessDebugObjectHandle,
+                (&mut obj as *mut usize).cast(),
+                size_of::<usize>() as u32,
+                std::ptr::null_mut(),
+            )
+        } >= 0
+        {
             m |= DebugSignal::DebugObject as u64;
             if obj != 0 {
                 unsafe { CloseHandle(obj as _) };
             }
         }
         let mut flags = 1u32;
-        if unsafe { NtQueryInformationProcess(p, ProcessDebugFlags, (&mut flags as *mut u32).cast(), 4, std::ptr::null_mut()) } >= 0 && flags == 0 {
+        if unsafe {
+            NtQueryInformationProcess(
+                p,
+                ProcessDebugFlags,
+                (&mut flags as *mut u32).cast(),
+                4,
+                std::ptr::null_mut(),
+            )
+        } >= 0
+            && flags == 0
+        {
             m |= DebugSignal::NoInheritFlag as u64;
         }
         let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
         ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS_AMD64;
-        if unsafe { GetThreadContext(GetCurrentThread(), &mut ctx) } != 0 && (ctx.Dr0 | ctx.Dr1 | ctx.Dr2 | ctx.Dr3) != 0 {
+        if unsafe { GetThreadContext(GetCurrentThread(), &mut ctx) } != 0
+            && (ctx.Dr0 | ctx.Dr1 | ctx.Dr2 | ctx.Dr3) != 0
+        {
             m |= DebugSignal::HardwareBreakpoint as u64;
         }
         // KUSER_SHARED_DATA.KdDebuggerEnabled; the page is mapped read-only in every process.
@@ -211,7 +269,10 @@ const MAX_MODULE_BUF: usize = 1 << 20;
 
 impl VulnerableDrivers {
     pub fn new() -> Self {
-        Self { buf: vec![0; 128 * 1024], seen: Seen::new(64) }
+        Self {
+            buf: vec![0; 128 * 1024],
+            seen: Seen::new(64),
+        }
     }
 }
 
@@ -238,7 +299,14 @@ impl Job for VulnerableDrivers {
     fn begin(&mut self) {}
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         let mut need = 0u32;
-        let st = unsafe { NtQuerySystemInformation(SYSTEM_MODULE_INFORMATION, self.buf.as_mut_ptr().cast(), self.buf.len() as u32, &mut need) };
+        let st = unsafe {
+            NtQuerySystemInformation(
+                SYSTEM_MODULE_INFORMATION,
+                self.buf.as_mut_ptr().cast(),
+                self.buf.len() as u32,
+                &mut need,
+            )
+        };
         if st < 0 {
             if (need as usize) > self.buf.len() && (need as usize) <= MAX_MODULE_BUF {
                 self.buf.resize(need as usize + 4096, 0);
@@ -251,7 +319,9 @@ impl Job for VulnerableDrivers {
             let name_off = u16::from_le_bytes([e[38], e[39]]) as usize;
             let path = &e[40..296];
             let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
-            let Some(file) = path.get(name_off.min(end)..end) else { continue };
+            let Some(file) = path.get(name_off.min(end)..end) else {
+                continue;
+            };
             if let Some(hit) = drivers::match_name(file) {
                 if self.seen.first(fnv1a(&[hit.as_bytes()])) {
                     ctx.report_detail(FindingCode::VulnerableDriver as u32, 0, 0, hit);

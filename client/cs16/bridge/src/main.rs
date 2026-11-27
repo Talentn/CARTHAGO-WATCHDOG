@@ -52,13 +52,21 @@ struct Args(Vec<String>);
 
 impl Args {
     fn get(&self, name: &str) -> Option<String> {
-        self.0.iter().position(|a| a == name).and_then(|i| self.0.get(i + 1)).cloned()
+        self.0
+            .iter()
+            .position(|a| a == name)
+            .and_then(|i| self.0.get(i + 1))
+            .cloned()
     }
     fn get_or(&self, name: &str, default: &str) -> String {
         self.get(name).unwrap_or_else(|| default.to_owned())
     }
     fn all(&self, name: &str) -> Vec<String> {
-        self.0.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect()
+        self.0
+            .windows(2)
+            .filter(|w| w[0] == name)
+            .map(|w| w[1].clone())
+            .collect()
     }
     fn has(&self, name: &str) -> bool {
         self.0.iter().any(|a| a == name)
@@ -96,30 +104,59 @@ impl Sink {
     fn open(a: &Args) -> Result<Self, String> {
         let keys = a.get("--keys").ok_or("--keys is required")?;
         let url = a.get_or("--ingest", "wss://127.0.0.1:8750/v1/ingest");
-        let pins = parse_keys(&std::fs::read_to_string(&keys).map_err(|e| format!("{keys}: {e}"))?)?.tls_pins;
+        let pins =
+            parse_keys(&std::fs::read_to_string(&keys).map_err(|e| format!("{keys}: {e}"))?)?
+                .tls_pins;
         if url.starts_with("wss://") && pins.is_empty() {
-            return Err("the gateway published no TLS key pins; refusing an unpinned wss:// connection".into());
+            return Err(
+                "the gateway published no TLS key pins; refusing an unpinned wss:// connection"
+                    .into(),
+            );
         }
-        let (stream, events) = GameplayStream::start(&url, &a.get_or("--server-key", "demo-server-key"), &pins);
-        Ok(Self { stream: Some(stream), events, sent: 0, acked: 0, duplicates: 0, rejected: 0, warnings: 0 })
+        let (stream, events) =
+            GameplayStream::start(&url, &a.get_or("--server-key", "demo-server-key"), &pins);
+        Ok(Self {
+            stream: Some(stream),
+            events,
+            sent: 0,
+            acked: 0,
+            duplicates: 0,
+            rejected: 0,
+            warnings: 0,
+        })
     }
 
     fn drain(&mut self, log: &mut Log) {
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 IngestEvent::Connected => log.line("gateway: connected"),
-                IngestEvent::Disconnected(why) => log.line(&format!("gateway: disconnected ({why}); batches wait and are resent")),
-                IngestEvent::Acked { match_id, batch_seq, accepted, warning } => {
+                IngestEvent::Disconnected(why) => log.line(&format!(
+                    "gateway: disconnected ({why}); batches wait and are resent"
+                )),
+                IngestEvent::Acked {
+                    match_id,
+                    batch_seq,
+                    accepted,
+                    warning,
+                } => {
                     self.acked += 1;
                     self.duplicates += !accepted as u64;
                     if !warning.is_empty() {
                         self.warnings += 1;
-                        log.line(&format!("gateway: warning on {match_id} batch {batch_seq}: {warning}"));
+                        log.line(&format!(
+                            "gateway: warning on {match_id} batch {batch_seq}: {warning}"
+                        ));
                     }
                 }
-                IngestEvent::Rejected { match_id, batch_seq, error } => {
+                IngestEvent::Rejected {
+                    match_id,
+                    batch_seq,
+                    error,
+                } => {
                     self.rejected += 1;
-                    log.line(&format!("gateway: REJECTED {match_id} batch {batch_seq}: {error}"));
+                    log.line(&format!(
+                        "gateway: REJECTED {match_id} batch {batch_seq}: {error}"
+                    ));
                 }
             }
         }
@@ -128,7 +165,10 @@ impl Sink {
     fn send(&mut self, batches: Vec<pb::GameplayBatch>, log: &mut Log) {
         for mut b in batches {
             if b.match_over {
-                log.line(&format!("match {} ended after {} batches", b.match_id, b.batch_seq));
+                log.line(&format!(
+                    "match {} ended after {} batches",
+                    b.match_id, b.batch_seq
+                ));
             }
             self.sent += 1;
             // The queue holds 256 batches (over eight minutes); wait rather than lose one.
@@ -152,11 +192,7 @@ impl Sink {
         self.drain(log);
         log.line(&format!(
             "RESULT batches sent={} acknowledged={} rejected={} resent={} warnings={}",
-            self.sent,
-            self.acked,
-            self.rejected,
-            self.duplicates,
-            self.warnings
+            self.sent, self.acked, self.rejected, self.duplicates, self.warnings
         ));
         self.acked == self.sent && self.rejected == 0
     }
@@ -173,24 +209,41 @@ struct SessionWatch {
 impl SessionWatch {
     fn new(a: &Args) -> Self {
         let path = a.get("--session-file").map(PathBuf::from);
-        let verifier = a.get("--keys").and_then(|k| PublicKeys::load(k).ok()).map(|k| Verifier::new(k.token_keys, a.get_or("--tenant", "demo")));
-        Self { path, verifier, last: String::new(), bound: None }
+        let verifier = a
+            .get("--keys")
+            .and_then(|k| PublicKeys::load(k).ok())
+            .map(|k| Verifier::new(k.token_keys, a.get_or("--tenant", "demo")));
+        Self {
+            path,
+            verifier,
+            last: String::new(),
+            bound: None,
+        }
     }
 
     fn poll(&mut self, bridge: &mut Bridge, log: &mut Log) {
-        let (Some(path), Some(verifier)) = (&self.path, &self.verifier) else { return };
-        let Ok(text) = std::fs::read_to_string(path) else { return };
+        let (Some(path), Some(verifier)) = (&self.path, &self.verifier) else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
         if text == self.last {
             return;
         }
         self.last = text;
-        let Ok(s) = SessionFile::parse(&self.last) else { return };
+        let Ok(s) = SessionFile::parse(&self.last) else {
+            return;
+        };
         if s.token.is_empty() {
             return;
         }
         match verifier.verify(&s.token) {
             Ok(c) => {
-                let b = Binding { session_id: c.session_id, player_hash: c.player_hash };
+                let b = Binding {
+                    session_id: c.session_id,
+                    player_hash: c.player_hash,
+                };
                 if self.bound.as_ref() != Some(&b) {
                     log.line(&format!("SESSION ready: the companion's token verified (session {}, player {}, trust level {}); waiting for its player in a match", b.session_id, b.player_hash, c.trust_level));
                     self.bound = Some(b.clone());
@@ -199,10 +252,18 @@ impl SessionWatch {
             }
             // An expired token for the session already bound changes nothing: the binding
             // was verified when it was made.
-            Err(e) if self.bound.as_ref().is_some_and(|b| b.session_id == s.session_id) => {
+            Err(e)
+                if self
+                    .bound
+                    .as_ref()
+                    .is_some_and(|b| b.session_id == s.session_id) =>
+            {
                 let _ = e;
             }
-            Err(e) => log.line(&format!("SESSION not bound: the companion's token did not verify ({})", e.class())),
+            Err(e) => log.line(&format!(
+                "SESSION not bound: the companion's token did not verify ({})",
+                e.class()
+            )),
         }
     }
 }
@@ -211,7 +272,9 @@ impl SessionWatch {
 fn report_bound(bridge: &Bridge, seen: &mut Vec<(u32, String)>, log: &mut Log) {
     let now = bridge.bound_slots();
     for (slot, name) in now.iter().filter(|b| !seen.contains(b)) {
-        log.line(&format!("SLOT bound: slot {slot} ({name}) is tied to the companion's session"));
+        log.line(&format!(
+            "SLOT bound: slot {slot} ({name}) is tied to the companion's session"
+        ));
     }
     *seen = now;
 }
@@ -219,7 +282,10 @@ fn report_bound(bridge: &Bridge, seen: &mut Vec<(u32, String)>, log: &mut Log) {
 fn status(bridge: &Bridge, sink: &Sink, log: &mut Log) {
     let st = bridge.stats;
     let roster = bridge.roster();
-    let (bots, humans) = (roster.iter().filter(|r| r.2).count(), roster.iter().filter(|r| !r.2).count());
+    let (bots, humans) = (
+        roster.iter().filter(|r| r.2).count(),
+        roster.iter().filter(|r| !r.2).count(),
+    );
     log.line(&format!(
         "STATUS match={} map={} {}/s humans={humans} bots={bots} datagrams={} lost={} samples={} shots={} hits={} bad_lines={} batches sent={} acked={}",
         if bridge.match_id().is_empty() { "-" } else { bridge.match_id() },
@@ -242,7 +308,13 @@ fn new_bridge(a: &Args, log: &mut Log) -> Bridge {
     if dirs.is_empty() {
         log.line("MAP folders not given (--maps): no map geometry is sent and information-leak scoring stays off");
     } else {
-        log.line(&format!("MAP folders: {}", dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ")));
+        log.line(&format!(
+            "MAP folders: {}",
+            dirs.iter()
+                .map(|d| d.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     bridge.set_map_dirs(dirs);
     bridge
@@ -257,10 +329,20 @@ fn notes(bridge: &mut Bridge, log: &mut Log) {
 fn map_hash(a: &Args, file: &str) -> Result<bool, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let world = bsp::World::parse(&bytes).map_err(|e| format!("{file}: {e}"))?;
-    let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let id = bsp::safe_name(&a.get_or("--id", &stem)).ok_or("the map name must be letters, digits, '_' or '-'; give one with --id")?;
+    let stem = Path::new(file)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let id = bsp::safe_name(&a.get_or("--id", &stem))
+        .ok_or("the map name must be letters, digits, '_' or '-'; give one with --id")?;
     let g = world.geometry(&id);
-    println!("# {file}: {} splits, {} planes, file sha256 {}, version {}", world.nodes.len(), world.planes.len(), hex::encode(world.sha256), g.version);
+    println!(
+        "# {file}: {} splits, {} planes, file sha256 {}, version {}",
+        world.nodes.len(),
+        world.planes.len(),
+        hex::encode(world.sha256),
+        g.version
+    );
     println!("{id} {}", bsp::geometry_hash(&g));
     if let Some(out) = a.get("--out") {
         use prost::Message;
@@ -276,7 +358,9 @@ fn map_pins(a: &Args) -> Result<bool, String> {
     }
     let mut names = std::collections::BTreeSet::new();
     for dir in &dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         for e in entries.flatten() {
             let file = e.file_name().to_string_lossy().to_ascii_lowercase();
             if let Some(name) = file.strip_suffix(".bsp").and_then(bsp::safe_name) {
@@ -312,19 +396,30 @@ fn convert(a: &Args, file: &str) -> Result<bool, String> {
         println!("{n}");
     }
     let st = bridge.stats;
-    println!("{} batches, {} samples, {} shots, {} callouts, {} bad lines", batches.len(), st.samples, st.shots, st.callouts, st.bad_lines);
+    println!(
+        "{} batches, {} samples, {} shots, {} callouts, {} bad lines",
+        batches.len(),
+        st.samples,
+        st.shots,
+        st.callouts,
+        st.bad_lines
+    );
     Ok(st.bad_lines == 0)
 }
 
 fn open_log(a: &Args) -> Log {
-    Log { file: a.get("--log").and_then(|p| std::fs::File::create(p).ok()), t0: Instant::now() }
+    Log {
+        file: a.get("--log").and_then(|p| std::fs::File::create(p).ok()),
+        t0: Instant::now(),
+    }
 }
 
 fn run(a: &Args) -> Result<bool, String> {
     let mut log = open_log(a);
     let listen = a.get_or("--listen", "127.0.0.1:27991");
     let sock = UdpSocket::bind(&listen).map_err(|e| format!("listen on {listen}: {e}"))?;
-    sock.set_read_timeout(Some(Duration::from_millis(250))).map_err(|e| e.to_string())?;
+    sock.set_read_timeout(Some(Duration::from_millis(250)))
+        .map_err(|e| e.to_string())?;
     let mut sink = Sink::open(a)?;
     let mut watch = SessionWatch::new(a);
     let mut record = match a.get("--record") {
@@ -332,12 +427,22 @@ fn run(a: &Args) -> Result<bool, String> {
         None => None,
     };
     let stop = a.get("--stop-file").map(PathBuf::from);
-    let idle = Duration::from_secs(a.get_or("--idle-secs", "20").parse().map_err(|_| "--idle-secs: not a number")?);
+    let idle = Duration::from_secs(
+        a.get_or("--idle-secs", "20")
+            .parse()
+            .map_err(|_| "--idle-secs: not a number")?,
+    );
     let mut bridge = new_bridge(a, &mut log);
-    log.line(&format!("listening for the game server plugin on {listen} (loopback only)"));
+    log.line(&format!(
+        "listening for the game server plugin on {listen} (loopback only)"
+    ));
 
     let mut buf = vec![0u8; 4096];
-    let (mut last_data, mut last_status, mut last_poll) = (Instant::now(), Instant::now(), Instant::now() - Duration::from_secs(5));
+    let (mut last_data, mut last_status, mut last_poll) = (
+        Instant::now(),
+        Instant::now(),
+        Instant::now() - Duration::from_secs(5),
+    );
     let mut live = false;
     let mut bound = Vec::new();
     loop {
@@ -358,7 +463,11 @@ fn run(a: &Args) -> Result<bool, String> {
                 report_bound(&bridge, &mut bound, &mut log);
             }
             Ok(_) => {}
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
             // Windows reports a previous send's ICMP error on a UDP socket this way.
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => return Err(format!("receive: {e}")),
@@ -370,7 +479,10 @@ fn run(a: &Args) -> Result<bool, String> {
             sink.drain(&mut log);
             if live && last_data.elapsed() >= idle {
                 live = false;
-                log.line(&format!("PLUGIN stream silent for {} s; closing the match", idle.as_secs()));
+                log.line(&format!(
+                    "PLUGIN stream silent for {} s; closing the match",
+                    idle.as_secs()
+                ));
                 let batches = bridge.finish();
                 notes(&mut bridge, &mut log);
                 sink.send(batches, &mut log);
@@ -421,20 +533,41 @@ fn datagrams(text: &str) -> Vec<&str> {
     if text.starts_with("D ") {
         starts.insert(0, 0);
     }
-    starts.iter().enumerate().map(|(i, &s)| &text[s..starts.get(i + 1).copied().unwrap_or(text.len())]).collect()
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| &text[s..starts.get(i + 1).copied().unwrap_or(text.len())])
+        .collect()
 }
 
 fn send(a: &Args, file: &str) -> Result<bool, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let to = a.get_or("--to", "127.0.0.1:27991");
-    let speed: f64 = a.get_or("--speed", "8").parse().map_err(|_| "--speed: not a number")?;
+    let speed: f64 = a
+        .get_or("--speed", "8")
+        .parse()
+        .map_err(|_| "--speed: not a number")?;
     let sock = UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     sock.connect(&to).map_err(|e| format!("{to}: {e}"))?;
-    let rate = text.lines().find(|l| l.starts_with("H ")).and_then(|l| l.split(' ').nth(3)).and_then(|r| r.parse::<f64>().ok()).unwrap_or(32.0);
+    let rate = text
+        .lines()
+        .find(|l| l.starts_with("H "))
+        .and_then(|l| l.split(' ').nth(3))
+        .and_then(|r| r.parse::<f64>().ok())
+        .unwrap_or(32.0);
     let (t0, mut first_tick, mut n) = (Instant::now(), None, 0u64);
     for d in datagrams(&text) {
-        let body: String = d.lines().filter(|l| !l.starts_with('@')).map(|l| format!("{l}\n")).collect();
-        let tick = d.lines().next().and_then(|l| l.split(' ').nth(2)).and_then(|t| t.parse::<f64>().ok()).unwrap_or(0.0);
+        let body: String = d
+            .lines()
+            .filter(|l| !l.starts_with('@'))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let tick = d
+            .lines()
+            .next()
+            .and_then(|l| l.split(' ').nth(2))
+            .and_then(|t| t.parse::<f64>().ok())
+            .unwrap_or(0.0);
         let base = *first_tick.get_or_insert(tick);
         let due = Duration::from_secs_f64(((tick - base) / rate / speed).max(0.0));
         if let Some(wait) = due.checked_sub(t0.elapsed()) {
@@ -443,7 +576,10 @@ fn send(a: &Args, file: &str) -> Result<bool, String> {
         let _ = sock.send(body.as_bytes());
         n += 1;
     }
-    println!("sent {n} datagrams to {to} in {:.1} s", t0.elapsed().as_secs_f64());
+    println!(
+        "sent {n} datagrams to {to} in {:.1} s",
+        t0.elapsed().as_secs_f64()
+    );
     Ok(true)
 }
 

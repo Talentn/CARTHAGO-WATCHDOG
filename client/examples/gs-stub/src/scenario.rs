@@ -57,7 +57,9 @@ fn team_kind(word: &str) -> Result<pb::TeamInfoKind, String> {
 
 /// The integer fields of a record, after its keyword.
 fn nums<T: std::str::FromStr>(f: &[&str]) -> Result<Vec<T>, String> {
-    f.iter().map(|s| s.parse().map_err(|_| format!("bad number {s:?}"))).collect()
+    f.iter()
+        .map(|s| s.parse().map_err(|_| format!("bad number {s:?}")))
+        .collect()
 }
 
 fn m(cm: i32) -> f32 {
@@ -84,9 +86,20 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
     };
     let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
     let mut lines = BufReader::new(file).lines().enumerate().peekable();
-    let mut next = || -> Option<Result<(usize, String), String>> { lines.next().map(|(n, l)| l.map(|l| (n + 1, l)).map_err(|e| e.to_string())) };
+    let mut next = || -> Option<Result<(usize, String), String>> {
+        lines
+            .next()
+            .map(|(n, l)| l.map(|l| (n + 1, l)).map_err(|e| e.to_string()))
+    };
 
-    let mut h = Header { match_id: String::new(), mode: pb::GameMode::Unspecified, tick_rate: 64, ticks: 0, geometry: pb::MapGeometry::default(), players: Vec::new() };
+    let mut h = Header {
+        match_id: String::new(),
+        mode: pb::GameMode::Unspecified,
+        tick_rate: 64,
+        ticks: 0,
+        geometry: pb::MapGeometry::default(),
+        players: Vec::new(),
+    };
     let mut pending: Option<(usize, String)> = None;
     match next() {
         Some(Ok((_, l))) if l.trim() == "carthago-scenario 1" => {}
@@ -110,19 +123,37 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
             }
             Some("occluder") if f.len() >= 9 => {
                 let v: Vec<i32> = nums(&f[1..]).map_err(bad)?;
-                h.geometry.occluders.push(pb::Occluder { z_min_cm: v[0], z_max_cm: v[1], xy_cm: v[2..].to_vec() });
+                h.geometry.occluders.push(pb::Occluder {
+                    z_min_cm: v[0],
+                    z_max_cm: v[1],
+                    xy_cm: v[2..].to_vec(),
+                });
             }
             Some("zone") if f.len() >= 8 => {
-                h.geometry.zones.push(pb::Zone { name: f[1].replace('_', " "), xy_cm: nums(&f[2..]).map_err(bad)? });
+                h.geometry.zones.push(pb::Zone {
+                    name: f[1].replace('_', " "),
+                    xy_cm: nums(&f[2..]).map_err(bad)?,
+                });
             }
             Some("loot") if f.len() == 5 => {
                 let v: Vec<i32> = nums(&f[1..]).map_err(bad)?;
-                h.geometry.loot_spawns.push(pb::LootSpawn { spawn_id: v[0] as u32, x_cm: v[1], y_cm: v[2], z_cm: v[3] });
+                h.geometry.loot_spawns.push(pb::LootSpawn {
+                    spawn_id: v[0] as u32,
+                    x_cm: v[1],
+                    y_cm: v[2],
+                    z_cm: v[3],
+                });
             }
             Some("player") if f.len() == 6 => {
                 let slot = f[1].parse().map_err(|_| bad("slot".into()))?;
                 let team = f[2].parse().map_err(|_| bad("team".into()))?;
-                h.players.push((slot, team, device(f[3]).map_err(bad)?, f[4] == "1", f[5].into()));
+                h.players.push((
+                    slot,
+                    team,
+                    device(f[3]).map_err(bad)?,
+                    f[4] == "1",
+                    f[5].into(),
+                ));
             }
             Some("t") => {
                 pending = Some((n, line));
@@ -145,12 +176,21 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
     for (slot, team, dev, assist, role) in &h.players {
         let sess = sessions.get(slot);
         let hash = sess.map_or_else(|| format!("bot-{slot}"), |s| s.player.clone());
-        rec.player(*slot, sess.map_or("", |s| &s.id), &hash, sess.map_or(1500, |s| s.mmr));
+        rec.player(
+            *slot,
+            sess.map_or("", |s| &s.id),
+            &hash,
+            sess.map_or(1500, |s| s.mmr),
+        );
         rec.player_profile(*slot, *team, *dev, *assist);
-        println!("[gs] slot {slot}: team {team}, {dev:?}{}, simulated role {role}", if *assist { " with aim assist" } else { "" });
+        println!(
+            "[gs] slot {slot}: team {team}, {dev:?}{}, simulated role {role}",
+            if *assist { " with aim assist" } else { "" }
+        );
     }
 
-    let pins = carthago_net::parse_pins(&a.get_or("--gateway-pin", "")).map_err(|e| format!("--gateway-pin: {e}"))?;
+    let pins = carthago_net::parse_pins(&a.get_or("--gateway-pin", ""))
+        .map_err(|e| format!("--gateway-pin: {e}"))?;
     let (stream, events) = GameplayStream::start(&url, &key, &pins);
     println!(
         "[gs] replaying {} ({:?}, map {} v{}): {} players, {}s at {} Hz -> {url}",
@@ -192,14 +232,25 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
             Some("p") if f.len() == 10 => {
                 let v: Vec<i32> = nums(&f[1..]).map_err(bad)?;
                 let slot = v[0] as u32;
-                rec.motion(slot, tick, [m(v[1]), m(v[2]), m(v[3])], [m(v[4]), m(v[5]), m(v[6])]);
+                rec.motion(
+                    slot,
+                    tick,
+                    [m(v[1]), m(v[2]), m(v[3])],
+                    [m(v[4]), m(v[5]), m(v[6])],
+                );
                 rec.aim(slot, tick, v[7] as f32 / 100.0, v[8] as f32 / 100.0);
                 rec.command(slot);
             }
             Some("s") if f.len() == 7 => {
                 let src: i32 = f[1].parse().map_err(|_| bad("source".into()))?;
                 let v: Vec<i32> = nums(&f[3..]).map_err(bad)?;
-                rec.sound(tick, u32::try_from(src).ok(), sound(f[2]).map_err(bad)?, [m(v[0]), m(v[1]), m(v[2])], m(v[3]));
+                rec.sound(
+                    tick,
+                    u32::try_from(src).ok(),
+                    sound(f[2]).map_err(bad)?,
+                    [m(v[0]), m(v[1]), m(v[2])],
+                    m(v[3]),
+                );
             }
             Some("i") if f.len() == 10 => {
                 let team: u32 = f[1].parse().map_err(|_| bad("team".into()))?;
@@ -219,7 +270,15 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
             }
             Some("o") if f.len() == 7 => {
                 let v: Vec<i32> = nums(&f[1..]).map_err(bad)?;
-                rec.item(pb::ItemEvent { item_id: v[0] as u32, tick, x_cm: v[1], y_cm: v[2], z_cm: v[3], tier: v[4] as u32, removed: v[5] == 1 });
+                rec.item(pb::ItemEvent {
+                    item_id: v[0] as u32,
+                    tick,
+                    x_cm: v[1],
+                    y_cm: v[2],
+                    z_cm: v[3],
+                    tier: v[4] as u32,
+                    removed: v[5] == 1,
+                });
             }
             Some("v") if f.len() == 4 => {
                 let v: Vec<u32> = nums(&f[1..]).map_err(bad)?;
@@ -240,15 +299,34 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
             }
             Some("dc") if f.len() == 5 => {
                 let v: Vec<i32> = nums(&f[1..4]).map_err(bad)?;
-                let recipients: Vec<u32> = f[4].split(',').map(|r| r.parse().map_err(|_| bad(format!("bad recipient {r:?}")))).collect::<Result<_, _>>()?;
-                rec.decoy_create(v[0] as u32, v[1] as u32, &recipients, u32::try_from(v[2]).ok());
+                let recipients: Vec<u32> = f[4]
+                    .split(',')
+                    .map(|r| r.parse().map_err(|_| bad(format!("bad recipient {r:?}"))))
+                    .collect::<Result<_, _>>()?;
+                rec.decoy_create(
+                    v[0] as u32,
+                    v[1] as u32,
+                    &recipients,
+                    u32::try_from(v[2]).ok(),
+                );
             }
-            Some("dr") if f.len() == 2 => rec.decoy_replicated(f[1].parse().map_err(|_| bad("decoy id".into()))?, tick),
-            Some("du") if f.len() == 2 => rec.decoy_unreplicated(f[1].parse().map_err(|_| bad("decoy id".into()))?, tick),
-            Some("de") if f.len() == 2 => rec.decoy_end(f[1].parse().map_err(|_| bad("decoy id".into()))?),
+            Some("dr") if f.len() == 2 => {
+                rec.decoy_replicated(f[1].parse().map_err(|_| bad("decoy id".into()))?, tick)
+            }
+            Some("du") if f.len() == 2 => {
+                rec.decoy_unreplicated(f[1].parse().map_err(|_| bad("decoy id".into()))?, tick)
+            }
+            Some("de") if f.len() == 2 => {
+                rec.decoy_end(f[1].parse().map_err(|_| bad("decoy id".into()))?)
+            }
             Some("dp") if f.len() == 8 => {
                 let v: Vec<i32> = nums(&f[1..]).map_err(bad)?;
-                rec.decoy_motion(v[0] as u32, tick, [m(v[1]), m(v[2]), m(v[3])], [m(v[4]), m(v[5]), m(v[6])]);
+                rec.decoy_motion(
+                    v[0] as u32,
+                    tick,
+                    [m(v[1]), m(v[2]), m(v[3])],
+                    [m(v[4]), m(v[5]), m(v[6])],
+                );
             }
             _ => return Err(bad(format!("unexpected record {line:?}"))),
         }
@@ -261,7 +339,10 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
             if tick > 0 && tick.is_multiple_of(h.tick_rate) {
                 send(&mut rec, false, tick);
             }
-            tick = t.trim().parse().map_err(|_| format!("{path}:{n}: bad tick"))?;
+            tick = t
+                .trim()
+                .parse()
+                .map_err(|_| format!("{path}:{n}: bad tick"))?;
             rec.set_tick(tick);
             continue;
         }
@@ -273,7 +354,12 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
     let (mut accepted, mut dup, mut rejected, mut warned) = (0u64, 0, 0, 0);
     for e in events.try_iter() {
         match e {
-            IngestEvent::Acked { accepted: ok, warning, batch_seq, .. } => {
+            IngestEvent::Acked {
+                accepted: ok,
+                warning,
+                batch_seq,
+                ..
+            } => {
                 if ok {
                     accepted += 1;
                 } else {
@@ -293,5 +379,9 @@ pub fn run(a: &Args, path: &str) -> Result<i32, String> {
         }
     }
     println!("[gs] match {} done: {sent} batches sent, {accepted} accepted, {dup} duplicates, {rejected} rejected, {warned} warnings", h.match_id);
-    Ok(if accepted == sent && rejected == 0 && warned == 0 { 0 } else { 2 })
+    Ok(if accepted == sent && rejected == 0 && warned == 0 {
+        0
+    } else {
+        2
+    })
 }

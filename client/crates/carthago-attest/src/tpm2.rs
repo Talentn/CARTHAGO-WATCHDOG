@@ -50,9 +50,16 @@ impl<'a> Reader<'a> {
         Self { buf, pos: 0, what }
     }
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.pos.checked_add(n).filter(|&e| e <= self.buf.len()).ok_or_else(|| {
-            Error::Parse(format!("{}: truncated at offset {} (+{n})", self.what, self.pos))
-        })?;
+        let end = self
+            .pos
+            .checked_add(n)
+            .filter(|&e| e <= self.buf.len())
+            .ok_or_else(|| {
+                Error::Parse(format!(
+                    "{}: truncated at offset {} (+{n})",
+                    self.what, self.pos
+                ))
+            })?;
         let s = &self.buf[self.pos..end];
         self.pos = end;
         Ok(s)
@@ -87,7 +94,10 @@ pub(crate) fn fixed_properties(ch: Channel) -> Result<BTreeMap<u32, u32>> {
         body.extend_from_slice(&CAP_TPM_PROPERTIES.to_be_bytes());
         body.extend_from_slice(&next.to_be_bytes());
         body.extend_from_slice(&64u32.to_be_bytes());
-        let resp = ch.submit("TPM2_GetCapability", &command(ST_NO_SESSIONS, CC_GET_CAPABILITY, &body))?;
+        let resp = ch.submit(
+            "TPM2_GetCapability",
+            &command(ST_NO_SESSIONS, CC_GET_CAPABILITY, &body),
+        )?;
         let mut r = Reader::new(&resp[10..], "TPM2_GetCapability");
         let more = r.u8()? != 0;
         let _cap = r.u32()?;
@@ -113,11 +123,18 @@ pub(crate) fn fixed_properties(ch: Channel) -> Result<BTreeMap<u32, u32>> {
 pub(crate) fn pcr_read(ch: Channel, hash: u16, pcrs: &[u32]) -> Result<BTreeMap<u32, Vec<u8>>> {
     let mut out = BTreeMap::new();
     for _ in 0..pcrs.len() {
-        let pending: Vec<u32> = pcrs.iter().copied().filter(|p| !out.contains_key(p)).collect();
+        let pending: Vec<u32> = pcrs
+            .iter()
+            .copied()
+            .filter(|p| !out.contains_key(p))
+            .collect();
         if pending.is_empty() {
             break;
         }
-        let resp = ch.submit("TPM2_PCR_Read", &command(ST_NO_SESSIONS, CC_PCR_READ, &pcr_selection(hash, &pending)))?;
+        let resp = ch.submit(
+            "TPM2_PCR_Read",
+            &command(ST_NO_SESSIONS, CC_PCR_READ, &pcr_selection(hash, &pending)),
+        )?;
         let mut r = Reader::new(&resp[10..], "TPM2_PCR_Read");
         let _update_counter = r.u32()?;
         let mut returned = Vec::new();
@@ -145,7 +162,11 @@ pub(crate) fn pcr_read(ch: Channel, hash: u16, pcrs: &[u32]) -> Result<BTreeMap<
         }
     }
     if out.len() != pcrs.len() {
-        return Err(Error::Parse(format!("TPM2_PCR_Read: got {} of {} PCRs", out.len(), pcrs.len())));
+        return Err(Error::Parse(format!(
+            "TPM2_PCR_Read: got {} of {} PCRs",
+            out.len(),
+            pcrs.len()
+        )));
     }
     Ok(out)
 }
@@ -179,7 +200,10 @@ fn policy_session_auth(handle: u32) -> Vec<u8> {
 
 /// `TPMT_PUBLIC` of a loaded or persistent object.
 pub(crate) fn read_public(ch: Channel, handle: u32) -> Result<Vec<u8>> {
-    let resp = ch.submit("TPM2_ReadPublic", &command(ST_NO_SESSIONS, CC_READ_PUBLIC, &handle.to_be_bytes()))?;
+    let resp = ch.submit(
+        "TPM2_ReadPublic",
+        &command(ST_NO_SESSIONS, CC_READ_PUBLIC, &handle.to_be_bytes()),
+    )?;
     let mut r = Reader::new(&resp[10..], "TPM2_ReadPublic");
     Ok(r.tpm2b()?.to_vec())
 }
@@ -207,13 +231,22 @@ pub(crate) fn rsa_modulus(public: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn flush(ch: Channel, handle: u32) {
-    let _ = ch.submit("TPM2_FlushContext", &command(ST_NO_SESSIONS, CC_FLUSH_CONTEXT, &handle.to_be_bytes()));
+    let _ = ch.submit(
+        "TPM2_FlushContext",
+        &command(ST_NO_SESSIONS, CC_FLUSH_CONTEXT, &handle.to_be_bytes()),
+    );
 }
 
 /// TPM2_ActivateCredential issued directly over TBS, satisfying the standard EK policy
 /// (`PolicySecret(TPM_RH_ENDORSEMENT)`) with an empty endorsement authValue.
 /// `blob` is `TPM2B_ID_OBJECT || TPM2B_ENCRYPTED_SECRET`, i.e. the command's parameter area.
-pub(crate) fn activate_credential(ch: Channel, ak: u32, ek: u32, blob: &[u8], nonce_caller: [u8; 16]) -> Result<Vec<u8>> {
+pub(crate) fn activate_credential(
+    ch: Channel,
+    ak: u32,
+    ek: u32,
+    blob: &[u8],
+    nonce_caller: [u8; 16],
+) -> Result<Vec<u8>> {
     let session = ek_policy_session(ch, nonce_caller)?;
     let mut body = Vec::new();
     body.extend_from_slice(&ak.to_be_bytes());
@@ -224,7 +257,10 @@ pub(crate) fn activate_credential(ch: Channel, ak: u32, ek: u32, blob: &[u8], no
     body.extend_from_slice(&auth);
     body.extend_from_slice(blob);
     let resp = ch
-        .submit("TPM2_ActivateCredential", &command(ST_SESSIONS, CC_ACTIVATE_CREDENTIAL, &body))
+        .submit(
+            "TPM2_ActivateCredential",
+            &command(ST_SESSIONS, CC_ACTIVATE_CREDENTIAL, &body),
+        )
         .inspect_err(|_| flush(ch, session))?;
     let mut r = Reader::new(&resp[10..], "TPM2_ActivateCredential");
     let _param_size = r.u32()?;
@@ -247,7 +283,10 @@ fn ek_policy_session(ch: Channel, nonce_caller: [u8; 16]) -> Result<u32> {
     body.push(SE_POLICY);
     body.extend_from_slice(&ALG_NULL.to_be_bytes());
     body.extend_from_slice(&ALG_SHA256.to_be_bytes());
-    let resp = ch.submit("TPM2_StartAuthSession", &command(ST_NO_SESSIONS, CC_START_AUTH_SESSION, &body))?;
+    let resp = ch.submit(
+        "TPM2_StartAuthSession",
+        &command(ST_NO_SESSIONS, CC_START_AUTH_SESSION, &body),
+    )?;
     let session = response_handle(&resp, "TPM2_StartAuthSession")?;
 
     let mut body = Vec::new();
@@ -257,7 +296,10 @@ fn ek_policy_session(ch: Channel, nonce_caller: [u8; 16]) -> Result<u32> {
     body.extend_from_slice(&(auth.len() as u32).to_be_bytes());
     body.extend_from_slice(&auth);
     body.extend_from_slice(&[0u8; 2 + 2 + 2 + 4]); // nonceTPM, cpHashA, policyRef, expiration
-    if let Err(e) = ch.submit("TPM2_PolicySecret(endorsement)", &command(ST_SESSIONS, CC_POLICY_SECRET, &body)) {
+    if let Err(e) = ch.submit(
+        "TPM2_PolicySecret(endorsement)",
+        &command(ST_SESSIONS, CC_POLICY_SECRET, &body),
+    ) {
         flush(ch, session);
         return Err(e);
     }
@@ -299,7 +341,12 @@ pub(crate) fn certify_with_ek(
     u16_prefixed(&mut body, duplicate);
     u16_prefixed(&mut body, in_sym_seed);
     body.extend_from_slice(&ALG_NULL.to_be_bytes()); // symmetricAlg
-    let resp = ch.submit("TPM2_Import(EK parent)", &command(ST_SESSIONS, CC_IMPORT, &body)).inspect_err(|_| flush(ch, session))?;
+    let resp = ch
+        .submit(
+            "TPM2_Import(EK parent)",
+            &command(ST_SESSIONS, CC_IMPORT, &body),
+        )
+        .inspect_err(|_| flush(ch, session))?;
     let mut r = Reader::new(&resp[10..], "TPM2_Import");
     let _param_size = r.u32()?;
     let private = r.tpm2b()?.to_vec();
@@ -312,7 +359,12 @@ pub(crate) fn certify_with_ek(
     body.extend_from_slice(&auth);
     u16_prefixed(&mut body, &private);
     u16_prefixed(&mut body, object_public);
-    let resp = ch.submit("TPM2_Load(EK parent)", &command(ST_SESSIONS, CC_LOAD, &body)).inspect_err(|_| flush(ch, session))?;
+    let resp = ch
+        .submit(
+            "TPM2_Load(EK parent)",
+            &command(ST_SESSIONS, CC_LOAD, &body),
+        )
+        .inspect_err(|_| flush(ch, session))?;
     let hmac_key = match response_handle(&resp, "TPM2_Load(EK parent)") {
         Ok(h) => h,
         Err(e) => {
@@ -332,13 +384,19 @@ pub(crate) fn certify_with_ek(
         u16_prefixed(&mut body, &[]); // qualifyingData
         body.extend_from_slice(&ALG_HMAC.to_be_bytes());
         body.extend_from_slice(&ALG_SHA256.to_be_bytes());
-        let resp = ch.submit("TPM2_Certify(AK by EK-wrapped HMAC)", &command(ST_SESSIONS, CC_CERTIFY, &body))?;
+        let resp = ch.submit(
+            "TPM2_Certify(AK by EK-wrapped HMAC)",
+            &command(ST_SESSIONS, CC_CERTIFY, &body),
+        )?;
         let mut r = Reader::new(&resp[10..], "TPM2_Certify");
         let param_size = r.u32()? as usize;
         let params = r.take(param_size)?;
         let mut p = Reader::new(params, "TPM2_Certify params");
         let attest = p.tpm2b()?.to_vec();
-        Ok(Certification { attest, signature: params[p.pos..].to_vec() })
+        Ok(Certification {
+            attest,
+            signature: params[p.pos..].to_vec(),
+        })
     })();
     flush(ch, hmac_key);
     result
@@ -346,9 +404,16 @@ pub(crate) fn certify_with_ek(
 
 /// TPM2_Certify of `object` signed by `sign_key` (the AK) with its own scheme. Both keys
 /// use empty-password sessions, as PCP keys without a PIN do.
-pub(crate) fn certify(ch: Channel, object: u32, sign_key: u32, qualifying: &[u8]) -> Result<Certification> {
+pub(crate) fn certify(
+    ch: Channel,
+    object: u32,
+    sign_key: u32,
+    qualifying: &[u8],
+) -> Result<Certification> {
     if qualifying.len() > 64 {
-        return Err(Error::Parse("certify qualifying data longer than 64 bytes".into()));
+        return Err(Error::Parse(
+            "certify qualifying data longer than 64 bytes".into(),
+        ));
     }
     let mut body = Vec::new();
     body.extend_from_slice(&object.to_be_bytes());
@@ -359,13 +424,19 @@ pub(crate) fn certify(ch: Channel, object: u32, sign_key: u32, qualifying: &[u8]
     body.extend_from_slice(&auth);
     u16_prefixed(&mut body, qualifying);
     body.extend_from_slice(&ALG_NULL.to_be_bytes());
-    let resp = ch.submit("TPM2_Certify(device key by AK)", &command(ST_SESSIONS, CC_CERTIFY, &body))?;
+    let resp = ch.submit(
+        "TPM2_Certify(device key by AK)",
+        &command(ST_SESSIONS, CC_CERTIFY, &body),
+    )?;
     let mut r = Reader::new(&resp[10..], "TPM2_Certify");
     let param_size = r.u32()? as usize;
     let params = r.take(param_size)?;
     let mut p = Reader::new(params, "TPM2_Certify params");
     let attest = p.tpm2b()?.to_vec();
-    Ok(Certification { attest, signature: params[p.pos..].to_vec() })
+    Ok(Certification {
+        attest,
+        signature: params[p.pos..].to_vec(),
+    })
 }
 
 pub struct RawQuote {
@@ -376,7 +447,13 @@ pub struct RawQuote {
 }
 
 /// TPM2_Quote with an empty password session and the key's own signing scheme.
-pub(crate) fn quote(ch: Channel, key: u32, nonce: &[u8], hash: u16, pcrs: &[u32]) -> Result<RawQuote> {
+pub(crate) fn quote(
+    ch: Channel,
+    key: u32,
+    nonce: &[u8],
+    hash: u16,
+    pcrs: &[u32],
+) -> Result<RawQuote> {
     if nonce.len() > 64 {
         return Err(Error::Parse("quote nonce longer than 64 bytes".into()));
     }
@@ -424,7 +501,10 @@ pub(crate) fn handles(ch: Channel, first: u32, last: u32) -> Result<Vec<u32>> {
         body.extend_from_slice(&CAP_HANDLES.to_be_bytes());
         body.extend_from_slice(&next.to_be_bytes());
         body.extend_from_slice(&64u32.to_be_bytes());
-        let resp = ch.submit("TPM2_GetCapability(handles)", &command(ST_NO_SESSIONS, CC_GET_CAPABILITY, &body))?;
+        let resp = ch.submit(
+            "TPM2_GetCapability(handles)",
+            &command(ST_NO_SESSIONS, CC_GET_CAPABILITY, &body),
+        )?;
         let mut r = Reader::new(&resp[10..], "TPM2_GetCapability(handles)");
         let more = r.u8()? != 0;
         let _cap = r.u32()?;
@@ -453,16 +533,24 @@ pub(crate) struct NvPublic {
 
 /// `TPMS_NV_PUBLIC` attributes and data size of an NV index.
 pub(crate) fn nv_read_public(ch: Channel, index: u32) -> Result<NvPublic> {
-    let resp = ch.submit("TPM2_NV_ReadPublic", &command(ST_NO_SESSIONS, CC_NV_READ_PUBLIC, &index.to_be_bytes()))?;
+    let resp = ch.submit(
+        "TPM2_NV_ReadPublic",
+        &command(ST_NO_SESSIONS, CC_NV_READ_PUBLIC, &index.to_be_bytes()),
+    )?;
     let mut r = Reader::new(&resp[10..], "TPM2_NV_ReadPublic");
     let mut p = Reader::new(r.tpm2b()?, "TPMS_NV_PUBLIC");
     if p.u32()? != index {
-        return Err(Error::Parse(format!("TPM2_NV_ReadPublic: index 0x{index:08X} mismatch")));
+        return Err(Error::Parse(format!(
+            "TPM2_NV_ReadPublic: index 0x{index:08X} mismatch"
+        )));
     }
     let _name_alg = p.u16()?;
     let attributes = p.u32()?;
     let _policy = p.tpm2b()?;
-    Ok(NvPublic { attributes, size: p.u16()? })
+    Ok(NvPublic {
+        attributes,
+        size: p.u16()?,
+    })
 }
 
 /// Reads a whole NV index in chunks of at most `chunk` bytes with an empty password,
@@ -471,10 +559,16 @@ pub(crate) fn nv_read_public(ch: Channel, index: u32) -> Result<NvPublic> {
 pub(crate) fn nv_read(ch: Channel, index: u32, public: NvPublic, chunk: u16) -> Result<Vec<u8>> {
     let auth_handle = match public.attributes {
         a if a & TPMA_NV_WRITTEN == 0 => return Ok(Vec::new()),
-        a if a & TPMA_NV_READLOCKED != 0 => return Err(Error::Parse(format!("NV 0x{index:08X} is read-locked"))),
+        a if a & TPMA_NV_READLOCKED != 0 => {
+            return Err(Error::Parse(format!("NV 0x{index:08X} is read-locked")))
+        }
         a if a & TPMA_NV_AUTHREAD != 0 => index,
         a if a & TPMA_NV_OWNERREAD != 0 => RH_OWNER,
-        _ => return Err(Error::Parse(format!("NV 0x{index:08X} needs platform or policy authorization to read"))),
+        _ => {
+            return Err(Error::Parse(format!(
+                "NV 0x{index:08X} needs platform or policy authorization to read"
+            )))
+        }
     };
     let chunk = chunk.max(1);
     let mut out = Vec::with_capacity(public.size as usize);
@@ -493,7 +587,10 @@ pub(crate) fn nv_read(ch: Channel, index: u32, public: NvPublic, chunk: u16) -> 
         let _param_size = r.u32()?;
         let data = r.tpm2b()?;
         if data.is_empty() || data.len() > n as usize {
-            return Err(Error::Parse(format!("TPM2_NV_Read: {} bytes for a {n}-byte read", data.len())));
+            return Err(Error::Parse(format!(
+                "TPM2_NV_Read: {} bytes for a {n}-byte read",
+                data.len()
+            )));
         }
         out.extend_from_slice(data);
     }

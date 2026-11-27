@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{anyhow, bail, Context, Result};
+use carthago_attest::{AttestationKey, Key, Tpm, ALG_SHA256, WINDOWS_ATTEST_PCRS};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use carthago_attest::{AttestationKey, Key, Tpm, ALG_SHA256, WINDOWS_ATTEST_PCRS};
 
 mod b64 {
     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -51,12 +51,24 @@ struct Step {
 struct Steps(Vec<Step>);
 
 impl Steps {
-    fn run<T>(&mut self, name: &'static str, f: impl FnOnce() -> carthago_attest::Result<T>, detail: impl Fn(&T) -> String) -> carthago_attest::Result<T> {
+    fn run<T>(
+        &mut self,
+        name: &'static str,
+        f: impl FnOnce() -> carthago_attest::Result<T>,
+        detail: impl Fn(&T) -> String,
+    ) -> carthago_attest::Result<T> {
         let t = Instant::now();
         let r = f();
         let ms = t.elapsed().as_millis();
         let step = match &r {
-            Ok(v) => Step { name, ok: true, ms, detail: detail(v), error_code: None, access_denied: false },
+            Ok(v) => Step {
+                name,
+                ok: true,
+                ms,
+                detail: detail(v),
+                error_code: None,
+                access_denied: false,
+            },
             Err(e) => Step {
                 name,
                 ok: false,
@@ -229,7 +241,9 @@ fn parse_args() -> Result<Args> {
                     "ek-certify" => Activation::EkCertify,
                     "pcp" => Activation::Pcp,
                     "tbs-activate" => Activation::TbsActivate,
-                    other => bail!("--activation must be auto, ek-certify, pcp or tbs-activate (got {other})"),
+                    other => bail!(
+                        "--activation must be auto, ek-certify, pcp or tbs-activate (got {other})"
+                    ),
                 }
             }
             "-h" | "--help" => {
@@ -244,8 +258,15 @@ fn parse_args() -> Result<Args> {
     Ok(a)
 }
 
-fn post<Req: Serialize, Resp: for<'de> Deserialize<'de>>(agent: &ureq::Agent, url: &str, body: &Req) -> Result<Resp> {
-    let mut resp = agent.post(url).send_json(body).with_context(|| format!("POST {url}"))?;
+fn post<Req: Serialize, Resp: for<'de> Deserialize<'de>>(
+    agent: &ureq::Agent,
+    url: &str,
+    body: &Req,
+) -> Result<Resp> {
+    let mut resp = agent
+        .post(url)
+        .send_json(body)
+        .with_context(|| format!("POST {url}"))?;
     let status = resp.status();
     let text = resp.body_mut().read_to_string()?;
     if !status.is_success() {
@@ -255,8 +276,12 @@ fn post<Req: Serialize, Resp: for<'de> Deserialize<'de>>(agent: &ureq::Agent, ur
 }
 
 fn ak_cache_path(name: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("CarthagoWatchdog").join("spike").join(format!("{name}.idbinding"))
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("CarthagoWatchdog")
+        .join("spike")
+        .join(format!("{name}.idbinding"))
 }
 
 fn write(out: &Path, name: &str, bytes: &[u8]) -> Result<()> {
@@ -266,7 +291,10 @@ fn write(out: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 fn main() -> Result<()> {
     let args = parse_args()?;
     std::fs::create_dir_all(&args.out)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
     let mut steps = Steps::default();
 
     let token = carthago_attest::current_token();
@@ -278,10 +306,21 @@ fn main() -> Result<()> {
 
     println!("TPM / PCP:");
     let tpm = steps.run("open PCP provider", Tpm::open, |_| String::new())?;
-    let info = steps.run("TPM2_GetCapability", || tpm.info(), |i| {
-        format!("{} ({}) fw {} vendor '{}'", i.manufacturer, i.kind, i.firmware_version, i.vendor_string)
-    })?;
-    let ek_public = steps.run("read EK public (PCP_EKPUB)", || tpm.ek_public(), |b| format!("{} bytes", b.len()))?;
+    let info = steps.run(
+        "TPM2_GetCapability",
+        || tpm.info(),
+        |i| {
+            format!(
+                "{} ({}) fw {} vendor '{}'",
+                i.manufacturer, i.kind, i.firmware_version, i.vendor_string
+            )
+        },
+    )?;
+    let ek_public = steps.run(
+        "read EK public (PCP_EKPUB)",
+        || tpm.ek_public(),
+        |b| format!("{} bytes", b.len()),
+    )?;
     let mut ek_certs = Vec::new();
     for (prop, result) in tpm.ek_certificates() {
         let label: &'static str = match prop {
@@ -298,15 +337,19 @@ fn main() -> Result<()> {
         }
     }
     // The spike server treats certificates that do not match the EK as intermediates.
-    if let Ok(indices) = steps.run("EK chain NV indices (0x01C00100..)", || tpm.ek_chain_certificates(), |r| {
-        r.iter()
-            .map(|(i, c)| match c {
-                Ok(c) => format!("0x{i:08X}: {} cert(s)", c.len()),
-                Err(e) => format!("0x{i:08X}: {e}"),
-            })
-            .collect::<Vec<_>>()
-            .join("; ")
-    }) {
+    if let Ok(indices) = steps.run(
+        "EK chain NV indices (0x01C00100..)",
+        || tpm.ek_chain_certificates(),
+        |r| {
+            r.iter()
+                .map(|(i, c)| match c {
+                    Ok(c) => format!("0x{i:08X}: {} cert(s)", c.len()),
+                    Err(e) => format!("0x{i:08X}: {e}"),
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        },
+    ) {
         for (index, certs) in indices {
             for (n, c) in certs.into_iter().flatten().enumerate() {
                 write(&args.out, &format!("ek-chain-{index:08x}-{n}.der"), &c)?;
@@ -322,7 +365,17 @@ fn main() -> Result<()> {
     let (ak, ak_created, binding): (AttestationKey, bool, Vec<u8>) = steps.run(
         "load/create AK (identity key)",
         || tpm.load_or_create_ak(&args.ak_name, cached.as_deref()),
-        |(_, created, _)| format!("{} '{}'", if *created { "created" } else { "opened existing" }, args.ak_name),
+        |(_, created, _)| {
+            format!(
+                "{} '{}'",
+                if *created {
+                    "created"
+                } else {
+                    "opened existing"
+                },
+                args.ak_name
+            )
+        },
     )?;
     if let Some(dir) = cache.parent() {
         std::fs::create_dir_all(dir)?;
@@ -332,13 +385,31 @@ fn main() -> Result<()> {
     let (device_key, dk_created): (Key, bool) = steps.run(
         "load/create device key",
         || tpm.load_or_create_device_key(&args.device_key_name),
-        |(_, created)| format!("{} '{}'", if *created { "created" } else { "opened existing" }, args.device_key_name),
+        |(_, created)| {
+            format!(
+                "{} '{}'",
+                if *created {
+                    "created"
+                } else {
+                    "opened existing"
+                },
+                args.device_key_name
+            )
+        },
     )?;
     let dk_alg = device_key.algorithm()?;
     let dk_export_policy = device_key.u32_property("Export Policy").ok();
-    let device_key_public = steps.run("export device key public", || device_key.export_public(), |b| {
-        format!("{dk_alg:?}, {} bytes, export policy {:?}", b.len(), dk_export_policy)
-    })?;
+    let device_key_public = steps.run(
+        "export device key public",
+        || device_key.export_public(),
+        |b| {
+            format!(
+                "{dk_alg:?}, {} bytes, export policy {:?}",
+                b.len(),
+                dk_export_policy
+            )
+        },
+    )?;
 
     let enroll = EnrollRequest {
         tpm: TpmInfoJson {
@@ -347,7 +418,10 @@ fn main() -> Result<()> {
             vendor_string: info.vendor_string.clone(),
             firmware_version: info.firmware_version.clone(),
             kind: info.kind.to_string(),
-            spec: format!("{} level {} rev {} ({})", info.spec_family, info.spec_level, info.spec_revision, info.spec_year),
+            spec: format!(
+                "{} level {} rev {} ({})",
+                info.spec_family, info.spec_level, info.spec_revision, info.spec_year
+            ),
             vendor_tpm_type: info.vendor_tpm_type,
             interface_type: info.device.interface_type,
             interface: info.device.interface_name().to_string(),
@@ -366,12 +440,19 @@ fn main() -> Result<()> {
         device_key_public,
         client: ClientContext {
             elevated: token.map(|t| t.elevated),
-            integrity: token.map(|t| t.integrity_name()).unwrap_or("unknown").into(),
+            integrity: token
+                .map(|t| t.integrity_name())
+                .unwrap_or("unknown")
+                .into(),
             ak_created_this_run: ak_created,
             device_key_created_this_run: dk_created,
         },
     };
-    write(&args.out, "enroll-request.json", &serde_json::to_vec_pretty(&enroll)?)?;
+    write(
+        &args.out,
+        "enroll-request.json",
+        &serde_json::to_vec_pretty(&enroll)?,
+    )?;
 
     println!("verifier {}:", args.server);
     let enrolled: EnrollResponse = post(&agent, &format!("{}/v1/enroll", args.server), &enroll)?;
@@ -386,8 +467,15 @@ fn main() -> Result<()> {
         certify_signature: Vec::new(),
     };
     let mut proof = None;
-    if matches!(args.activation, Activation::Auto | Activation::EkCertify | Activation::TbsActivate) {
-        let ek_handle = steps.run("find persistent RSA EK", || tpm.persistent_rsa_ek(), |h| format!("0x{h:08X}"))?;
+    if matches!(
+        args.activation,
+        Activation::Auto | Activation::EkCertify | Activation::TbsActivate
+    ) {
+        let ek_handle = steps.run(
+            "find persistent RSA EK",
+            || tpm.persistent_rsa_ek(),
+            |h| format!("0x{h:08X}"),
+        )?;
         if args.activation == Activation::TbsActivate {
             proof = steps
                 .run(
@@ -402,8 +490,22 @@ fn main() -> Result<()> {
             proof = steps
                 .run(
                     "EK challenge: Import/Load/Certify",
-                    || tpm.certify_ak_with_ek(&ak, ek_handle, &c.object_public, &c.duplicate, &c.in_sym_seed),
-                    |cert| format!("certify attest {} B, HMAC sig {} B", cert.attest.len(), cert.signature.len()),
+                    || {
+                        tpm.certify_ak_with_ek(
+                            &ak,
+                            ek_handle,
+                            &c.object_public,
+                            &c.duplicate,
+                            &c.in_sym_seed,
+                        )
+                    },
+                    |cert| {
+                        format!(
+                            "certify attest {} B, HMAC sig {} B",
+                            cert.attest.len(),
+                            cert.signature.len()
+                        )
+                    },
                 )
                 .ok()
                 .map(|cert| ActivateRequest {
@@ -417,30 +519,55 @@ fn main() -> Result<()> {
     }
     if proof.is_none() && matches!(args.activation, Activation::Auto | Activation::Pcp) {
         proof = steps
-            .run("ActivateCredential (PCP prop)", || ak.activate_credential(&enrolled.activation_blob), recovered)
+            .run(
+                "ActivateCredential (PCP prop)",
+                || ak.activate_credential(&enrolled.activation_blob),
+                recovered,
+            )
             .ok()
             .map(activation_secret);
     }
     let proof = proof.ok_or_else(|| anyhow!("could not bind the AK to the EK"))?;
-    let activated: ActivateResponse = post(&agent, &format!("{}/v1/activate", args.server), &proof)?;
-    println!("  AK bound to EK via {}; server nonce {} bytes", proof.method, activated.nonce.len());
+    let activated: ActivateResponse =
+        post(&agent, &format!("{}/v1/activate", args.server), &proof)?;
+    println!(
+        "  AK bound to EK via {}; server nonce {} bytes",
+        proof.method,
+        activated.nonce.len()
+    );
 
     let nonce = activated.nonce;
     let quote = steps.run(
         "TPM2_Quote (TBS via PCP)",
         || tpm.quote(&ak, &nonce, ALG_SHA256, &WINDOWS_ATTEST_PCRS),
-        |q| format!("PCRs {WINDOWS_ATTEST_PCRS:?} sha256, attest {} B, sig {} B", q.attest.len(), q.signature.len()),
+        |q| {
+            format!(
+                "PCRs {WINDOWS_ATTEST_PCRS:?} sha256, attest {} B, sig {} B",
+                q.attest.len(),
+                q.signature.len()
+            )
+        },
     )?;
-    let pcrs = steps.run("TPM2_PCR_Read", || tpm.read_pcrs(ALG_SHA256, &WINDOWS_ATTEST_PCRS), |p| format!("{} PCRs", p.len()))?;
-    let event_log = steps.run("Tbsi_Get_TCG_Log_Ex (WBCL)", carthago_attest::tcg_log, |l| format!("{} bytes", l.len()))?;
+    let pcrs = steps.run(
+        "TPM2_PCR_Read",
+        || tpm.read_pcrs(ALG_SHA256, &WINDOWS_ATTEST_PCRS),
+        |p| format!("{} PCRs", p.len()),
+    )?;
+    let event_log = steps.run(
+        "Tbsi_Get_TCG_Log_Ex (WBCL)",
+        carthago_attest::tcg_log,
+        |l| format!("{} bytes", l.len()),
+    )?;
 
     let mut h = Sha256::new();
     h.update(&nonce);
     h.update(&quote.attest);
     let digest: [u8; 32] = h.finalize().into();
-    let device_signature = steps.run("device key sign(nonce||quote)", || device_key.sign_sha256(&digest), |s| {
-        format!("{} bytes", s.len())
-    })?;
+    let device_signature = steps.run(
+        "device key sign(nonce||quote)",
+        || device_key.sign_sha256(&digest),
+        |s| format!("{} bytes", s.len()),
+    )?;
 
     write(&args.out, "wbcl.bin", &event_log)?;
     let attest = AttestRequest {
@@ -448,12 +575,19 @@ fn main() -> Result<()> {
         nonce,
         quote: quote.attest,
         quote_signature: quote.signature,
-        pcrs: pcrs.into_iter().map(|(index, digest)| PcrJson { index, digest }).collect(),
+        pcrs: pcrs
+            .into_iter()
+            .map(|(index, digest)| PcrJson { index, digest })
+            .collect(),
         event_log,
         device_signature,
         steps: &steps.0,
     };
-    write(&args.out, "attest-request.json", &serde_json::to_vec_pretty(&attest)?)?;
+    write(
+        &args.out,
+        "attest-request.json",
+        &serde_json::to_vec_pretty(&attest)?,
+    )?;
     let report: serde_json::Value = post(&agent, &format!("{}/v1/attest", args.server), &attest)?;
     let pretty = serde_json::to_string_pretty(&report)?;
     write(&args.out, "report.json", pretty.as_bytes())?;

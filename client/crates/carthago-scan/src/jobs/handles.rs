@@ -5,8 +5,8 @@ use carthago_sched::{Ctx, Job, JobBudget, Step};
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessHandleInformation};
 use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetProcessId, OpenProcess, PROCESS_DUP_HANDLE, PROCESS_QUERY_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetCurrentProcessId, GetProcessId, OpenProcess, PROCESS_DUP_HANDLE,
+    PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 use crate::external::{observed_flags, Watch};
@@ -37,7 +37,15 @@ pub const SUSPICIOUS_ACCESS: u32 = 0x10 | 0x20 | 0x08 | 0x02;
 fn handle_snapshot(process: HANDLE, buf: &mut Vec<u8>) -> Option<usize> {
     loop {
         let mut need = 0u32;
-        let st = unsafe { NtQueryInformationProcess(process, ProcessHandleInformation, buf.as_mut_ptr().cast(), buf.len() as u32, &mut need) };
+        let st = unsafe {
+            NtQueryInformationProcess(
+                process,
+                ProcessHandleInformation,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut need,
+            )
+        };
         if st >= 0 {
             let n = usize::from_le_bytes(buf[..size_of::<usize>()].try_into().unwrap());
             return Some(n.min((buf.len() - HEADER) / size_of::<HandleEntry>()));
@@ -113,14 +121,25 @@ impl ExternalHandles {
     /// Watches the companion's target process instead of the scanner's own. Idle until the
     /// target is set.
     pub fn for_target(watch: std::sync::Arc<Watch>, dirs: std::sync::Arc<Dirs>) -> Self {
-        Self { game_pid: 0, watch: Some(watch), about: signature::Worker::start().ok().map(|w| (dirs, w)), ..Self::new() }
+        Self {
+            game_pid: 0,
+            watch: Some(watch),
+            about: signature::Worker::start().ok().map(|w| (dirs, w)),
+            ..Self::new()
+        }
     }
 
     /// Sends the holders whose program file has been looked at.
     fn drain(&mut self, ctx: &Ctx<'_>) {
-        let Some((dirs, worker)) = &self.about else { return };
+        let Some((dirs, worker)) = &self.about else {
+            return;
+        };
         if let Some((key, path)) = self.waiting.pop() {
-            if !worker.submit(key, carthago_proto::v1::ModulePathClass::Other, path.clone()) {
+            if !worker.submit(
+                key,
+                carthago_proto::v1::ModulePathClass::Other,
+                path.clone(),
+            ) {
                 self.waiting.push((key, path));
             }
         }
@@ -132,11 +151,20 @@ impl ExternalHandles {
                 None => false,
             };
             let when = match &self.watch {
-                Some(w) => observed_flags(w, after_start, &format!("holder:{}:{}", c.name.to_lowercase(), c.digest)),
+                Some(w) => observed_flags(
+                    w,
+                    after_start,
+                    &format!("holder:{}:{}", c.name.to_lowercase(), c.digest),
+                ),
                 None => 0,
             };
             let about = c.state as u64 | class << 8 | HolderFlags::Known as u64 | when << 24;
-            ctx.report_detail(FindingCode::ExternalHandle as u32, c.base >> 32, c.base & 0xffff_ffff | about << 32, &c.name);
+            ctx.report_detail(
+                FindingCode::ExternalHandle as u32,
+                c.base >> 32,
+                c.base & 0xffff_ffff | about << 32,
+                &c.name,
+            );
         }
     }
 
@@ -147,16 +175,23 @@ impl ExternalHandles {
             return None;
         }
         let n = handle_snapshot(unsafe { GetCurrentProcess() }, &mut self.buf)?;
-        (0..n).map(|i| entry(&self.buf, i)).find(|e| e.handle == me.0).map(|e| e.object_type_index)
+        (0..n)
+            .map(|i| entry(&self.buf, i))
+            .find(|e| e.handle == me.0)
+            .map(|e| e.object_type_index)
     }
 
     fn scan(&mut self, holder: HANDLE, ctx: &Ctx<'_>) {
         let pid = unsafe { GetProcessId(holder) };
-        let Some(ptype) = self.process_type else { return };
+        let Some(ptype) = self.process_type else {
+            return;
+        };
         if pid == self.self_pid || pid == self.game_pid || pid == 0 {
             return;
         }
-        let Some(n) = handle_snapshot(holder, &mut self.buf) else { return };
+        let Some(n) = handle_snapshot(holder, &mut self.buf) else {
+            return;
+        };
         let mut dups = 0;
         let mut worst = 0u32;
         for i in 0..n {
@@ -169,7 +204,17 @@ impl ExternalHandles {
             }
             dups += 1;
             let mut dup = std::ptr::null_mut();
-            let ok = unsafe { DuplicateHandle(holder, e.handle, GetCurrentProcess(), &mut dup, PROCESS_QUERY_LIMITED_INFORMATION, 0, 0) };
+            let ok = unsafe {
+                DuplicateHandle(
+                    holder,
+                    e.handle,
+                    GetCurrentProcess(),
+                    &mut dup,
+                    PROCESS_QUERY_LIMITED_INFORMATION,
+                    0,
+                    0,
+                )
+            };
             if ok == 0 {
                 continue;
             }
@@ -187,11 +232,21 @@ impl ExternalHandles {
                         self.pending.clear();
                     }
                     self.pending.push((key, self.after_start));
-                    if !worker.submit(key, carthago_proto::v1::ModulePathClass::Other, path.clone()) && self.waiting.len() < 64 {
+                    if !worker.submit(
+                        key,
+                        carthago_proto::v1::ModulePathClass::Other,
+                        path.clone(),
+                    ) && self.waiting.len() < 64
+                    {
                         self.waiting.push((key, path));
                     }
                 }
-                _ => ctx.report_detail(FindingCode::ExternalHandle as u32, pid as u64, worst as u64, crate::paths::base_name(&path)),
+                _ => ctx.report_detail(
+                    FindingCode::ExternalHandle as u32,
+                    pid as u64,
+                    worst as u64,
+                    crate::paths::base_name(&path),
+                ),
             }
         }
     }
@@ -234,16 +289,32 @@ impl Job for ExternalHandles {
         self.drain(ctx);
         if self.process_type.is_none() || self.game_pid == 0 {
             // Where other processes cannot be listed at all, there is nothing to record.
-            if let Some(w) = self.watch.as_ref().filter(|_| self.process_type.is_none() && self.after_picture) {
+            if let Some(w) = self
+                .watch
+                .as_ref()
+                .filter(|_| self.process_type.is_none() && self.after_picture)
+            {
                 w.whole("holder");
             }
             return Step::Done;
         }
         let mut next = std::ptr::null_mut();
-        let st = unsafe { NtGetNextProcess(self.cur.0, PROCESS_QUERY_INFORMATION | PROCESS_DUP_HANDLE, 0, 0, &mut next) };
+        let st = unsafe {
+            NtGetNextProcess(
+                self.cur.0,
+                PROCESS_QUERY_INFORMATION | PROCESS_DUP_HANDLE,
+                0,
+                0,
+                &mut next,
+            )
+        };
         if st < 0 {
             self.cur = Owned(std::ptr::null_mut());
-            if let Some(w) = self.watch.as_ref().filter(|_| self.after_picture && self.saw_start != Some(self.game_pid)) {
+            if let Some(w) = self
+                .watch
+                .as_ref()
+                .filter(|_| self.after_picture && self.saw_start != Some(self.game_pid))
+            {
                 self.saw_start = Some(self.game_pid);
                 w.whole("holder");
             }

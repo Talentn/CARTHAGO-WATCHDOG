@@ -44,7 +44,10 @@ pub const VULNERABLE: &[&str] = &[
 
 /// Case-insensitive match on a driver's file name (`FullPathName` + `OffsetToFileName`).
 pub fn match_name(file_name: &[u8]) -> Option<&'static str> {
-    VULNERABLE.iter().copied().find(|v| v.as_bytes().eq_ignore_ascii_case(file_name))
+    VULNERABLE
+        .iter()
+        .copied()
+        .find(|v| v.as_bytes().eq_ignore_ascii_case(file_name))
 }
 
 #[cfg(test)]

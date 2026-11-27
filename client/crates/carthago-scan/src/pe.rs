@@ -10,8 +10,13 @@ pub trait Reader {
 
 impl Reader for [u8] {
     fn read(&self, off: u64, buf: &mut [u8]) -> bool {
-        let Ok(off) = usize::try_from(off) else { return false };
-        match off.checked_add(buf.len()).and_then(|end| self.get(off..end)) {
+        let Ok(off) = usize::try_from(off) else {
+            return false;
+        };
+        match off
+            .checked_add(buf.len())
+            .and_then(|end| self.get(off..end))
+        {
             Some(src) => {
                 buf.copy_from_slice(src);
                 true
@@ -119,7 +124,10 @@ impl Headers {
         let mut dirs = [Dir::default(); 16];
         for (i, d) in dirs.iter_mut().enumerate().take(ndirs as usize) {
             let o = opt + 112 + i as u64 * 8;
-            *d = Dir { rva: u32_at(r, o)?, size: u32_at(r, o + 4)? };
+            *d = Dir {
+                rva: u32_at(r, o)?,
+                size: u32_at(r, o + 4)?,
+            };
         }
         let mut sections = Vec::with_capacity(nsec as usize);
         let st = opt + opt_size;
@@ -134,11 +142,19 @@ impl Headers {
                 chars: u32_at(r, s + 36)?,
             });
         }
-        Some(Self { image_base, size_of_image, size_of_headers, sections, dirs })
+        Some(Self {
+            image_base,
+            size_of_image,
+            size_of_headers,
+            sections,
+            dirs,
+        })
     }
 
     pub fn section_of(&self, rva: u32) -> Option<&Section> {
-        self.sections.iter().find(|s| rva >= s.va && rva - s.va < s.span())
+        self.sections
+            .iter()
+            .find(|s| rva >= s.va && rva - s.va < s.span())
     }
 
     pub fn exec_sections(&self) -> impl Iterator<Item = &Section> {
@@ -167,16 +183,25 @@ pub struct DiskImage<R: Reader> {
 impl<R: Reader> DiskImage<R> {
     pub fn open(r: R) -> Option<Self> {
         let h = Headers::parse(&r)?;
-        Some(Self { r, h, relocs: Vec::new(), relocs_loaded: false, relocs_ok: false })
+        Some(Self {
+            r,
+            h,
+            relocs: Vec::new(),
+            relocs_loaded: false,
+            relocs_ok: false,
+        })
     }
 
     /// Fills `buf` with what the loader maps at `rva` (before relocation): file bytes, zero
     /// beyond a section's raw data.
     pub fn read_rva(&self, rva: u32, buf: &mut [u8]) -> bool {
         if rva < self.h.size_of_headers {
-            return buf.len() as u64 <= (self.h.size_of_headers - rva) as u64 && self.r.read(rva as u64, buf);
+            return buf.len() as u64 <= (self.h.size_of_headers - rva) as u64
+                && self.r.read(rva as u64, buf);
         }
-        let Some(s) = self.h.section_of(rva) else { return false };
+        let Some(s) = self.h.section_of(rva) else {
+            return false;
+        };
         let off_in = rva - s.va;
         let end = off_in as u64 + buf.len() as u64;
         if end > s.span() as u64 {
@@ -228,7 +253,14 @@ impl<R: Reader> DiskImage<R> {
                     }
                     let slot = funcs.checked_add(ord * 4)?;
                     let rva = self.u32_rva(slot)?;
-                    return Some(if d.contains(rva) { Export::Forwarded } else { Export::Code { rva, eat_slot_rva: slot } });
+                    return Some(if d.contains(rva) {
+                        Export::Forwarded
+                    } else {
+                        Export::Code {
+                            rva,
+                            eat_slot_rva: slot,
+                        }
+                    });
                 }
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
@@ -361,7 +393,9 @@ pub const MAX_EXEC_SECTION: u32 = 256 << 20;
 /// nothing, if the section is larger than [`MAX_EXEC_SECTION`], lies outside the image or
 /// its range overflows: the caller then skips the module.
 pub fn section_pages(h: &Headers, s: &Section, page: u32, out: &mut Vec<(u32, u32)>) -> bool {
-    let Some(end) = s.va.checked_add(s.vsize) else { return false };
+    let Some(end) = s.va.checked_add(s.vsize) else {
+        return false;
+    };
     if s.vsize > MAX_EXEC_SECTION || end > h.size_of_image || page == 0 {
         return false;
     }
@@ -377,10 +411,14 @@ pub fn section_pages(h: &Headers, s: &Section, page: u32, out: &mut Vec<(u32, u3
 /// First offset where `actual` and `expected` differ, skipping bytes whose RVA falls in a
 /// masked range (the IAT, which the loader fills).
 pub fn first_diff(actual: &[u8], expected: &[u8], rva: u32, masks: &[Dir]) -> Option<usize> {
-    actual.iter().zip(expected).enumerate().find_map(|(i, (a, e))| {
-        let at = rva.wrapping_add(i as u32);
-        (a != e && !masks.iter().any(|m| m.contains(at))).then_some(i)
-    })
+    actual
+        .iter()
+        .zip(expected)
+        .enumerate()
+        .find_map(|(i, (a, e))| {
+            let at = rva.wrapping_add(i as u32);
+            (a != e && !masks.iter().any(|m| m.contains(at))).then_some(i)
+        })
 }
 
 #[cfg(test)]
@@ -408,7 +446,12 @@ pub(crate) mod testpe {
 
     /// `exports` must be sorted by name. `text` is written at TEXT_RVA; `relocs` are text RVAs
     /// holding 8-byte absolute addresses.
-    pub fn build(text: &[u8], exports: &[(&'static str, u32)], relocs: &[u32], forwarded: Option<&'static str>) -> Built {
+    pub fn build(
+        text: &[u8],
+        exports: &[(&'static str, u32)],
+        relocs: &[u32],
+        forwarded: Option<&'static str>,
+    ) -> Built {
         let mut f = vec![0u8; (RELOC_RAW + 0x200) as usize];
         put(&mut f, 0, b"MZ");
         put(&mut f, 0x3c, &0x80u32.to_le_bytes());
@@ -430,7 +473,13 @@ pub(crate) mod testpe {
         put(&mut f, opt + 116 + 5 * 8, &reloc_size.to_le_bytes());
         let st = opt + 240;
         for (i, (name, va, raw, size, chars)) in [
-            (b".text\0\0\0", TEXT_RVA, TEXT_RAW, TEXT_SIZE, 0x6000_0020u32),
+            (
+                b".text\0\0\0",
+                TEXT_RVA,
+                TEXT_RAW,
+                TEXT_SIZE,
+                0x6000_0020u32,
+            ),
             (b".edata\0\0", EDATA_RVA, EDATA_RAW, 0x200, 0x4000_0040),
             (b".reloc\0\0", RELOC_RVA, RELOC_RAW, 0x200, 0x4200_0040),
         ]
@@ -473,17 +522,29 @@ pub(crate) mod testpe {
         put(&mut f, r, &TEXT_RVA.to_le_bytes());
         put(&mut f, r + 4, &reloc_size.to_le_bytes());
         for (i, rv) in relocs.iter().enumerate() {
-            put(&mut f, r + 8 + 2 * i, &((10u16 << 12) | (rv - TEXT_RVA) as u16).to_le_bytes());
+            put(
+                &mut f,
+                r + 8 + 2 * i,
+                &((10u16 << 12) | (rv - TEXT_RVA) as u16).to_le_bytes(),
+            );
         }
-        Built { file: f, relocs: relocs.to_vec() }
+        Built {
+            file: f,
+            relocs: relocs.to_vec(),
+        }
     }
 
     /// The image as the loader would map it at `base` (sections at their RVAs, relocated).
     pub fn map(b: &Built, base: u64) -> Vec<u8> {
         let mut m = vec![0u8; 0x4000];
         m[..0x400].copy_from_slice(&b.file[..0x400]);
-        for (va, raw, size) in [(TEXT_RVA, TEXT_RAW, TEXT_SIZE), (EDATA_RVA, EDATA_RAW, 0x200), (RELOC_RVA, RELOC_RAW, 0x200)] {
-            m[va as usize..(va + size) as usize].copy_from_slice(&b.file[raw as usize..(raw + size) as usize]);
+        for (va, raw, size) in [
+            (TEXT_RVA, TEXT_RAW, TEXT_SIZE),
+            (EDATA_RVA, EDATA_RAW, 0x200),
+            (RELOC_RVA, RELOC_RAW, 0x200),
+        ] {
+            m[va as usize..(va + size) as usize]
+                .copy_from_slice(&b.file[raw as usize..(raw + size) as usize]);
         }
         let delta = base.wrapping_sub(BASE);
         for &r in &b.relocs {
@@ -506,7 +567,12 @@ mod tests {
         text[0x10..0x12].copy_from_slice(&[0x48, 0xB8]); // mov rax, imm64 (relocated)
         text[0x12..0x1A].copy_from_slice(&(BASE + 0x1100).to_le_bytes());
         text[0xFE..0x106].copy_from_slice(&(BASE + 0x1180).to_le_bytes()); // spans a window edge in tests
-        build(&text, &[("Alpha", 0x1000), ("Beta", 0x1010), ("Gamma", 0x1040)], &[0x1012, 0x10FE], Some("Gamma"))
+        build(
+            &text,
+            &[("Alpha", 0x1000), ("Beta", 0x1010), ("Gamma", 0x1040)],
+            &[0x1012, 0x10FE],
+            Some("Gamma"),
+        )
     }
 
     #[test]
@@ -535,8 +601,14 @@ mod tests {
     #[test]
     fn finds_exports_and_forwarders() {
         let d = DiskImage::open(sample().file).unwrap();
-        assert!(matches!(d.export("Alpha"), Some(Export::Code { rva: 0x1000, .. })));
-        assert!(matches!(d.export("Beta"), Some(Export::Code { rva: 0x1010, .. })));
+        assert!(matches!(
+            d.export("Alpha"),
+            Some(Export::Code { rva: 0x1000, .. })
+        ));
+        assert!(matches!(
+            d.export("Beta"),
+            Some(Export::Code { rva: 0x1010, .. })
+        ));
         assert_eq!(d.export("Gamma"), Some(Export::Forwarded));
         assert_eq!(d.export("Delta"), None);
         assert_eq!(d.export("Alph"), None);
@@ -551,10 +623,20 @@ mod tests {
         for base in [BASE, 0x7ff6_1234_0000, 0x1000_0000] {
             let m = map(&b, base);
             // windows aligned and misaligned to the relocation at 0x10FE
-            for (rva, len) in [(0x1000u32, 0x100usize), (0x1100, 0x100), (0x1000, 0x200), (0x1013, 3), (0x1101, 5)] {
+            for (rva, len) in [
+                (0x1000u32, 0x100usize),
+                (0x1100, 0x100),
+                (0x1000, 0x200),
+                (0x1013, 3),
+                (0x1101, 5),
+            ] {
                 let mut exp = vec![0u8; len];
                 assert!(d.expected(rva, &mut exp, base));
-                assert_eq!(&m[rva as usize..rva as usize + len], &exp[..], "base {base:#x} rva {rva:#x}");
+                assert_eq!(
+                    &m[rva as usize..rva as usize + len],
+                    &exp[..],
+                    "base {base:#x} rva {rva:#x}"
+                );
             }
         }
     }
@@ -570,8 +652,22 @@ mod tests {
         d.expected(0x1000, &mut exp, base);
         assert_eq!(first_diff(&m[0x1000..0x1100], &exp, 0x1000, &[]), None);
         m[0x1010] = 0xE9; // jmp rel32 over Beta
-        assert_eq!(first_diff(&m[0x1000..0x1100], &exp, 0x1000, &[]), Some(0x10));
-        assert_eq!(first_diff(&m[0x1000..0x1100], &exp, 0x1000, &[Dir { rva: 0x1010, size: 4 }]), None);
+        assert_eq!(
+            first_diff(&m[0x1000..0x1100], &exp, 0x1000, &[]),
+            Some(0x10)
+        );
+        assert_eq!(
+            first_diff(
+                &m[0x1000..0x1100],
+                &exp,
+                0x1000,
+                &[Dir {
+                    rva: 0x1010,
+                    size: 4
+                }]
+            ),
+            None
+        );
     }
 
     #[test]
@@ -585,7 +681,10 @@ mod tests {
         assert!(d.read_rva(0x10FE, &mut b));
         assert_eq!(&b[2..], &[0, 0]);
         assert!(d.read_rva(0x31FC, &mut b));
-        assert!(!d.read_rva(0x31FE, &mut b), "crosses the end of the last section");
+        assert!(
+            !d.read_rva(0x31FE, &mut b),
+            "crosses the end of the last section"
+        );
         assert!(!d.read_rva(0x9000, &mut b));
     }
 
@@ -608,8 +707,14 @@ mod tests {
         assert!(!d.load_relocs());
         assert!(!d.load_relocs(), "the failure is remembered");
         assert_eq!(d.reloc_count(), 0);
-        assert!(!d.expected(0x1010, &mut buf, base), "a rebased image cannot be predicted without relocations");
-        assert!(d.expected(0x1010, &mut buf, BASE), "at its preferred base no relocation applies");
+        assert!(
+            !d.expected(0x1010, &mut buf, base),
+            "a rebased image cannot be predicted without relocations"
+        );
+        assert!(
+            d.expected(0x1010, &mut buf, BASE),
+            "at its preferred base no relocation applies"
+        );
 
         // A directory that is not in the file.
         let mut file = sample().file;
@@ -638,7 +743,10 @@ mod tests {
 
     #[test]
     fn a_crafted_export_directory_does_not_overflow() {
-        let edata = |file: &mut Vec<u8>, off: usize, v: u32| file[EDATA_RAW as usize + off..EDATA_RAW as usize + off + 4].copy_from_slice(&v.to_le_bytes());
+        let edata = |file: &mut Vec<u8>, off: usize, v: u32| {
+            file[EDATA_RAW as usize + off..EDATA_RAW as usize + off + 4]
+                .copy_from_slice(&v.to_le_bytes())
+        };
         // names, ordinals and functions tables at the top of the address space
         for off in [28, 32, 36] {
             let mut file = sample().file;
@@ -669,15 +777,36 @@ mod tests {
         assert!(section_pages(&h, &text, 4096, &mut pages));
         assert_eq!(pages, vec![(TEXT_RVA, 4096)]);
         pages.clear();
-        assert!(section_pages(&h, &Section { vsize: 0x1801, ..text }, 4096, &mut pages));
+        assert!(section_pages(
+            &h,
+            &Section {
+                vsize: 0x1801,
+                ..text
+            },
+            4096,
+            &mut pages
+        ));
         assert_eq!(pages, vec![(0x1000, 4096), (0x2000, 0x801)]);
 
         // A section header claiming almost 4 GB used to wrap the page offset and never end.
         for bad in [
-            Section { vsize: u32::MAX - 0x800, ..text },
-            Section { va: u32::MAX - 0x100, vsize: 0x1000, ..text },
-            Section { vsize: h.size_of_image, ..text },
-            Section { vsize: MAX_EXEC_SECTION + 1, ..text },
+            Section {
+                vsize: u32::MAX - 0x800,
+                ..text
+            },
+            Section {
+                va: u32::MAX - 0x100,
+                vsize: 0x1000,
+                ..text
+            },
+            Section {
+                vsize: h.size_of_image,
+                ..text
+            },
+            Section {
+                vsize: MAX_EXEC_SECTION + 1,
+                ..text
+            },
         ] {
             let mut pages = Vec::new();
             assert!(!section_pages(&h, &bad, 4096, &mut pages), "{bad:?}");

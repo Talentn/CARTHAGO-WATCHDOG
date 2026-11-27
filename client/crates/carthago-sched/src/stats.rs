@@ -30,7 +30,11 @@ impl Histogram {
         for (i, &c) in self.buckets.iter().enumerate() {
             seen += c as u64;
             if seen >= target {
-                return if i == Self::N { self.max_ns } else { ((i as u64 + 1) * Self::WIDTH_NS).min(self.max_ns) };
+                return if i == Self::N {
+                    self.max_ns
+                } else {
+                    ((i as u64 + 1) * Self::WIDTH_NS).min(self.max_ns)
+                };
             }
         }
         self.max_ns
@@ -38,13 +42,21 @@ impl Histogram {
 
     pub fn count_above(&self, ns: u64) -> u64 {
         let first = (ns / Self::WIDTH_NS) as usize;
-        self.buckets[first.min(Self::N)..].iter().map(|&c| c as u64).sum()
+        self.buckets[first.min(Self::N)..]
+            .iter()
+            .map(|&c| c as u64)
+            .sum()
     }
 }
 
 impl Default for Histogram {
     fn default() -> Self {
-        Self { buckets: [0; Self::N + 1], count: 0, sum_ns: 0, max_ns: 0 }
+        Self {
+            buckets: [0; Self::N + 1],
+            count: 0,
+            sum_ns: 0,
+            max_ns: 0,
+        }
     }
 }
 

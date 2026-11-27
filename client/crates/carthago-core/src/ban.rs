@@ -41,14 +41,23 @@ impl BanRefusal {
         if r.server_key_id != carthago_crypto::key_id(key) {
             return Err(BanError::KeyId);
         }
-        let sig = ed25519_dalek::Signature::from_slice(&r.server_sig).map_err(|_| BanError::Signature)?;
-        key.verify(&carthago_crypto::ban_sig_input(&r.body), &sig).map_err(|_| BanError::Signature)?;
+        let sig =
+            ed25519_dalek::Signature::from_slice(&r.server_sig).map_err(|_| BanError::Signature)?;
+        key.verify(&carthago_crypto::ban_sig_input(&r.body), &sig)
+            .map_err(|_| BanError::Signature)?;
         let body = pb::BanRefusalBody::decode(r.body.as_slice()).map_err(|_| BanError::Encoding)?;
-        if body.ban_ref.is_empty() || body.ban_ref.len() > MAX_REF_LEN || !body.ban_ref.chars().all(|c| c.is_ascii_graphic()) {
+        if body.ban_ref.is_empty()
+            || body.ban_ref.len() > MAX_REF_LEN
+            || !body.ban_ref.chars().all(|c| c.is_ascii_graphic())
+        {
             return Err(BanError::Encoding);
         }
         Ok(BanRefusal {
-            session_id: body.session_id.as_slice().try_into().map_err(|_| BanError::Encoding)?,
+            session_id: body
+                .session_id
+                .as_slice()
+                .try_into()
+                .map_err(|_| BanError::Encoding)?,
             tenant_id: body.tenant_id,
             player_id_hash: body.player_id_hash,
             issued_at_ms: body.issued_at_ms,
@@ -59,11 +68,18 @@ impl BanRefusal {
 
     /// Verifies a refusal that was passed on as bytes ([`BanRefusal::signed`]).
     pub fn from_signed(key: &VerifyingKey, signed: &[u8]) -> Result<BanRefusal, BanError> {
-        Self::verify(key, &pb::BanRefusal::decode(signed).map_err(|_| BanError::Encoding)?)
+        Self::verify(
+            key,
+            &pb::BanRefusal::decode(signed).map_err(|_| BanError::Encoding)?,
+        )
     }
 
     /// As [`BanRefusal::verify`], and the refusal must answer the handshake `session_id`.
-    pub fn verify_for_session(key: &VerifyingKey, r: &pb::BanRefusal, session_id: &[u8]) -> Result<BanRefusal, BanError> {
+    pub fn verify_for_session(
+        key: &VerifyingKey,
+        r: &pb::BanRefusal,
+        session_id: &[u8],
+    ) -> Result<BanRefusal, BanError> {
         let refusal = Self::verify(key, r)?;
         if refusal.session_id != session_id {
             return Err(BanError::Session);
@@ -92,12 +108,21 @@ mod tests {
         assert_eq!(r.tenant_id, "demo");
         assert_eq!(r.player_id_hash, "player-1");
         assert_eq!(r.issued_at_ms, 1_700_000_000_000);
-        assert_eq!(hex::encode(r.session_id), "000102030405060708090a0b0c0d0e0f");
-        assert_eq!(r.signed, raw, "a refusal is passed on as the bytes that arrived");
+        assert_eq!(
+            hex::encode(r.session_id),
+            "000102030405060708090a0b0c0d0e0f"
+        );
+        assert_eq!(
+            r.signed, raw,
+            "a refusal is passed on as the bytes that arrived"
+        );
 
         let msg = pb::BanRefusal::decode(raw.as_slice()).unwrap();
         assert!(BanRefusal::verify_for_session(&key(), &msg, &r.session_id).is_ok());
-        assert_eq!(BanRefusal::verify_for_session(&key(), &msg, &[9u8; 16]), Err(BanError::Session));
+        assert_eq!(
+            BanRefusal::verify_for_session(&key(), &msg, &[9u8; 16]),
+            Err(BanError::Session)
+        );
     }
 
     #[test]
@@ -121,9 +146,18 @@ mod tests {
         assert_eq!(other.verifying_key(), key());
         use ed25519_dalek::Signer;
         let mut as_notice = msg.clone();
-        as_notice.server_sig = other.sign(&carthago_crypto::notice_sig_input(&msg.body)).to_bytes().to_vec();
-        assert_eq!(BanRefusal::verify(&key(), &as_notice), Err(BanError::Signature));
+        as_notice.server_sig = other
+            .sign(&carthago_crypto::notice_sig_input(&msg.body))
+            .to_bytes()
+            .to_vec();
+        assert_eq!(
+            BanRefusal::verify(&key(), &as_notice),
+            Err(BanError::Signature)
+        );
 
-        assert_eq!(BanRefusal::from_signed(&key(), b"not a message"), Err(BanError::Encoding));
+        assert_eq!(
+            BanRefusal::from_signed(&key(), b"not a message"),
+            Err(BanError::Encoding)
+        );
     }
 }

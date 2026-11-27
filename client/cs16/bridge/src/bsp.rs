@@ -60,10 +60,18 @@ fn i16_at(b: &[u8], at: usize) -> i16 {
 
 fn lump<'a>(file: &'a [u8], index: usize, item: usize, name: &str) -> Result<&'a [u8], String> {
     let (off, len) = (i32_at(file, 4 + index * 8), i32_at(file, 8 + index * 8));
-    let (off, len) = (usize::try_from(off).map_err(|_| format!("{name}: negative offset"))?, usize::try_from(len).map_err(|_| format!("{name}: negative length"))?);
-    let end = off.checked_add(len).filter(|e| *e <= file.len()).ok_or(format!("{name}: runs past the end of the file"))?;
+    let (off, len) = (
+        usize::try_from(off).map_err(|_| format!("{name}: negative offset"))?,
+        usize::try_from(len).map_err(|_| format!("{name}: negative length"))?,
+    );
+    let end = off
+        .checked_add(len)
+        .filter(|e| *e <= file.len())
+        .ok_or(format!("{name}: runs past the end of the file"))?;
     if len % item != 0 {
-        return Err(format!("{name}: {len} bytes is not a whole number of {item}-byte records"));
+        return Err(format!(
+            "{name}: {len} bytes is not a whole number of {item}-byte records"
+        ));
     }
     Ok(&file[off..end])
 }
@@ -76,13 +84,19 @@ impl World {
         }
         let version = i32_at(file, 0);
         if version != VERSION {
-            return Err(format!("map file version {version}; Counter-Strike 1.6 maps are version {VERSION}"));
+            return Err(format!(
+                "map file version {version}; Counter-Strike 1.6 maps are version {VERSION}"
+            ));
         }
         let planes = lump(file, LUMP_PLANES, PLANE_SIZE, "planes")?;
         let nodes = lump(file, LUMP_NODES, NODE_SIZE, "nodes")?;
         let leaves = lump(file, LUMP_LEAVES, LEAF_SIZE, "leaves")?;
         let models = lump(file, LUMP_MODELS, MODEL_SIZE, "models")?;
-        let (n_planes, n_nodes, n_leaves) = (planes.len() / PLANE_SIZE, nodes.len() / NODE_SIZE, leaves.len() / LEAF_SIZE);
+        let (n_planes, n_nodes, n_leaves) = (
+            planes.len() / PLANE_SIZE,
+            nodes.len() / NODE_SIZE,
+            leaves.len() / LEAF_SIZE,
+        );
         if models.is_empty() {
             return Err("the map has no world model".into());
         }
@@ -94,7 +108,11 @@ impl World {
             return Err(format!("the world's root node is {root} of {n_nodes}"));
         }
 
-        let mut out = World { planes: Vec::new(), nodes: Vec::new(), sha256: Sha256::digest(file).into() };
+        let mut out = World {
+            planes: Vec::new(),
+            nodes: Vec::new(),
+            sha256: Sha256::digest(file).into(),
+        };
         let mut plane_map = vec![u32::MAX; n_planes];
         let mut seen = vec![false; n_nodes];
         // (node in the file, node in the output whose child it is, which child). Nodes are
@@ -109,13 +127,18 @@ impl World {
                 return Err(format!("node {old} is reached twice: not a tree"));
             }
             let rec = &nodes[old * NODE_SIZE..(old + 1) * NODE_SIZE];
-            let plane = usize::try_from(i32_at(rec, 0)).ok().filter(|p| *p < n_planes).ok_or(format!("node {old} names a plane that does not exist"))?;
+            let plane = usize::try_from(i32_at(rec, 0))
+                .ok()
+                .filter(|p| *p < n_planes)
+                .ok_or(format!("node {old} names a plane that does not exist"))?;
             if plane_map[plane] == u32::MAX {
                 let p = &planes[plane * PLANE_SIZE..(plane + 1) * PLANE_SIZE];
                 let v = [f32_at(p, 0), f32_at(p, 4), f32_at(p, 8), f32_at(p, 12)];
                 let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
                 if !(v.iter().all(|x| x.is_finite()) && (0.99..=1.01).contains(&len)) {
-                    return Err(format!("plane {plane} is not a unit normal with a finite distance"));
+                    return Err(format!(
+                        "plane {plane} is not a unit normal with a finite distance"
+                    ));
                 }
                 plane_map[plane] = out.planes.len() as u32;
                 out.planes.push(v);
@@ -139,11 +162,17 @@ impl World {
                         return Err(format!("node {old} names leaf {leaf} of {n_leaves}"));
                     }
                     let contents = i32_at(leaves, leaf * LEAF_SIZE);
-                    out.nodes[me][1 + side] = if contents == CONTENTS_SOLID { SOLID } else { OPEN };
+                    out.nodes[me][1 + side] = if contents == CONTENTS_SOLID {
+                        SOLID
+                    } else {
+                        OPEN
+                    };
                 }
             }
         }
-        if !out.nodes.iter().any(|n| n[1] == SOLID || n[2] == SOLID) || !out.nodes.iter().any(|n| n[1] == OPEN || n[2] == OPEN) {
+        if !out.nodes.iter().any(|n| n[1] == SOLID || n[2] == SOLID)
+            || !out.nodes.iter().any(|n| n[1] == OPEN || n[2] == OPEN)
+        {
             return Err("the world has no solid or no open space".into());
         }
         Ok(out)
@@ -155,7 +184,11 @@ impl World {
         while n >= 0 {
             let [plane, front, back] = self.nodes[n as usize];
             let pl = self.planes[plane as usize];
-            n = if pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2] - pl[3] >= 0.0 { front } else { back };
+            n = if pl[0] * p[0] + pl[1] * p[1] + pl[2] * p[2] - pl[3] >= 0.0 {
+                front
+            } else {
+                back
+            };
         }
         n == SOLID
     }
@@ -177,8 +210,16 @@ impl World {
                 n = back;
             } else {
                 let f = da / (da - db);
-                let mid = [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2])];
-                let (near, far) = if da >= 0.0 { (front, back) } else { (back, front) };
+                let mid = [
+                    a[0] + f * (b[0] - a[0]),
+                    a[1] + f * (b[1] - a[1]),
+                    a[2] + f * (b[2] - a[2]),
+                ];
+                let (near, far) = if da >= 0.0 {
+                    (front, back)
+                } else {
+                    (back, front)
+                };
                 if self.cross(near, a, mid) {
                     return true;
                 }
@@ -192,13 +233,23 @@ impl World {
     /// The world as map geometry for the gateway, in centimetres. The version is taken from
     /// the file's hash, so a changed file is a new version and never replaces an old one.
     pub fn geometry(&self, map_id: &str) -> pb::MapGeometry {
-        let version = u32::from_le_bytes([self.sha256[0], self.sha256[1], self.sha256[2], self.sha256[3]]).max(1);
+        let version = u32::from_le_bytes([
+            self.sha256[0],
+            self.sha256[1],
+            self.sha256[2],
+            self.sha256[3],
+        ])
+        .max(1);
         pb::MapGeometry {
             map_id: map_id.chars().take(64).collect(),
             version,
             mode: pb::GameMode::RoundShooter as i32,
             solid: Some(pb::SolidTree {
-                planes: self.planes.iter().flat_map(|p| [p[0], p[1], p[2], p[3] * UNIT_CM]).collect(),
+                planes: self
+                    .planes
+                    .iter()
+                    .flat_map(|p| [p[0], p[1], p[2], p[3] * UNIT_CM])
+                    .collect(),
                 nodes: self.nodes.iter().flatten().copied().collect(),
             }),
             source_sha256: self.sha256.to_vec(),
@@ -209,16 +260,25 @@ impl World {
 
 /// A map name as the engine reports it, when it is safe to use as a file name.
 pub fn safe_name(map: &str) -> Option<String> {
-    let ok = !map.is_empty() && map.len() <= 64 && map.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c));
+    let ok = !map.is_empty()
+        && map.len() <= 64
+        && map
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c));
     ok.then(|| map.to_ascii_lowercase())
 }
 
 /// Finds `<map>.bsp` in the given folders, whatever the case of the file name, and reads it.
-pub fn find(dirs: &[std::path::PathBuf], map: &str) -> Result<(std::path::PathBuf, Vec<u8>), String> {
+pub fn find(
+    dirs: &[std::path::PathBuf],
+    map: &str,
+) -> Result<(std::path::PathBuf, Vec<u8>), String> {
     let name = safe_name(map).ok_or(format!("'{map}' is not a usable map name"))?;
     let want = format!("{name}.bsp");
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         for e in entries.flatten() {
             if e.file_name().to_string_lossy().to_ascii_lowercase() != want {
                 continue;
@@ -226,12 +286,23 @@ pub fn find(dirs: &[std::path::PathBuf], map: &str) -> Result<(std::path::PathBu
             let path = e.path();
             let len = e.metadata().map(|m| m.len()).unwrap_or(0);
             if len > MAX_FILE {
-                return Err(format!("{} is {len} bytes; refusing more than {MAX_FILE}", path.display()));
+                return Err(format!(
+                    "{} is {len} bytes; refusing more than {MAX_FILE}",
+                    path.display()
+                ));
             }
-            return std::fs::read(&path).map(|b| (path.clone(), b)).map_err(|e| format!("{}: {e}", path.display()));
+            return std::fs::read(&path)
+                .map(|b| (path.clone(), b))
+                .map_err(|e| format!("{}: {e}", path.display()));
         }
     }
-    Err(format!("{want} is in none of the map folders ({})", dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ")))
+    Err(format!(
+        "{want} is in none of the map folders ({})",
+        dirs.iter()
+            .map(|d| d.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
 }
 
 /// The hash the gateway pins a map by: SHA-256 of the geometry's deterministic encoding.
@@ -253,12 +324,20 @@ mod tests {
     /// A convex brush as planes (normal, distance); inside is behind all of them.
     fn brushes() -> Vec<Vec<[f64; 4]>> {
         let mut out = Vec::new();
-        for line in BRUSHES.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        for line in BRUSHES
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
             let mut w = line.split_whitespace();
             let kind = w.next().unwrap();
             let v: Vec<f64> = w.map(|x| x.parse().unwrap()).collect();
             let (x0, y0, z0, x1, y1, z1) = (v[0], v[1], v[2], v[3], v[4], v[5]);
-            let mut b = vec![[1.0, 0.0, 0.0, x1], [0.0, 1.0, 0.0, y1], [0.0, -1.0, 0.0, -y0], [0.0, 0.0, -1.0, -z0]];
+            let mut b = vec![
+                [1.0, 0.0, 0.0, x1],
+                [0.0, 1.0, 0.0, y1],
+                [0.0, -1.0, 0.0, -y0],
+                [0.0, 0.0, -1.0, -z0],
+            ];
             if kind == "box" {
                 b.push([-1.0, 0.0, 0.0, -x0]);
                 b.push([0.0, 0.0, 1.0, z1]);
@@ -305,12 +384,19 @@ mod tests {
     struct Rng(u64);
     impl Rng {
         fn unit(&mut self) -> f64 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (self.0 >> 11) as f64 / (1u64 << 53) as f64
         }
         /// A point inside the room of the fixture.
         fn point(&mut self) -> [f64; 3] {
-            [self.unit() * 2040.0 - 1020.0, self.unit() * 2040.0 - 1020.0, self.unit() * 504.0 + 4.0]
+            [
+                self.unit() * 2040.0 - 1020.0,
+                self.unit() * 2040.0 - 1020.0,
+                self.unit() * 504.0 + 4.0,
+            ]
         }
     }
 
@@ -324,14 +410,22 @@ mod tests {
         assert!(w.nodes.len() >= 20 && w.planes.len() <= w.nodes.len());
         for (i, n) in w.nodes.iter().enumerate() {
             assert!((n[0] as usize) < w.planes.len());
-            assert!(n[1..].iter().all(|&c| c == OPEN || c == SOLID || c > i as i32 && (c as usize) < w.nodes.len()), "node {i}: {n:?}");
+            assert!(
+                n[1..].iter().all(|&c| c == OPEN
+                    || c == SOLID
+                    || c > i as i32 && (c as usize) < w.nodes.len()),
+                "node {i}: {n:?}"
+            );
         }
         let brushes = brushes();
         let mut rng = Rng(11);
         let (mut points, mut solid, mut lines, mut blocked) = (0, 0, 0, 0);
         for _ in 0..100_000 {
             let p = rng.point();
-            let (inside, near) = (brushes.iter().any(|b| contains(b, p, -0.1)), brushes.iter().any(|b| contains(b, p, 0.1)));
+            let (inside, near) = (
+                brushes.iter().any(|b| contains(b, p, -0.1)),
+                brushes.iter().any(|b| contains(b, p, 0.1)),
+            );
             if inside != near {
                 continue;
             }
@@ -341,7 +435,10 @@ mod tests {
         }
         for _ in 0..100_000 {
             let (a, b) = (rng.point(), rng.point());
-            let (hit, graze) = (brushes.iter().any(|br| hits(br, a, b, 0.1)), brushes.iter().any(|br| hits(br, a, b, -0.1)));
+            let (hit, graze) = (
+                brushes.iter().any(|br| hits(br, a, b, 0.1)),
+                brushes.iter().any(|br| hits(br, a, b, -0.1)),
+            );
             if hit != graze {
                 continue;
             }
@@ -349,9 +446,18 @@ mod tests {
             blocked += hit as u32;
             assert_eq!(w.blocked(f(a), f(b)), hit, "line {a:?} - {b:?}");
         }
-        assert!(points > 90_000 && solid > 3_000 && lines > 90_000 && blocked > 20_000 && lines - blocked > 20_000, "{points} {solid} {lines} {blocked}");
+        assert!(
+            points > 90_000
+                && solid > 3_000
+                && lines > 90_000
+                && blocked > 20_000
+                && lines - blocked > 20_000,
+            "{points} {solid} {lines} {blocked}"
+        );
         // Outside the sealed room is solid in a compiled map.
-        assert!(w.solid([3000.0, 0.0, 100.0]) && w.blocked([0.0, 900.0, 100.0], [0.0, 3000.0, 100.0]));
+        assert!(
+            w.solid([3000.0, 0.0, 100.0]) && w.blocked([0.0, 900.0, 100.0], [0.0, 3000.0, 100.0])
+        );
     }
 
     #[test]
@@ -359,17 +465,26 @@ mod tests {
         let w = World::parse(FIXTURE).unwrap();
         let g = w.geometry("cs_fixture");
         let st = g.solid.as_ref().unwrap();
-        assert_eq!((st.planes.len(), st.nodes.len()), (w.planes.len() * 4, w.nodes.len() * 3));
+        assert_eq!(
+            (st.planes.len(), st.nodes.len()),
+            (w.planes.len() * 4, w.nodes.len() * 3)
+        );
         for (i, p) in w.planes.iter().enumerate() {
             assert_eq!(&st.planes[i * 4..i * 4 + 3], &p[..3]);
             assert!((st.planes[i * 4 + 3] - p[3] * 2.54).abs() < 1e-3);
         }
         assert_eq!(g.source_sha256, w.sha256.to_vec());
-        assert_eq!(hex::encode(&g.source_sha256), "904481bc3653f3db853ea9595da63ac71d1a7ab44806c241b231c710433bf2a6");
+        assert_eq!(
+            hex::encode(&g.source_sha256),
+            "904481bc3653f3db853ea9595da63ac71d1a7ab44806c241b231c710433bf2a6"
+        );
         assert!(g.version != 0 && g.map_id == "cs_fixture" && g.occluders.is_empty());
         // The gateway computes this hash from the same message; the two must agree for a
         // pin written from `map-hash` to match.
-        assert_eq!(geometry_hash(&g), "09b4e45e4aeb5616f51d52b07a5dd52a5aeb585bfdba8d946af40b1403832cc9");
+        assert_eq!(
+            geometry_hash(&g),
+            "09b4e45e4aeb5616f51d52b07a5dd52a5aeb585bfdba8d946af40b1403832cc9"
+        );
     }
 
     fn patched(at: usize, bytes: &[u8]) -> Vec<u8> {
@@ -391,7 +506,9 @@ mod tests {
         assert!(err(patched(4 + LUMP_NODES * 8, &(-4i32).to_le_bytes())).contains("negative"));
         assert!(err(patched(8 + LUMP_NODES * 8, &25i32.to_le_bytes())).contains("whole number"));
         assert!(err(patched(8 + LUMP_MODELS * 8, &0i32.to_le_bytes())).contains("no world model"));
-        assert!(err(patched(lump_off(LUMP_MODELS) + 36, &9999i32.to_le_bytes())).contains("root node"));
+        assert!(
+            err(patched(lump_off(LUMP_MODELS) + 36, &9999i32.to_le_bytes())).contains("root node")
+        );
         let root = i32_at(FIXTURE, lump_off(LUMP_MODELS) + 36) as usize;
         let node = lump_off(LUMP_NODES) + root * NODE_SIZE;
         assert!(err(patched(node, &9999i32.to_le_bytes())).contains("plane that does not exist"));
@@ -405,7 +522,8 @@ mod tests {
         let mut open = FIXTURE.to_vec();
         let leaves = lump_off(LUMP_LEAVES);
         for i in 0..i32_at(FIXTURE, 8 + LUMP_LEAVES * 8) as usize / LEAF_SIZE {
-            open[leaves + i * LEAF_SIZE..leaves + i * LEAF_SIZE + 4].copy_from_slice(&(-1i32).to_le_bytes());
+            open[leaves + i * LEAF_SIZE..leaves + i * LEAF_SIZE + 4]
+                .copy_from_slice(&(-1i32).to_le_bytes());
         }
         assert!(err(open).contains("no solid"));
         // Random damage never panics.
@@ -416,7 +534,8 @@ mod tests {
                 let at = (rng.unit() * v.len() as f64) as usize;
                 v[at] = (rng.unit() * 256.0) as u8;
             }
-            let _ = World::parse(&v).map(|w| w.blocked([-900.0, -900.0, 50.0], [900.0, 900.0, 400.0]));
+            let _ =
+                World::parse(&v).map(|w| w.blocked([-900.0, -900.0, 50.0], [900.0, 900.0, 400.0]));
         }
     }
 
@@ -429,9 +548,23 @@ mod tests {
         let dirs = vec![dir.join("missing"), maps.clone()];
         let (path, bytes) = find(&dirs, "de_test").unwrap();
         assert!(path.ends_with("De_Test.BSP") && bytes == FIXTURE);
-        assert!(find(&dirs, "de_other").unwrap_err().contains("in none of the map folders"));
-        for bad in ["", "../de_test", "maps/de_test", "de test", "a\\b", "c:de_test"] {
-            assert!(find(&dirs, bad).unwrap_err().contains("not a usable map name"), "{bad}");
+        assert!(find(&dirs, "de_other")
+            .unwrap_err()
+            .contains("in none of the map folders"));
+        for bad in [
+            "",
+            "../de_test",
+            "maps/de_test",
+            "de test",
+            "a\\b",
+            "c:de_test",
+        ] {
+            assert!(
+                find(&dirs, bad)
+                    .unwrap_err()
+                    .contains("not a usable map name"),
+                "{bad}"
+            );
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

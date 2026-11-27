@@ -36,7 +36,10 @@ impl Channel {
         }
         out.truncate(len as usize);
         if out.len() < 10 {
-            return Err(Error::Parse(format!("{op}: short TPM response ({} bytes)", out.len())));
+            return Err(Error::Parse(format!(
+                "{op}: short TPM response ({} bytes)",
+                out.len()
+            )));
         }
         let tpm_rc = u32::from_be_bytes(out[6..10].try_into().unwrap());
         if tpm_rc != 0 {
@@ -69,7 +72,10 @@ impl DeviceInfo {
 pub fn device_info() -> Result<DeviceInfo> {
     let mut info = TPM_DEVICE_INFO::default();
     let rc = unsafe {
-        Tbsi_GetDeviceInfo(std::mem::size_of::<TPM_DEVICE_INFO>() as u32, &mut info as *mut _ as *mut _)
+        Tbsi_GetDeviceInfo(
+            std::mem::size_of::<TPM_DEVICE_INFO>() as u32,
+            &mut info as *mut _ as *mut _,
+        )
     };
     if rc != 0 {
         return Err(Error::win32("Tbsi_GetDeviceInfo", rc));

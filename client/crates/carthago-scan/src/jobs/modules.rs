@@ -30,7 +30,14 @@ pub struct ModuleInventory {
 
 impl ModuleInventory {
     pub fn new(dirs: Arc<Dirs>) -> Self {
-        Self { dirs, mods: Vec::new(), idx: 0, seen: Seen::new(1024), hashed: Seen::new(1024), sig: signature::Worker::start().ok() }
+        Self {
+            dirs,
+            mods: Vec::new(),
+            idx: 0,
+            seen: Seen::new(1024),
+            hashed: Seen::new(1024),
+            sig: signature::Worker::start().ok(),
+        }
     }
 }
 
@@ -59,7 +66,9 @@ impl Job for ModuleInventory {
             }
         }
         for _ in 0..8 {
-            let Some(&base) = self.mods.get(self.idx) else { return Step::Done };
+            let Some(&base) = self.mods.get(self.idx) else {
+                return Step::Done;
+            };
             self.idx += 1;
             if !matches!(win::query(base), Some(m) if m.Type == MEM_IMAGE) {
                 if self.seen.first(base as u64 ^ 0x4e49) {
@@ -71,16 +80,27 @@ impl Job for ModuleInventory {
             if listed && self.hashed.contains(base as u64) {
                 continue;
             }
-            let Some(path) = win::module_path(base) else { continue };
+            let Some(path) = win::module_path(base) else {
+                continue;
+            };
             // A full queue is asked again on the next pass.
-            if self.sig.as_ref().is_some_and(|w| w.submit_hash(base as u64, path.clone())) {
+            if self
+                .sig
+                .as_ref()
+                .is_some_and(|w| w.submit_hash(base as u64, path.clone()))
+            {
                 self.hashed.first(base as u64);
             }
             if listed {
                 continue;
             }
             if let Some(class) = self.dirs.classify(&path) {
-                ctx.report_detail(FindingCode::ModuleLoaded as u32, base as u64, class as u64, base_name(&path));
+                ctx.report_detail(
+                    FindingCode::ModuleLoaded as u32,
+                    base as u64,
+                    class as u64,
+                    base_name(&path),
+                );
             }
         }
         Step::Continue

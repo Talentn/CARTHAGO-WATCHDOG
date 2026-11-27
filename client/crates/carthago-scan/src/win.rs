@@ -5,19 +5,27 @@
 
 use std::ffi::c_void;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE, NTSTATUS};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE, NTSTATUS,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, ReadFile, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, ReadFile, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Memory::{
-    VirtualQuery, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY,
-    PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY,
+    VirtualQuery, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ,
+    PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, PAGE_READONLY,
+    PAGE_READWRITE, PAGE_WRITECOPY,
 };
 use windows_sys::Win32::System::ProcessStatus::{
-    K32EnumProcessModulesEx, K32GetMappedFileNameW, K32GetModuleBaseNameW, K32GetModuleFileNameExW, LIST_MODULES_ALL,
+    K32EnumProcessModulesEx, K32GetMappedFileNameW, K32GetModuleBaseNameW, K32GetModuleFileNameExW,
+    LIST_MODULES_ALL,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
 use crate::pe::Reader;
@@ -29,27 +37,50 @@ windows_link::link!("ntdll.dll" "system" fn NtGetNextProcess(process : HANDLE, a
 
 pub fn query(addr: usize) -> Option<MEMORY_BASIC_INFORMATION> {
     let mut m: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-    let n = unsafe { VirtualQuery(addr as *const c_void, &mut m, size_of::<MEMORY_BASIC_INFORMATION>()) };
+    let n = unsafe {
+        VirtualQuery(
+            addr as *const c_void,
+            &mut m,
+            size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
     (n != 0).then_some(m)
 }
 
 pub fn is_exec(protect: u32) -> bool {
-    protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0
+    protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)
+        != 0
 }
 
 pub fn is_writable(protect: u32) -> bool {
-    protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0
+    protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)
+        != 0
 }
 
 pub fn is_readable(protect: u32) -> bool {
     protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
-        && protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0
+        && protect
+            & (PAGE_READONLY
+                | PAGE_READWRITE
+                | PAGE_WRITECOPY
+                | PAGE_EXECUTE_READ
+                | PAGE_EXECUTE_READWRITE
+                | PAGE_EXECUTE_WRITECOPY)
+            != 0
 }
 
 /// Copies our own memory without risking an access violation.
 pub fn read_self(addr: usize, buf: &mut [u8]) -> bool {
     let mut n = 0usize;
-    let ok = unsafe { ReadProcessMemory(GetCurrentProcess(), addr as *const c_void, buf.as_mut_ptr().cast(), buf.len(), &mut n) };
+    let ok = unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(),
+            addr as *const c_void,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            &mut n,
+        )
+    };
     ok != 0 && n == buf.len()
 }
 
@@ -73,7 +104,13 @@ pub fn modules(out: &mut Vec<usize>) {
     loop {
         let mut needed = 0u32;
         let ok = unsafe {
-            K32EnumProcessModulesEx(GetCurrentProcess(), buf.as_mut_ptr(), (buf.len() * size_of::<HMODULE>()) as u32, &mut needed, LIST_MODULES_ALL)
+            K32EnumProcessModulesEx(
+                GetCurrentProcess(),
+                buf.as_mut_ptr(),
+                (buf.len() * size_of::<HMODULE>()) as u32,
+                &mut needed,
+                LIST_MODULES_ALL,
+            )
         };
         let n = needed as usize / size_of::<HMODULE>();
         if ok == 0 || n <= buf.len() {
@@ -93,20 +130,41 @@ fn utf16(buf: &[u16], n: u32) -> Option<String> {
 
 pub fn module_base_name(base: usize) -> Option<String> {
     let mut buf = [0u16; 128];
-    let n = unsafe { K32GetModuleBaseNameW(GetCurrentProcess(), base as HMODULE, buf.as_mut_ptr(), buf.len() as u32) };
+    let n = unsafe {
+        K32GetModuleBaseNameW(
+            GetCurrentProcess(),
+            base as HMODULE,
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    };
     utf16(&buf, n)
 }
 
 pub fn module_path(base: usize) -> Option<String> {
     let mut buf = vec![0u16; 1024];
-    let n = unsafe { K32GetModuleFileNameExW(GetCurrentProcess(), base as HMODULE, buf.as_mut_ptr(), buf.len() as u32) };
+    let n = unsafe {
+        K32GetModuleFileNameExW(
+            GetCurrentProcess(),
+            base as HMODULE,
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    };
     utf16(&buf, n)
 }
 
 /// NT device path of the file mapped at `addr` (`\Device\HarddiskVolume3\...`).
 pub fn mapped_file(addr: usize) -> Option<Vec<u16>> {
     let mut buf = vec![0u16; 1024];
-    let n = unsafe { K32GetMappedFileNameW(GetCurrentProcess(), addr as *const c_void, buf.as_mut_ptr(), buf.len() as u32) };
+    let n = unsafe {
+        K32GetMappedFileNameW(
+            GetCurrentProcess(),
+            addr as *const c_void,
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    };
     (n != 0).then(|| {
         buf.truncate(n as usize);
         buf
@@ -114,14 +172,17 @@ pub fn mapped_file(addr: usize) -> Option<Vec<u16>> {
 }
 
 pub fn mapped_file_base_name(addr: usize) -> String {
-    mapped_file(addr).map(|w| crate::paths::base_name(&String::from_utf16_lossy(&w)).to_owned()).unwrap_or_default()
+    mapped_file(addr)
+        .map(|w| crate::paths::base_name(&String::from_utf16_lossy(&w)).to_owned())
+        .unwrap_or_default()
 }
 
 /// Base name of the image a code address belongs to; empty when it is not image-backed.
 pub fn owner_module_name(addr: u64) -> String {
     match query(addr as usize) {
         Some(m) if m.Type == windows_sys::Win32::System::Memory::MEM_IMAGE => {
-            module_base_name(m.AllocationBase as usize).unwrap_or_else(|| mapped_file_base_name(m.AllocationBase as usize))
+            module_base_name(m.AllocationBase as usize)
+                .unwrap_or_else(|| mapped_file_base_name(m.AllocationBase as usize))
         }
         _ => String::new(),
     }
@@ -227,7 +288,9 @@ unsafe impl Send for Owned {}
 /// Opens the on-disk file of a loaded module: the mapped-file name (no loader lock), then
 /// the loader path as a fallback.
 pub fn open_module_file(base: usize) -> Option<File> {
-    mapped_file(base).and_then(|nt| File::open_nt(&nt)).or_else(|| module_path(base).and_then(|p| File::open(&p)))
+    mapped_file(base)
+        .and_then(|nt| File::open_nt(&nt))
+        .or_else(|| module_path(base).and_then(|p| File::open(&p)))
 }
 
 pub fn wide(s: &str) -> Vec<u16> {

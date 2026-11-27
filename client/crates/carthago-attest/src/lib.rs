@@ -62,7 +62,11 @@ fn session_nonce() -> [u8; 16] {
 }
 
 fn be_ascii(v: u32) -> String {
-    v.to_be_bytes().iter().filter(|b| b.is_ascii_graphic()).map(|&b| b as char).collect()
+    v.to_be_bytes()
+        .iter()
+        .filter(|b| b.is_ascii_graphic())
+        .map(|&b| b as char)
+        .collect()
 }
 
 fn tpm_kind(manufacturer: &str) -> &'static str {
@@ -98,7 +102,9 @@ impl AkParams {
     /// `TPM2B_PUBLIC || TPM2B_CREATION_DATA || TPM2B_ATTEST || TPMT_SIGNATURE`.
     pub fn from_id_binding(blob: &[u8]) -> Result<Self> {
         if blob.starts_with(&[1, 1, 0, 0]) {
-            return Err(Error::Parse("TPM 1.2 identity binding is not supported".into()));
+            return Err(Error::Parse(
+                "TPM 1.2 identity binding is not supported".into(),
+            ));
         }
         let mut pos = 0usize;
         let mut next = || -> Result<Vec<u8>> {
@@ -115,7 +121,12 @@ impl AkParams {
         let public = next()?;
         let create_data = next()?;
         let create_attestation = next()?;
-        Ok(Self { public, create_data, create_attestation, create_signature: blob[pos..].to_vec() })
+        Ok(Self {
+            public,
+            create_data,
+            create_attestation,
+            create_signature: blob[pos..].to_vec(),
+        })
     }
 }
 
@@ -139,7 +150,9 @@ impl AttestationKey {
 
 impl Tpm {
     pub fn open() -> Result<Self> {
-        Ok(Self { prov: Provider::open()? })
+        Ok(Self {
+            prov: Provider::open()?,
+        })
     }
 
     pub fn provider(&self) -> &Provider {
@@ -162,7 +175,13 @@ impl Tpm {
             manufacturer,
             manufacturer_raw: p(0x105),
             vendor_string,
-            firmware_version: format!("{}.{}.{}.{}", fw1 >> 16, fw1 & 0xffff, fw2 >> 16, fw2 & 0xffff),
+            firmware_version: format!(
+                "{}.{}.{}.{}",
+                fw1 >> 16,
+                fw1 & 0xffff,
+                fw2 >> 16,
+                fw2 & 0xffff
+            ),
             spec_family: be_ascii(p(0x100)),
             spec_level: p(0x101),
             spec_revision: format!("{}.{:02}", revision / 100, revision % 100),
@@ -192,7 +211,9 @@ impl Tpm {
     /// untrusted until the gateway chains them to a bundled manufacturer root.
     pub fn ek_chain_certificates(&self) -> Result<ek_chain::IndexCerts> {
         let ch = self.channel()?;
-        let buffer_max = tpm2::fixed_properties(ch).ok().and_then(|p| p.get(&tpm2::PT_NV_BUFFER_MAX).copied());
+        let buffer_max = tpm2::fixed_properties(ch)
+            .ok()
+            .and_then(|p| p.get(&tpm2::PT_NV_BUFFER_MAX).copied());
         ek_chain::read(ch, buffer_max)
     }
 
@@ -200,7 +221,11 @@ impl Tpm {
     ///
     /// `cached` supplies the creation evidence when the PCP no longer exposes
     /// `PCP_TPM12_IDBINDING` on a reopened key.
-    pub fn load_or_create_ak(&self, name: &str, cached: Option<&[u8]>) -> Result<(AttestationKey, bool, Vec<u8>)> {
+    pub fn load_or_create_ak(
+        &self,
+        name: &str,
+        cached: Option<&[u8]>,
+    ) -> Result<(AttestationKey, bool, Vec<u8>)> {
         let (key, created) = match self.prov.open_key(name)? {
             Some(k) => (k, false),
             None => (self.prov.create_ak(name)?, true),
@@ -259,8 +284,19 @@ impl Tpm {
 
     /// TPM2_ActivateCredential over the PCP's TBS context instead of the
     /// `PCP_TPM12_IDACTIVATION` property (which the PCP gates on administrator rights).
-    pub fn activate_credential_tbs(&self, ak: &AttestationKey, ek_handle: u32, blob: &[u8]) -> Result<Vec<u8>> {
-        tpm2::activate_credential(self.channel()?, ak.key.tpm_handle()?, ek_handle, blob, session_nonce())
+    pub fn activate_credential_tbs(
+        &self,
+        ak: &AttestationKey,
+        ek_handle: u32,
+        blob: &[u8],
+    ) -> Result<Vec<u8>> {
+        tpm2::activate_credential(
+            self.channel()?,
+            ak.key.tpm_handle()?,
+            ek_handle,
+            blob,
+            session_nonce(),
+        )
     }
 
     /// Answers a decryption-EK challenge by certifying the AK with a server key that only
@@ -290,11 +326,27 @@ impl Tpm {
     }
 
     /// TPM2_Certify of `key` by the AK: proves `key` is TPM-generated and non-exportable.
-    pub fn certify_key(&self, key: &Key, ak: &AttestationKey, qualifying: &[u8]) -> Result<Certification> {
-        tpm2::certify(self.channel()?, key.tpm_handle()?, ak.key.tpm_handle()?, qualifying)
+    pub fn certify_key(
+        &self,
+        key: &Key,
+        ak: &AttestationKey,
+        qualifying: &[u8],
+    ) -> Result<Certification> {
+        tpm2::certify(
+            self.channel()?,
+            key.tpm_handle()?,
+            ak.key.tpm_handle()?,
+            qualifying,
+        )
     }
 
-    pub fn quote(&self, ak: &AttestationKey, nonce: &[u8], hash: u16, pcrs: &[u32]) -> Result<RawQuote> {
+    pub fn quote(
+        &self,
+        ak: &AttestationKey,
+        nonce: &[u8],
+        hash: u16,
+        pcrs: &[u32],
+    ) -> Result<RawQuote> {
         tpm2::quote(self.channel()?, ak.key.tpm_handle()?, nonce, hash, pcrs)
     }
 }

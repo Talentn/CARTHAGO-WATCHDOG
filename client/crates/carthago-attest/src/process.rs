@@ -43,7 +43,13 @@ pub fn current_token() -> Option<ProcessToken> {
         ) != 0;
 
         let mut buf = vec![0u8; 256];
-        let ok_il = GetTokenInformation(token, TokenIntegrityLevel, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut len) != 0;
+        let ok_il = GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            buf.as_mut_ptr() as *mut _,
+            buf.len() as u32,
+            &mut len,
+        ) != 0;
         let integrity_rid = if ok_il {
             let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
             let sid = label.Label.Sid;
@@ -53,6 +59,9 @@ pub fn current_token() -> Option<ProcessToken> {
             0
         };
         CloseHandle(token);
-        ok_elev.then_some(ProcessToken { elevated: elevation.TokenIsElevated != 0, integrity_rid })
+        ok_elev.then_some(ProcessToken {
+            elevated: elevation.TokenIsElevated != 0,
+            integrity_rid,
+        })
     }
 }

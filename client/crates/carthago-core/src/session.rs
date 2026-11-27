@@ -3,11 +3,11 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
+use carthago_crypto::{Channel, VerifyingKey};
 use carthago_net::{Pin, Stream};
+use carthago_proto::v1 as pb;
 use ed25519_dalek::Verifier;
 use prost::Message;
-use carthago_crypto::{Channel, VerifyingKey};
-use carthago_proto::v1 as pb;
 use tungstenite::{Message as WsMessage, WebSocket};
 
 use crate::device::DeviceIdentity;
@@ -56,11 +56,19 @@ pub struct Established {
 }
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
-fn connect(url: &str, pins: &[Pin], on_tcp: &dyn Fn(&TcpStream)) -> Result<WebSocket<Stream>, SessionError> {
-    carthago_net::connect_observed(url, pins, Duration::from_secs(5), on_tcp).map_err(|e| SessionError::Connect(e.to_string()))
+fn connect(
+    url: &str,
+    pins: &[Pin],
+    on_tcp: &dyn Fn(&TcpStream),
+) -> Result<WebSocket<Stream>, SessionError> {
+    carthago_net::connect_observed(url, pins, Duration::from_secs(5), on_tcp)
+        .map_err(|e| SessionError::Connect(e.to_string()))
 }
 
 fn read_binary(ws: &mut WebSocket<Stream>) -> Result<Vec<u8>, SessionError> {
@@ -68,7 +76,10 @@ fn read_binary(ws: &mut WebSocket<Stream>) -> Result<Vec<u8>, SessionError> {
         match ws.read() {
             Ok(WsMessage::Binary(b)) => return Ok(b.to_vec()),
             Ok(WsMessage::Close(f)) => {
-                return Err(SessionError::Transport(format!("closed by gateway: {}", f.map(|f| f.reason.to_string()).unwrap_or_default())))
+                return Err(SessionError::Transport(format!(
+                    "closed by gateway: {}",
+                    f.map(|f| f.reason.to_string()).unwrap_or_default()
+                )))
             }
             Ok(_) => continue,
             Err(e) => return Err(SessionError::Transport(e.to_string())),
@@ -76,31 +87,57 @@ fn read_binary(ws: &mut WebSocket<Stream>) -> Result<Vec<u8>, SessionError> {
     }
 }
 
-fn send_sealed(ws: &mut WebSocket<Stream>, chan: &mut Channel, mut m: pb::ClientMsg) -> Result<(), SessionError> {
+fn send_sealed(
+    ws: &mut WebSocket<Stream>,
+    chan: &mut Channel,
+    mut m: pb::ClientMsg,
+) -> Result<(), SessionError> {
     m.seq = chan.next_send_seq();
     m.session_id = chan.session_id().to_vec();
     m.client_ts_ms = now_ms();
     let frame = chan.seal_next(&m.encode_to_vec());
-    ws.send(WsMessage::Binary(frame.into())).map_err(|e| SessionError::Transport(e.to_string()))
+    ws.send(WsMessage::Binary(frame.into()))
+        .map_err(|e| SessionError::Transport(e.to_string()))
 }
 
 /// Opens and decodes one sealed server frame, checking the inner seq and session id.
 pub fn open_server_msg(chan: &mut Channel, frame: &[u8]) -> Result<pb::ServerMsg, SessionError> {
-    let (seq, pt) = chan.open_next(frame).map_err(|e| SessionError::Protocol(e.to_string()))?;
-    let m = pb::ServerMsg::decode(pt.as_slice()).map_err(|e| SessionError::Protocol(format!("decode ServerMsg: {e}")))?;
+    let (seq, pt) = chan
+        .open_next(frame)
+        .map_err(|e| SessionError::Protocol(e.to_string()))?;
+    let m = pb::ServerMsg::decode(pt.as_slice())
+        .map_err(|e| SessionError::Protocol(format!("decode ServerMsg: {e}")))?;
     if m.seq != seq || m.session_id != chan.session_id() {
-        return Err(SessionError::Protocol("ServerMsg seq/session_id do not match the frame".into()));
+        return Err(SessionError::Protocol(
+            "ServerMsg seq/session_id do not match the frame".into(),
+        ));
     }
     Ok(m)
 }
 
-pub fn send_heartbeat(ws: &mut WebSocket<Stream>, chan: &mut Channel, hb: pb::Heartbeat) -> Result<(), SessionError> {
-    send_sealed(ws, chan, pb::ClientMsg { body: Some(pb::client_msg::Body::Heartbeat(hb)), ..Default::default() })
+pub fn send_heartbeat(
+    ws: &mut WebSocket<Stream>,
+    chan: &mut Channel,
+    hb: pb::Heartbeat,
+) -> Result<(), SessionError> {
+    send_sealed(
+        ws,
+        chan,
+        pb::ClientMsg {
+            body: Some(pb::client_msg::Body::Heartbeat(hb)),
+            ..Default::default()
+        },
+    )
 }
 
 /// `on_tcp` receives the connection's socket before any byte is exchanged, so the caller can
 /// shut it down from another thread to end a handshake that is waiting on the gateway.
-pub fn handshake(p: &Params, device: &DeviceIdentity, log: &dyn Fn(u8, &str), on_tcp: &dyn Fn(&TcpStream)) -> Result<Established, SessionError> {
+pub fn handshake(
+    p: &Params,
+    device: &DeviceIdentity,
+    log: &dyn Fn(u8, &str),
+    on_tcp: &dyn Fn(&TcpStream),
+) -> Result<Established, SessionError> {
     let t0 = std::time::Instant::now();
     let mut ws = connect(&p.gateway_url, &p.tls_pins, on_tcp)?;
 
@@ -128,43 +165,72 @@ pub fn handshake(p: &Params, device: &DeviceIdentity, log: &dyn Fn(u8, &str), on
     .encode_to_vec();
     let mut frame = vec![carthago_crypto::FRAME_HELLO];
     frame.extend_from_slice(&hello);
-    ws.send(WsMessage::Binary(frame.into())).map_err(|e| SessionError::Transport(e.to_string()))?;
+    ws.send(WsMessage::Binary(frame.into()))
+        .map_err(|e| SessionError::Transport(e.to_string()))?;
 
     let ch = read_binary(&mut ws)?;
     if ch.first() != Some(&carthago_crypto::FRAME_CHALLENGE) {
         return Err(SessionError::Protocol("expected Challenge".into()));
     }
-    let ch = pb::Challenge::decode(&ch[1..]).map_err(|e| SessionError::Protocol(format!("decode Challenge: {e}")))?;
+    let ch = pb::Challenge::decode(&ch[1..])
+        .map_err(|e| SessionError::Protocol(format!("decode Challenge: {e}")))?;
     if ch.server_key_id != carthago_crypto::key_id(&p.server_identity) {
-        return Err(SessionError::ServerIdentity("Challenge signed by an unpinned key id"));
+        return Err(SessionError::ServerIdentity(
+            "Challenge signed by an unpinned key id",
+        ));
     }
     let th = carthago_crypto::transcript_hash(&hello, &ch.body);
-    let sig = ed25519_dalek::Signature::from_slice(&ch.server_sig).map_err(|_| SessionError::ServerIdentity("bad signature encoding"))?;
+    let sig = ed25519_dalek::Signature::from_slice(&ch.server_sig)
+        .map_err(|_| SessionError::ServerIdentity("bad signature encoding"))?;
     p.server_identity
         .verify(&carthago_crypto::challenge_sig_input(&th), &sig)
-        .map_err(|_| SessionError::ServerIdentity("Challenge signature does not verify under the pinned key"))?;
-    let body = pb::ChallengeBody::decode(ch.body.as_slice()).map_err(|e| SessionError::Protocol(format!("decode ChallengeBody: {e}")))?;
-    let server_eph: [u8; 32] = body.server_eph_pub.as_slice().try_into().map_err(|_| SessionError::Protocol("server_eph_pub length".into()))?;
+        .map_err(|_| {
+            SessionError::ServerIdentity("Challenge signature does not verify under the pinned key")
+        })?;
+    let body = pb::ChallengeBody::decode(ch.body.as_slice())
+        .map_err(|e| SessionError::Protocol(format!("decode ChallengeBody: {e}")))?;
+    let server_eph: [u8; 32] = body
+        .server_eph_pub
+        .as_slice()
+        .try_into()
+        .map_err(|_| SessionError::Protocol("server_eph_pub length".into()))?;
     if body.session_id.len() != carthago_crypto::SESSION_ID_LEN {
         return Err(SessionError::Protocol("session_id length".into()));
     }
-    let shared = carthago_crypto::x25519(&eph, &server_eph).map_err(|e| SessionError::Protocol(e.to_string()))?;
+    let shared = carthago_crypto::x25519(&eph, &server_eph)
+        .map_err(|e| SessionError::Protocol(e.to_string()))?;
     let keys = carthago_crypto::derive_keys(&shared, &th);
     let mut chan = Channel::client(&keys, &body.session_id);
 
     let t_tpm = std::time::Instant::now();
-    let attestation = body.attest.as_ref().and_then(|req| device.evidence(req, &carthago_crypto::quote_nonce(&th)));
+    let attestation = body
+        .attest
+        .as_ref()
+        .and_then(|req| device.evidence(req, &carthago_crypto::quote_nonce(&th)));
     if let Some(e) = attestation.as_ref().filter(|e| !e.error.is_empty()) {
         log(2, &format!("TPM evidence incomplete: {}", e.error));
     }
-    let device_sig = device.sign_prove(&carthago_crypto::prove_digest(&th)).map_err(SessionError::Device)?;
+    let device_sig = device
+        .sign_prove(&carthago_crypto::prove_digest(&th))
+        .map_err(SessionError::Device)?;
     let tpm_ms = t_tpm.elapsed().as_millis();
     // Windows' signed driver list, when this Windows has one. Without it the session is
     // opened all the same.
     let list = carthago_attest::driver_list(&carthago_crypto::driver_list_nonce(&th));
     log(1, &format!("driver list: {}", list.describe()));
     let driver_list = Some(driver_list_message(list));
-    send_sealed(&mut ws, &mut chan, pb::ClientMsg { body: Some(pb::client_msg::Body::Prove(pb::Prove { device_sig, attestation, driver_list })), ..Default::default() })?;
+    send_sealed(
+        &mut ws,
+        &mut chan,
+        pb::ClientMsg {
+            body: Some(pb::client_msg::Body::Prove(pb::Prove {
+                device_sig,
+                attestation,
+                driver_list,
+            })),
+            ..Default::default()
+        },
+    )?;
 
     let reply = read_binary(&mut ws)?;
     match open_server_msg(&mut chan, &reply)?.body {
@@ -177,10 +243,17 @@ pub fn handshake(p: &Params, device: &DeviceIdentity, log: &dyn Fn(u8, &str), on
             handshake_ms: t0.elapsed().as_millis(),
             tpm_ms,
         }),
-        Some(pb::server_msg::Body::Error(e)) => Err(SessionError::Rejected { code: e.code, message: e.message }),
+        Some(pb::server_msg::Body::Error(e)) => Err(SessionError::Rejected {
+            code: e.code,
+            message: e.message,
+        }),
         // Only a refusal signed for this handshake counts: anything else is a failed
         // handshake, so nobody on the path can show a player a ban that does not exist.
-        Some(pb::server_msg::Body::Banned(b)) => match crate::ban::BanRefusal::verify_for_session(&p.server_identity, &b, &body.session_id) {
+        Some(pb::server_msg::Body::Banned(b)) => match crate::ban::BanRefusal::verify_for_session(
+            &p.server_identity,
+            &b,
+            &body.session_id,
+        ) {
             Ok(refusal) => Err(SessionError::Banned(refusal)),
             Err(e) => Err(SessionError::Protocol(format!("ban refusal: {e}"))),
         },
@@ -199,7 +272,11 @@ pub fn driver_list_message(list: carthago_attest::DriverList) -> pb::DriverList 
         L::VbsOff(e) => (Vec::new(), U::VbsOff, e),
         L::Failed(e) => (Vec::new(), U::Failed, e),
     };
-    pb::DriverList { package, unavailable: unavailable as i32, win32_error }
+    pb::DriverList {
+        package,
+        unavailable: unavailable as i32,
+        win32_error,
+    }
 }
 
 /// True for the read-timeout errors that just mean "no frame yet".

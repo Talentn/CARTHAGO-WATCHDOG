@@ -52,7 +52,9 @@ pub fn phase1_jobs(_dirs: Arc<Dirs>) -> Vec<Box<dyn carthago_sched::Job>> {
 /// Directories used to classify module paths: Windows dir, game exe, Program Files.
 #[cfg(windows)]
 pub fn detect_dirs() -> Dirs {
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     dirs_for(&exe)
 }
 
@@ -63,7 +65,10 @@ pub fn dirs_for(exe: &str) -> Dirs {
     let mut buf = [0u16; 260];
     let n = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
     let windows = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
-    let pf = [std::env::var("ProgramFiles").unwrap_or_default(), std::env::var("ProgramFiles(x86)").unwrap_or_default()];
+    let pf = [
+        std::env::var("ProgramFiles").unwrap_or_default(),
+        std::env::var("ProgramFiles(x86)").unwrap_or_default(),
+    ];
     Dirs::new(&windows, exe, &[pf[0].as_str(), pf[1].as_str()])
 }
 

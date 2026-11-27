@@ -24,13 +24,21 @@ impl Dirs {
         Self {
             windows: norm_dir(windows),
             game: norm_dir(game),
-            program_files: program_files.iter().filter(|p| !p.is_empty()).map(|p| norm_dir(p)).collect(),
+            program_files: program_files
+                .iter()
+                .filter(|p| !p.is_empty())
+                .map(|p| norm_dir(p))
+                .collect(),
         }
     }
 
     /// `None` for modules under the Windows directory (not reported).
     pub fn classify(&self, path: &str) -> Option<ModulePathClass> {
-        let p = path.strip_prefix(r"\\?\").unwrap_or(path).replace('/', "\\").to_lowercase();
+        let p = path
+            .strip_prefix(r"\\?\")
+            .unwrap_or(path)
+            .replace('/', "\\")
+            .to_lowercase();
         if !self.windows.is_empty() && p.starts_with(&self.windows) {
             return None;
         }
@@ -54,14 +62,30 @@ mod tests {
 
     #[test]
     fn classifies_paths() {
-        let d = Dirs::new(r"C:\Windows", r"D:\Games\Arena\Arena.exe", &[r"C:\Program Files", r"C:\Program Files (x86)", ""]);
+        let d = Dirs::new(
+            r"C:\Windows",
+            r"D:\Games\Arena\Arena.exe",
+            &[r"C:\Program Files", r"C:\Program Files (x86)", ""],
+        );
         assert_eq!(d.classify(r"C:\WINDOWS\System32\ntdll.dll"), None);
         assert_eq!(d.classify(r"\\?\C:\Windows\SysWOW64\x.dll"), None);
-        assert_eq!(d.classify(r"D:\Games\Arena\bin\engine.dll"), Some(ModulePathClass::GameDir));
-        assert_eq!(d.classify(r"C:\Program Files (x86)\Steam\gameoverlayrenderer64.dll"), Some(ModulePathClass::ProgramFiles));
-        assert_eq!(d.classify(r"C:\Users\p\AppData\Local\Temp\x.dll"), Some(ModulePathClass::Other));
+        assert_eq!(
+            d.classify(r"D:\Games\Arena\bin\engine.dll"),
+            Some(ModulePathClass::GameDir)
+        );
+        assert_eq!(
+            d.classify(r"C:\Program Files (x86)\Steam\gameoverlayrenderer64.dll"),
+            Some(ModulePathClass::ProgramFiles)
+        );
+        assert_eq!(
+            d.classify(r"C:\Users\p\AppData\Local\Temp\x.dll"),
+            Some(ModulePathClass::Other)
+        );
         // a sibling directory sharing a prefix is not the game directory
-        assert_eq!(d.classify(r"D:\Games\ArenaCheats\x.dll"), Some(ModulePathClass::Other));
+        assert_eq!(
+            d.classify(r"D:\Games\ArenaCheats\x.dll"),
+            Some(ModulePathClass::Other)
+        );
     }
 
     #[test]

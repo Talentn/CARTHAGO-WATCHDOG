@@ -26,7 +26,12 @@ impl Job for Spin {
 }
 
 fn cfg(fraction: f64) -> Config {
-    Config { cpu_fraction_gameplay: fraction, hitch_guard: None, eco_qos: false, ..Config::default() }
+    Config {
+        cpu_fraction_gameplay: fraction,
+        hitch_guard: None,
+        eco_qos: false,
+        ..Config::default()
+    }
 }
 
 #[test]
@@ -72,8 +77,17 @@ fn greedy_job_is_held_to_global_budget() {
     let st = s.stop();
     let wall = (clock::now_ns() - t) as f64;
     let allowed = wall * 0.02 + 6e6;
-    assert!((st.charged_cpu_ns as f64) <= allowed * 1.05, "charged {} allowed {}", st.charged_cpu_ns, allowed);
-    assert!((st.charged_cpu_ns as f64) >= wall * 0.02 * 0.7, "under-used: {}", st.charged_cpu_ns);
+    assert!(
+        (st.charged_cpu_ns as f64) <= allowed * 1.05,
+        "charged {} allowed {}",
+        st.charged_cpu_ns,
+        allowed
+    );
+    assert!(
+        (st.charged_cpu_ns as f64) >= wall * 0.02 * 0.7,
+        "under-used: {}",
+        st.charged_cpu_ns
+    );
     assert!(st.slice_cpu.max_ns < 3_000_000);
 }
 
@@ -133,15 +147,25 @@ impl Job for Quick {
 #[test]
 fn panicking_job_is_quarantined_and_the_rest_keep_running() {
     for in_begin in [false, true] {
-        let s = Scheduler::start(cfg(0.5), vec![Box::new(Panics { steps: 0, in_begin }), Box::new(Quick)]).unwrap();
+        let s = Scheduler::start(
+            cfg(0.5),
+            vec![Box::new(Panics { steps: 0, in_begin }), Box::new(Quick)],
+        )
+        .unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let mid = s.stats();
         std::thread::sleep(Duration::from_millis(300));
         let st = s.stop();
         let (bad, good) = (&st.jobs[0], &st.jobs[1]);
-        assert!(bad.quarantined && bad.panics == 1, "in_begin={in_begin}: {bad:?}");
+        assert!(
+            bad.quarantined && bad.panics == 1,
+            "in_begin={in_begin}: {bad:?}"
+        );
         assert_eq!(bad.runs_completed, 0);
-        assert!(good.runs_completed > mid.jobs[1].runs_completed && mid.jobs[1].runs_completed > 0, "other job stopped after the panic: {good:?}");
+        assert!(
+            good.runs_completed > mid.jobs[1].runs_completed && mid.jobs[1].runs_completed > 0,
+            "other job stopped after the panic: {good:?}"
+        );
         assert!(!good.quarantined);
     }
 }

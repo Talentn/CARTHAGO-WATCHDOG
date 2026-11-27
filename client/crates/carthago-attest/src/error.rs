@@ -10,7 +10,10 @@ pub enum Error {
 
 impl Error {
     pub(crate) fn win32(op: impl Into<String>, code: impl Into<i64>) -> Self {
-        Error::Win32 { op: op.into(), code: code.into() as u32 }
+        Error::Win32 {
+            op: op.into(),
+            code: code.into() as u32,
+        }
     }
 
     /// True when the failure looks like a privilege problem rather than a missing feature.

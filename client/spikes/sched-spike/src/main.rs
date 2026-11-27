@@ -15,10 +15,12 @@ use std::process::{Child, Command};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
 use carthago_sched::clock::{self, now_ns};
 use carthago_sched::{Config, Job, SchedStats, Scheduler};
-use windows_sys::Win32::System::Memory::{VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE};
+use serde_json::{json, Value};
+use windows_sys::Win32::System::Memory::{
+    VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE,
+};
 
 use game::{Game, GameCfg};
 
@@ -78,7 +80,11 @@ static SLICE_TARGET_US: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 
 fn sched_config() -> Config {
     let us = SLICE_TARGET_US.load(std::sync::atomic::Ordering::Relaxed);
-    Config { worker_init: Some(alloc::tag_current_thread), slice_target: Duration::from_micros(us), ..Config::default() }
+    Config {
+        worker_init: Some(alloc::tag_current_thread),
+        slice_target: Duration::from_micros(us),
+        ..Config::default()
+    }
 }
 
 struct Opts {
@@ -109,7 +115,9 @@ fn parse_opts(args: &[String]) -> Result<Opts> {
             "--block-secs" => o.block_secs = val()?.parse()?,
             "--pairs" => o.pairs = val()?.parse()?,
             "--demo-secs" => o.demo_secs = val()?.parse()?,
-            "--slice-us" => SLICE_TARGET_US.store(val()?.parse()?, std::sync::atomic::Ordering::Relaxed),
+            "--slice-us" => {
+                SLICE_TARGET_US.store(val()?.parse()?, std::sync::atomic::Ordering::Relaxed)
+            }
             "--profiles" => o.profiles = val()?.split(',').map(str::to_string).collect(),
             "--out" => o.out = PathBuf::from(val()?),
             other => bail!("unknown option {other}"),
@@ -142,8 +150,15 @@ struct Block {
     stats: Option<SchedStats>,
 }
 
-fn run_block(game: &mut Game, secs: f64, make_jobs: Option<&dyn Fn() -> Vec<Box<dyn Job>>>) -> Block {
-    let mut b = Block { on: make_jobs.is_some(), ..Default::default() };
+fn run_block(
+    game: &mut Game,
+    secs: f64,
+    make_jobs: Option<&dyn Fn() -> Vec<Box<dyn Job>>>,
+) -> Block {
+    let mut b = Block {
+        on: make_jobs.is_some(),
+        ..Default::default()
+    };
     let est = (secs * game.cfg.fps * 1.1) as usize;
     b.frames.reserve(est);
     alloc::reset();
@@ -248,7 +263,15 @@ fn spawn_hog(p: &Profile, mask: usize) -> Result<Option<Child>> {
         return Ok(None);
     }
     let mut c = Command::new(std::env::current_exe()?);
-    c.args(["hog", "--threads", &p.hog_threads.to_string(), "--duty", &p.hog_duty.to_string(), "--mask", &format!("{mask:x}")]);
+    c.args([
+        "hog",
+        "--threads",
+        &p.hog_threads.to_string(),
+        "--duty",
+        &p.hog_duty.to_string(),
+        "--mask",
+        &format!("{mask:x}"),
+    ]);
     if p.eco {
         c.arg("--eco");
     }
@@ -324,10 +347,22 @@ fn run_profile(p: &Profile, o: &Opts, cx: &mut Ctx, md: &mut String) -> Result<V
     let mk = move || standard_jobs(&extra);
     let mut blocks = Vec::new();
     for i in 0..o.pairs {
-        let order = if i % 2 == 0 { [false, true] } else { [true, false] };
+        let order = if i % 2 == 0 {
+            [false, true]
+        } else {
+            [true, false]
+        };
         for on in order {
-            eprintln!("  block {} scheduler {}", blocks.len(), if on { "ON" } else { "off" });
-            blocks.push(run_block(&mut game, o.block_secs, on.then_some(&mk as &dyn Fn() -> Vec<Box<dyn Job>>)));
+            eprintln!(
+                "  block {} scheduler {}",
+                blocks.len(),
+                if on { "ON" } else { "off" }
+            );
+            blocks.push(run_block(
+                &mut game,
+                o.block_secs,
+                on.then_some(&mk as &dyn Fn() -> Vec<Box<dyn Job>>),
+            ));
         }
     }
     drop(game);
@@ -358,18 +393,33 @@ fn run_profile(p: &Profile, o: &Opts, cx: &mut Ctx, md: &mut String) -> Result<V
         m as f64 / n as f64 * 100.0
     };
     let on_wall: u64 = on.iter().map(|b| b.wall_ns).sum();
-    let worker_pct = on.iter().map(|b| b.worker_cycles_ns).sum::<u64>() as f64 / on_wall as f64 * 100.0;
-    let worker_times_pct = on.iter().map(|b| b.worker_times_ns).sum::<u64>() as f64 / on_wall as f64 * 100.0;
+    let worker_pct =
+        on.iter().map(|b| b.worker_cycles_ns).sum::<u64>() as f64 / on_wall as f64 * 100.0;
+    let worker_times_pct =
+        on.iter().map(|b| b.worker_times_ns).sum::<u64>() as f64 / on_wall as f64 * 100.0;
     let stats: Vec<&SchedStats> = on.iter().filter_map(|b| b.stats.as_ref()).collect();
-    let charged_pct = stats.iter().map(|s| s.charged_cpu_ns).sum::<u64>() as f64 / on_wall as f64 * 100.0;
+    let charged_pct =
+        stats.iter().map(|s| s.charged_cpu_ns).sum::<u64>() as f64 / on_wall as f64 * 100.0;
     let proc_pct = |bs: &[&Block]| {
-        bs.iter().map(|b| b.proc_cpu_ns).sum::<u64>() as f64 / bs.iter().map(|b| b.wall_ns).sum::<u64>() as f64 * 100.0
+        bs.iter().map(|b| b.proc_cpu_ns).sum::<u64>() as f64
+            / bs.iter().map(|b| b.wall_ns).sum::<u64>() as f64
+            * 100.0
     };
     let slice_cpu_max = stats.iter().map(|s| s.slice_cpu.max_ns).max().unwrap_or(0);
     let slice_wall_max = stats.iter().map(|s| s.slice_wall.max_ns).max().unwrap_or(0);
-    let slice_wall_p99 = stats.iter().map(|s| s.slice_wall.percentile_ns(99.0)).max().unwrap_or(0);
-    let slices_over_cpu: u64 = stats.iter().map(|s| s.slice_cpu.count_above(SLICE_BUDGET_NS)).sum();
-    let slices_over_wall: u64 = stats.iter().map(|s| s.slice_wall.count_above(SLICE_BUDGET_NS)).sum();
+    let slice_wall_p99 = stats
+        .iter()
+        .map(|s| s.slice_wall.percentile_ns(99.0))
+        .max()
+        .unwrap_or(0);
+    let slices_over_cpu: u64 = stats
+        .iter()
+        .map(|s| s.slice_cpu.count_above(SLICE_BUDGET_NS))
+        .sum();
+    let slices_over_wall: u64 = stats
+        .iter()
+        .map(|s| s.slice_wall.count_above(SLICE_BUDGET_NS))
+        .sum();
     let slices: u64 = stats.iter().map(|s| s.slices).sum();
     let heap_peak = on.iter().map(|b| b.heap_peak).max().unwrap_or(0) as u64;
     let private_delta = on.iter().map(|b| b.private_delta).max().unwrap_or(0);
@@ -388,7 +438,13 @@ fn run_profile(p: &Profile, o: &Opts, cx: &mut Ctx, md: &mut String) -> Result<V
     let ram = heap_peak.max(private_delta.max(0) as u64);
     let pass_ram = ram <= RAM_BUDGET;
     let pass_frame = p99_delta <= FRAME_DELTA_BUDGET_PCT;
-    let pass_init = init_main + stats.iter().map(|s| s.worker_init_cpu_ns).max().unwrap_or(0) <= INIT_BUDGET_NS;
+    let pass_init = init_main
+        + stats
+            .iter()
+            .map(|s| s.worker_init_cpu_ns)
+            .max()
+            .unwrap_or(0)
+        <= INIT_BUDGET_NS;
     let pf = |b: bool| if b { "PASS" } else { "FAIL" };
     // An on/off delta only means something relative to the off/off (A/A) spread.
     let frame_verdict = if noise_p99 <= FRAME_DELTA_BUDGET_PCT {
@@ -399,24 +455,47 @@ fn run_profile(p: &Profile, o: &Opts, cx: &mut Ctx, md: &mut String) -> Result<V
         "FAIL".to_string()
     };
     let block_p99_median = |bs: &[&Block]| {
-        let mut v: Vec<f64> = bs.iter().map(|b| dist(b.frames.iter().copied()).p99).collect();
+        let mut v: Vec<f64> = bs
+            .iter()
+            .map(|b| dist(b.frames.iter().copied()).p99)
+            .collect();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let n = v.len();
-        if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
+        if n % 2 == 1 {
+            v[n / 2]
+        } else {
+            (v[n / 2 - 1] + v[n / 2]) / 2.0
+        }
     };
     let frames_where = |want: bool| {
-        on.iter().flat_map(move |b| b.frames.iter().zip(&b.overlap).filter(move |(_, &o)| o == want).map(|(&f, _)| f))
+        on.iter().flat_map(move |b| {
+            b.frames
+                .iter()
+                .zip(&b.overlap)
+                .filter(move |(_, &o)| o == want)
+                .map(|(&f, _)| f)
+        })
     };
     let f_ovl = dist(frames_where(true));
     let f_clean = dist(frames_where(false));
     let started_where = |want: bool| {
-        on.iter().flat_map(move |b| b.frames.iter().zip(&b.started_in_slice).filter(move |(_, &o)| o == want).map(|(&f, _)| f))
+        on.iter().flat_map(move |b| {
+            b.frames
+                .iter()
+                .zip(&b.started_in_slice)
+                .filter(move |(_, &o)| o == want)
+                .map(|(&f, _)| f)
+        })
     };
     let f_sin = dist(started_where(true));
     let f_sout = dist(started_where(false));
     let bp_on = block_p99_median(&on);
     let bp_off = block_p99_median(&off);
-    let worker_init_cpu = stats.iter().map(|s| s.worker_init_cpu_ns).max().unwrap_or(0);
+    let worker_init_cpu = stats
+        .iter()
+        .map(|s| s.worker_init_cpu_ns)
+        .max()
+        .unwrap_or(0);
 
     let last = stats.last().copied();
     let _ = writeln!(md, "## Profile `{}`\n\n{}\n", p.name, p.desc);
@@ -429,7 +508,10 @@ fn run_profile(p: &Profile, o: &Opts, cx: &mut Ctx, md: &mut String) -> Result<V
         o.pairs,
         o.block_secs
     );
-    let _ = writeln!(md, "| Budget (G2) | Target | Measured | Result |\n|---|---|---|---|");
+    let _ = writeln!(
+        md,
+        "| Budget (G2) | Target | Measured | Result |\n|---|---|---|---|"
+    );
     let _ = writeln!(md, "| `tick()` cost | p99 ≤ 20 µs | p50 {:.2} µs, p99 {:.2} µs, p99.9 {:.2} µs, max {:.1} µs ({} ticks) | {} |", tick.p50 / 1e3, tick.p99 / 1e3, tick.p999 / 1e3, tick.max / 1e3, tick.n, pf(pass_tick));
     let _ = writeln!(md, "| Background CPU (worker thread, cycle-accurate) | ≤ 1% of one core | {worker_pct:.3}% (GetThreadTimes: {worker_times_pct:.3}%, charged to buckets: {charged_pct:.3}%) | {} |", pf(pass_cpu));
     let _ = writeln!(md, "| Scan slice | ≤ 3 ms | CPU max {:.2} ms; wall max {:.2} ms, wall p99 ≤ {:.2} ms; {slices_over_cpu} / {slices} slices over 3 ms CPU, {slices_over_wall} over 3 ms wall | {} |", slice_cpu_max as f64 / 1e6, slice_wall_max as f64 / 1e6, slice_wall_p99 as f64 / 1e6, pf(pass_slice));
@@ -451,9 +533,26 @@ fn run_profile(p: &Profile, o: &Opts, cx: &mut Ctx, md: &mut String) -> Result<V
         let _ = writeln!(md, "Per-job stats (last ON block, {:.0} s):\n\n| Job | Passes | Steps | Last pass CPU | Last pass wall | CPU % of core | Max step | Overruns | Run-budget aborts | Share-throttled |\n|---|---|---|---|---|---|---|---|---|---|", o.block_secs);
         let wall = on.last().unwrap().wall_ns as f64;
         for j in &s.jobs {
-            let _ = writeln!(md, "| {} | {} | {} | {:.2} ms | {:.1} ms | {:.4}% | {:.0} µs | {} | {} | {} |", j.name, j.runs_completed, j.steps, j.last_pass_cpu_ns as f64 / 1e6, j.last_pass_wall_ns as f64 / 1e6, j.cpu_ns as f64 / wall * 100.0, j.max_step_cpu_ns as f64 / 1e3, j.overruns, j.runs_aborted_budget, j.share_throttled);
+            let _ = writeln!(
+                md,
+                "| {} | {} | {} | {:.2} ms | {:.1} ms | {:.4}% | {:.0} µs | {} | {} | {} |",
+                j.name,
+                j.runs_completed,
+                j.steps,
+                j.last_pass_cpu_ns as f64 / 1e6,
+                j.last_pass_wall_ns as f64 / 1e6,
+                j.cpu_ns as f64 / wall * 100.0,
+                j.max_step_cpu_ns as f64 / 1e3,
+                j.overruns,
+                j.runs_aborted_budget,
+                j.share_throttled
+            );
         }
-        if let Some(h) = s.jobs.iter().find(|j| j.name == "text_hash" && j.cpu_ns > 0) {
+        if let Some(h) = s
+            .jobs
+            .iter()
+            .find(|j| j.name == "text_hash" && j.cpu_ns > 0)
+        {
             let _ = writeln!(md, "\nIn-job `text_hash` rate: ≈ {:.0} MB/s per CPU-second ({} steps x ≤ 64 KiB in {:.1} ms CPU, {:.0} µs/step).", h.steps as f64 * 65536.0 / (h.cpu_ns as f64 / 1e9) / 1e6, h.steps, h.cpu_ns as f64 / 1e6, h.cpu_ns as f64 / h.steps as f64 / 1e3);
         }
         let _ = writeln!(md);
@@ -496,13 +595,25 @@ fn run_demo(o: &Opts, cx: &Ctx, md: &mut String) -> Result<Value> {
         v.push(Box::new(jobs::Greedy::new()));
         v
     };
-    let b = run_block(&mut game, o.demo_secs, Some(&mk as &dyn Fn() -> Vec<Box<dyn Job>>));
+    let b = run_block(
+        &mut game,
+        o.demo_secs,
+        Some(&mk as &dyn Fn() -> Vec<Box<dyn Job>>),
+    );
     let s = b.stats.as_ref().unwrap();
     let wall = b.wall_ns as f64;
     let worker_pct = b.worker_cycles_ns as f64 / wall * 100.0;
     let charged_pct = s.charged_cpu_ns as f64 / wall * 100.0;
-    let hog = s.jobs.iter().find(|j| j.name == "misbehaving_spin_hog").unwrap();
-    let greedy = s.jobs.iter().find(|j| j.name == "misbehaving_greedy").unwrap();
+    let hog = s
+        .jobs
+        .iter()
+        .find(|j| j.name == "misbehaving_spin_hog")
+        .unwrap();
+    let greedy = s
+        .jobs
+        .iter()
+        .find(|j| j.name == "misbehaving_greedy")
+        .unwrap();
     let hash = s.jobs.iter().find(|j| j.name == "text_hash").unwrap();
     let hog_ok = hog.quarantined && hog.overruns == 3;
     let greedy_pct = greedy.cpu_ns as f64 / wall * 100.0;
@@ -511,9 +622,16 @@ fn run_demo(o: &Opts, cx: &Ctx, md: &mut String) -> Result<Value> {
     let total_ok = worker_pct <= CPU_BUDGET_PCT;
     let pf = |b: bool| if b { "PASS" } else { "FAIL" };
 
-    let _ = writeln!(md, "## Throttling demo ({:.0} s, desktop game load)\n", o.demo_secs);
+    let _ = writeln!(
+        md,
+        "## Throttling demo ({:.0} s, desktop game load)\n",
+        o.demo_secs
+    );
     let _ = writeln!(md, "Standard jobs with `text_hash` made continuous (always due), plus two misbehaving modules: `misbehaving_spin_hog` declares 200 µs steps but spins 8 ms per step; `misbehaving_greedy` declares share 0.3 and a 30 ms per-pass cap but never finishes and is always due.\n");
-    let _ = writeln!(md, "| Check | Expected | Measured | Result |\n|---|---|---|---|");
+    let _ = writeln!(
+        md,
+        "| Check | Expected | Measured | Result |\n|---|---|---|---|"
+    );
     let _ = writeln!(md, "| Spin hog | backed off, quarantined after 3 strikes | overruns {}, steps {}, quarantined {}, total CPU {:.1} ms | {} |", hog.overruns, hog.steps, hog.quarantined, hog.cpu_ns as f64 / 1e6, pf(hog_ok));
     let _ = writeln!(md, "| Greedy | ≤ its share (0.3 x 0.8% = {greedy_cap:.2}% of a core), pass cut at 30 ms | {greedy_pct:.3}% of a core, {} run-budget aborts, share-throttled {} times | {} |", greedy.runs_aborted_budget, greedy.share_throttled, pf(greedy_ok));
     let _ = writeln!(md, "| Whole worker | ≤ 1% of one core | {worker_pct:.3}% (charged {charged_pct:.3}%; global bucket throttled {} times) | {} |", s.global_throttled, pf(total_ok));
@@ -522,7 +640,19 @@ fn run_demo(o: &Opts, cx: &Ctx, md: &mut String) -> Result<Value> {
         s.slice_cpu.count_above(SLICE_BUDGET_NS), s.slices, dist(b.frames.iter().copied()).p99 / 1e6, dist(b.ticks.iter().copied()).p99 / 1e3);
     let _ = writeln!(md, "| Job | Passes | CPU % of core | Max step | Overruns | Strikes | Quarantined | Run-budget aborts | Share-throttled |\n|---|---|---|---|---|---|---|---|---|");
     for j in &s.jobs {
-        let _ = writeln!(md, "| {} | {} | {:.4}% | {:.0} µs | {} | {} | {} | {} | {} |", j.name, j.runs_completed, j.cpu_ns as f64 / wall * 100.0, j.max_step_cpu_ns as f64 / 1e3, j.overruns, j.strikes, j.quarantined, j.runs_aborted_budget, j.share_throttled);
+        let _ = writeln!(
+            md,
+            "| {} | {} | {:.4}% | {:.0} µs | {} | {} | {} | {} | {} |",
+            j.name,
+            j.runs_completed,
+            j.cpu_ns as f64 / wall * 100.0,
+            j.max_step_cpu_ns as f64 / 1e3,
+            j.overruns,
+            j.strikes,
+            j.quarantined,
+            j.runs_aborted_budget,
+            j.share_throttled
+        );
     }
     let _ = writeln!(md);
     Ok(json!({
@@ -580,7 +710,14 @@ fn hash_throughput_bursty(buf: &'static [u8]) -> f64 {
 
 /// Intrinsic `tick()` cost with no game load: back-to-back calls.
 fn tick_microbench(extra: &[(usize, usize)]) -> f64 {
-    let mut s = Scheduler::start(Config { hitch_guard: None, ..Config::default() }, standard_jobs(extra)).unwrap();
+    let mut s = Scheduler::start(
+        Config {
+            hitch_guard: None,
+            ..Config::default()
+        },
+        standard_jobs(extra),
+    )
+    .unwrap();
     const N: u64 = 2_000_000;
     let t = now_ns();
     for _ in 0..N {
@@ -596,7 +733,9 @@ fn bench(args: &[String]) -> Result<()> {
     std::fs::create_dir_all(&o.out)?;
     let cpn = clock::cycles_per_ns();
     let cpu = sysutil::cpu_name();
-    let logical = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+    let logical = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(0);
 
     // The "game binary": 32 MiB of code-like bytes the hashing job covers, plus one RWX
     // page (JIT-style) so the region walk has a real finding to deliver through tick().
@@ -608,13 +747,26 @@ fn bench(args: &[String]) -> Result<()> {
         x ^= x << 17;
         c.copy_from_slice(&x.to_le_bytes()[..c.len()]);
     }
-    unsafe { VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) };
-    let mut cx = Ctx { extra: vec![(text.as_ptr() as usize, text.len())], desktop_units_per_ms: 0.0 };
+    unsafe {
+        VirtualAlloc(
+            std::ptr::null(),
+            4096,
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_EXECUTE_READWRITE,
+        )
+    };
+    let mut cx = Ctx {
+        extra: vec![(text.as_ptr() as usize, text.len())],
+        desktop_units_per_ms: 0.0,
+    };
 
-    let mut snaps: Vec<u32> = (0..9).map(|_| sysutil::toolhelp_thread_snapshot_ns() as u32).collect();
+    let mut snaps: Vec<u32> = (0..9)
+        .map(|_| sysutil::toolhelp_thread_snapshot_ns() as u32)
+        .collect();
     snaps.sort_unstable();
     let tick_intrinsic = tick_microbench(&cx.extra);
-    let text_ro: &'static [u8] = unsafe { std::slice::from_raw_parts(cx.extra[0].0 as *const u8, cx.extra[0].1) };
+    let text_ro: &'static [u8] =
+        unsafe { std::slice::from_raw_parts(cx.extra[0].0 as *const u8, cx.extra[0].1) };
     let mbps = hash_throughput(text_ro, false);
     let mbps_eco = hash_throughput(text_ro, true);
     let mbps_bursty = hash_throughput_bursty(text_ro);
@@ -632,7 +784,10 @@ fn bench(args: &[String]) -> Result<()> {
     let all = profiles();
     let mut results = Vec::new();
     for name in &o.profiles {
-        let p = all.iter().find(|p| p.name == name).with_context(|| format!("unknown profile {name}"))?;
+        let p = all
+            .iter()
+            .find(|p| p.name == name)
+            .with_context(|| format!("unknown profile {name}"))?;
         results.push(run_profile(p, &o, &mut cx, &mut md)?);
     }
     let demo = run_demo(&o, &cx, &mut md)?;
@@ -646,7 +801,10 @@ fn bench(args: &[String]) -> Result<()> {
         "profiles": results, "throttle_demo": demo,
     });
     std::fs::write(o.out.join("report.md"), &md)?;
-    std::fs::write(o.out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
+    std::fs::write(
+        o.out.join("report.json"),
+        serde_json::to_string_pretty(&report)?,
+    )?;
     println!("{md}");
     eprintln!("wrote {}", o.out.join("report.md").display());
     Ok(())

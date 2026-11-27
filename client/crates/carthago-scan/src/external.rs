@@ -25,18 +25,25 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use carthago_proto::v1::{CodeChangeKind, DebugSignal, FindingCode, ModulePathClass, ModuleSignature, UnbackedFlags};
+use carthago_proto::v1::{
+    CodeChangeKind, DebugSignal, FindingCode, ModulePathClass, ModuleSignature, UnbackedFlags,
+};
 use carthago_sched::{Ctx, Job, JobBudget, Step};
-use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessDebugFlags, ProcessDebugObjectHandle, ProcessDebugPort};
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationProcess, ProcessDebugFlags, ProcessDebugObjectHandle, ProcessDebugPort,
+};
 use windows_sys::Win32::Foundation::{CloseHandle, DuplicateHandle, HANDLE, HMODULE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Memory::{VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE};
+use windows_sys::Win32::System::Memory::{
+    VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE,
+};
 use windows_sys::Win32::System::ProcessStatus::{
-    K32EnumProcessModulesEx, K32EnumProcesses, K32GetModuleFileNameExW, K32GetModuleInformation, LIST_MODULES_ALL, MODULEINFO,
+    K32EnumProcessModulesEx, K32EnumProcesses, K32GetModuleFileNameExW, K32GetModuleInformation,
+    LIST_MODULES_ALL, MODULEINFO,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetProcessId, IsWow64Process, OpenProcess, WaitForSingleObject,
-    PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+    GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetProcessId, IsWow64Process,
+    OpenProcess, WaitForSingleObject, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
 };
 
 use crate::hook::{self, Patch};
@@ -90,7 +97,11 @@ impl Target {
     fn wrap(h: HANDLE) -> Self {
         let mut wow = 0;
         unsafe { IsWow64Process(h, &mut wow) };
-        Self { pid: unsafe { GetProcessId(h) }, handle: Owned(h), wow64: wow != 0 }
+        Self {
+            pid: unsafe { GetProcessId(h) },
+            handle: Owned(h),
+            wow64: wow != 0,
+        }
     }
 
     pub fn pid(&self) -> u32 {
@@ -108,23 +119,44 @@ impl Target {
 
     /// Blocks up to `timeout`; true when the process has exited.
     pub fn wait_exit(&self, timeout: Duration) -> bool {
-        unsafe { WaitForSingleObject(self.handle.0, timeout.as_millis().min(u32::MAX as u128 - 1) as u32) != WAIT_TIMEOUT }
+        unsafe {
+            WaitForSingleObject(
+                self.handle.0,
+                timeout.as_millis().min(u32::MAX as u128 - 1) as u32,
+            ) != WAIT_TIMEOUT
+        }
     }
 
     pub fn exit_code(&self) -> Option<u32> {
         let mut code = 0u32;
-        (unsafe { GetExitCodeProcess(self.handle.0, &mut code) } != 0 && !self.alive()).then_some(code)
+        (unsafe { GetExitCodeProcess(self.handle.0, &mut code) } != 0 && !self.alive())
+            .then_some(code)
     }
 
     fn query(&self, addr: usize) -> Option<MEMORY_BASIC_INFORMATION> {
         let mut m: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
-        let n = unsafe { VirtualQueryEx(self.handle.0, addr as *const c_void, &mut m, size_of::<MEMORY_BASIC_INFORMATION>()) };
+        let n = unsafe {
+            VirtualQueryEx(
+                self.handle.0,
+                addr as *const c_void,
+                &mut m,
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
         (n != 0).then_some(m)
     }
 
     fn read(&self, addr: usize, buf: &mut [u8]) -> bool {
         let mut n = 0usize;
-        let ok = unsafe { ReadProcessMemory(self.handle.0, addr as *const c_void, buf.as_mut_ptr().cast(), buf.len(), &mut n) };
+        let ok = unsafe {
+            ReadProcessMemory(
+                self.handle.0,
+                addr as *const c_void,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                &mut n,
+            )
+        };
         ok != 0 && n == buf.len()
     }
 
@@ -135,7 +167,13 @@ impl Target {
         for _ in 0..3 {
             let mut needed = 0u32;
             let ok = unsafe {
-                K32EnumProcessModulesEx(self.handle.0, buf.as_mut_ptr(), (buf.len() * size_of::<HMODULE>()) as u32, &mut needed, LIST_MODULES_ALL)
+                K32EnumProcessModulesEx(
+                    self.handle.0,
+                    buf.as_mut_ptr(),
+                    (buf.len() * size_of::<HMODULE>()) as u32,
+                    &mut needed,
+                    LIST_MODULES_ALL,
+                )
             };
             if ok == 0 {
                 return;
@@ -151,7 +189,14 @@ impl Target {
 
     fn module_size(&self, base: usize) -> usize {
         let mut info: MODULEINFO = unsafe { std::mem::zeroed() };
-        let ok = unsafe { K32GetModuleInformation(self.handle.0, base as HMODULE, &mut info, size_of::<MODULEINFO>() as u32) };
+        let ok = unsafe {
+            K32GetModuleInformation(
+                self.handle.0,
+                base as HMODULE,
+                &mut info,
+                size_of::<MODULEINFO>() as u32,
+            )
+        };
         if ok != 0 {
             info.SizeOfImage as usize
         } else {
@@ -161,17 +206,26 @@ impl Target {
 
     fn read_u32(&self, addr: u32) -> Option<u32> {
         let mut b = [0u8; 4];
-        self.read(addr as usize, &mut b).then(|| u32::from_le_bytes(b))
+        self.read(addr as usize, &mut b)
+            .then(|| u32::from_le_bytes(b))
     }
 
     fn read_u64(&self, addr: u64) -> Option<u64> {
         let mut b = [0u8; 8];
-        self.read(addr as usize, &mut b).then(|| u64::from_le_bytes(b))
+        self.read(addr as usize, &mut b)
+            .then(|| u64::from_le_bytes(b))
     }
 
     fn module_path(&self, base: usize) -> Option<String> {
         let mut buf = vec![0u16; 1024];
-        let n = unsafe { K32GetModuleFileNameExW(self.handle.0, base as HMODULE, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        let n = unsafe {
+            K32GetModuleFileNameExW(
+                self.handle.0,
+                base as HMODULE,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+            )
+        } as usize;
         (n != 0).then(|| String::from_utf16_lossy(&buf[..n.min(buf.len())]))
     }
 
@@ -184,7 +238,11 @@ impl Target {
     pub fn loaded_module(&self, names: &[&str]) -> Option<String> {
         let mut bases = Vec::new();
         self.modules(&mut bases);
-        bases.iter().filter_map(|&b| self.module_path(b)).map(|p| crate::paths::base_name(&p).to_lowercase()).find(|n| names.contains(&n.as_str()))
+        bases
+            .iter()
+            .filter_map(|&b| self.module_path(b))
+            .map(|p| crate::paths::base_name(&p).to_lowercase())
+            .find(|n| names.contains(&n.as_str()))
     }
 
     /// End of the address range worth walking: 4 GB for a 32-bit game, so the 64-bit side of
@@ -199,8 +257,14 @@ impl Target {
 }
 
 fn folder_of(path: &str) -> String {
-    let p = path.strip_prefix(r"\\?\").unwrap_or(path).replace('/', "\\").to_lowercase();
-    p.rsplit_once('\\').map_or(String::new(), |(dir, _)| dir.trim_end_matches('\\').to_owned())
+    let p = path
+        .strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .replace('/', "\\")
+        .to_lowercase();
+    p.rsplit_once('\\').map_or(String::new(), |(dir, _)| {
+        dir.trim_end_matches('\\').to_owned()
+    })
 }
 
 /// Looks for the game a launcher started: a process, other than `skip` and this one, whose
@@ -208,7 +272,12 @@ fn folder_of(path: &str) -> String {
 /// one of `markers` (lower-case module base names; for GoldSrc the engine DLL). Each
 /// candidate is opened with the same read-only access as any other target. Costs one pass
 /// over the process list, so callers poll it sparingly and only while the game is unknown.
-pub fn find_started_game(exe: &str, markers: &[&str], skip: &[u32], accept: &dyn Fn(&str) -> bool) -> Option<(Target, String)> {
+pub fn find_started_game(
+    exe: &str,
+    markers: &[&str],
+    skip: &[u32],
+    accept: &dyn Fn(&str) -> bool,
+) -> Option<(Target, String)> {
     let dir = folder_of(exe);
     if dir.is_empty() {
         return None;
@@ -329,7 +398,13 @@ impl Watch {
             engine: cfg.engine_modules,
             code: cfg.code_modules,
             settle: cfg.settle,
-            inner: Mutex::new(WatchInner { pid: 0, baseline: None, modules: Vec::new(), passes: 0, profile: cfg.profile }),
+            inner: Mutex::new(WatchInner {
+                pid: 0,
+                baseline: None,
+                modules: Vec::new(),
+                passes: 0,
+                profile: cfg.profile,
+            }),
         })
     }
 
@@ -354,7 +429,12 @@ impl Watch {
     }
 
     fn secs(&self) -> u32 {
-        self.inner.lock().unwrap().baseline.as_ref().map_or(0, |b| b.secs_since_start(Instant::now()))
+        self.inner
+            .lock()
+            .unwrap()
+            .baseline
+            .as_ref()
+            .map_or(0, |b| b.secs_since_start(Instant::now()))
     }
 
     fn pass(&self, new_modules: bool) {
@@ -381,7 +461,11 @@ impl Watch {
     /// The engine modules that the module scan has listed so far, for the companion's log.
     pub fn engine_listed(&self) -> Vec<String> {
         let w = self.inner.lock().unwrap();
-        self.engine.iter().filter(|e| w.modules.iter().any(|m| &m.name == *e)).cloned().collect()
+        self.engine
+            .iter()
+            .filter(|e| w.modules.iter().any(|m| &m.name == *e))
+            .cloned()
+            .collect()
     }
 
     /// FIRST_START for something that counts as known only because this run is the first
@@ -395,7 +479,12 @@ impl Watch {
     }
 
     fn has_module(&self, base: usize) -> bool {
-        self.inner.lock().unwrap().modules.iter().any(|m| m.base == base)
+        self.inner
+            .lock()
+            .unwrap()
+            .modules
+            .iter()
+            .any(|m| m.base == base)
     }
 
     fn add_module(&self, m: Module) {
@@ -403,22 +492,48 @@ impl Watch {
     }
 
     fn module(&self, base: usize) -> Option<Module> {
-        self.inner.lock().unwrap().modules.iter().find(|m| m.base == base).cloned()
+        self.inner
+            .lock()
+            .unwrap()
+            .modules
+            .iter()
+            .find(|m| m.base == base)
+            .cloned()
     }
 
     fn set_signature(&self, base: usize, sig: ModuleSignature) {
-        if let Some(m) = self.inner.lock().unwrap().modules.iter_mut().find(|m| m.base == base) {
+        if let Some(m) = self
+            .inner
+            .lock()
+            .unwrap()
+            .modules
+            .iter_mut()
+            .find(|m| m.base == base)
+        {
             m.sig = Some(sig);
         }
     }
 
     /// The module whose image holds `addr`.
     fn module_at(&self, addr: usize) -> Option<Module> {
-        self.inner.lock().unwrap().modules.iter().find(|m| addr >= m.base && addr - m.base < m.size.max(1)).cloned()
+        self.inner
+            .lock()
+            .unwrap()
+            .modules
+            .iter()
+            .find(|m| addr >= m.base && addr - m.base < m.size.max(1))
+            .cloned()
     }
 
     fn code_modules(&self) -> Vec<Module> {
-        self.inner.lock().unwrap().modules.iter().filter(|m| self.code.contains(&m.name)).cloned().collect()
+        self.inner
+            .lock()
+            .unwrap()
+            .modules
+            .iter()
+            .filter(|m| self.code.contains(&m.name))
+            .cloned()
+            .collect()
     }
 
     fn addons_loaded(&self) -> bool {
@@ -448,7 +563,12 @@ impl Watch {
 
     pub fn status(&self) -> WatchStatus {
         let w = self.inner.lock().unwrap();
-        WatchStatus { settled_after: w.baseline.as_ref().and_then(Baseline::settled_after), modules: w.modules.len(), first_start: w.profile.learning(), module_passes: w.passes }
+        WatchStatus {
+            settled_after: w.baseline.as_ref().and_then(Baseline::settled_after),
+            modules: w.modules.len(),
+            first_start: w.profile.learning(),
+            module_passes: w.passes,
+        }
     }
 
     /// The record of the first start, when there is something new to write. Nothing is
@@ -529,13 +649,23 @@ impl ExtModules {
         // Only what could be reported as foreign is compared with the first start: a file
         // from outside the game folder and Program Files, or one that shadows a system
         // library. Game files are compared by content instead.
-        let when = if after_start { observed::AFTER_START } else { observed::AT_START };
+        let when = if after_start {
+            observed::AFTER_START
+        } else {
+            observed::AT_START
+        };
         let mut flags = if c.shadows_system {
             // A build that ships such a library loads it in every run, early or late.
-            let known = self.watch.known_at_start(&format!("module:shadow:{name}:{}", c.digest));
+            let known = self
+                .watch
+                .known_at_start(&format!("module:shadow:{name}:{}", c.digest));
             when | observed::SHADOWS_SYSTEM | if known { observed::KNOWN_START } else { 0 }
         } else if c.class == ModulePathClass::Other {
-            observed_flags(&self.watch, after_start, &format!("module:other:{name}:{}", c.digest))
+            observed_flags(
+                &self.watch,
+                after_start,
+                &format!("module:other:{name}:{}", c.digest),
+            )
         } else if after_start {
             when
         } else {
@@ -543,7 +673,12 @@ impl ExtModules {
         };
         flags = self.watch.first_start(flags);
         if c.class == ModulePathClass::GameDir && !c.digest.is_empty() {
-            let path = c.path.strip_prefix(r"\\?\").unwrap_or(&c.path).replace('/', "\\").to_lowercase();
+            let path = c
+                .path
+                .strip_prefix(r"\\?\")
+                .unwrap_or(&c.path)
+                .replace('/', "\\")
+                .to_lowercase();
             let rel = path.strip_prefix(self.dirs.game.as_str()).unwrap_or(&path);
             flags |= match self.watch.file(rel, &c.digest) {
                 FileState::Same => 0,
@@ -551,7 +686,13 @@ impl ExtModules {
                 FileState::New => observed::NEW_FILE,
             };
         }
-        ctx.report_file(FindingCode::ModuleSignature as u32, c.base, signature::pack(c.state, c.class) | flags << 16 | secs << 32, &c.name, c.sha256);
+        ctx.report_file(
+            FindingCode::ModuleSignature as u32,
+            c.base,
+            signature::pack(c.state, c.class) | flags << 16 | secs << 32,
+            &c.name,
+            c.sha256,
+        );
     }
 
     /// `class` is `None` for a file under the Windows directory: it is only hashed, so
@@ -560,11 +701,17 @@ impl ExtModules {
         let queued = match class {
             Some(class) => {
                 let system = watch::system_copy(&self.dirs.windows, t.is_wow64(), base_name(&path));
-                self.sig.as_ref().is_some_and(|s| s.submit_named(base as u64, class, path.clone(), Some(system)))
+                self.sig
+                    .as_ref()
+                    .is_some_and(|s| s.submit_named(base as u64, class, path.clone(), Some(system)))
             }
             None => {
-                let file = Some(watch::loaded_system_file(&path, t.is_wow64(), base)).filter(|f| std::path::Path::new(f).is_file()).unwrap_or_else(|| path.clone());
-                self.sig.as_ref().is_some_and(|s| s.submit_hash(base as u64, file))
+                let file = Some(watch::loaded_system_file(&path, t.is_wow64(), base))
+                    .filter(|f| std::path::Path::new(f).is_file())
+                    .unwrap_or_else(|| path.clone());
+                self.sig
+                    .as_ref()
+                    .is_some_and(|s| s.submit_hash(base as u64, file))
             }
         };
         if !queued && self.sig.is_some() {
@@ -591,7 +738,9 @@ impl ExtModules {
             self.report(ctx, &c);
         }
         for _ in 0..8 {
-            let Some(c) = self.sig.as_ref().and_then(|s| s.poll()) else { break };
+            let Some(c) = self.sig.as_ref().and_then(|s| s.poll()) else {
+                break;
+            };
             self.report(ctx, &c);
         }
     }
@@ -620,11 +769,17 @@ impl Job for ExtModules {
         // A module counts as loaded after the start only when an earlier pass got through
         // the whole list without it. When the picture was taken by the clock, that has
         // not happened yet.
-        self.settled_at_begin = self.cur.as_ref().is_some_and(|t| self.watch.settled(t.pid())) && self.watch.module_passes() > 0;
+        self.settled_at_begin = self
+            .cur
+            .as_ref()
+            .is_some_and(|t| self.watch.settled(t.pid()))
+            && self.watch.module_passes() > 0;
     }
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         self.drain(ctx);
-        let Some(t) = self.cur.clone() else { return Step::Done };
+        let Some(t) = self.cur.clone() else {
+            return Step::Done;
+        };
         // Listing a game's modules and asking for a module's path and size each walk the
         // game's whole loader list. Each is a step of its own: several in one step went
         // over the step's time on a game with a long list, and a job that does that three
@@ -655,7 +810,9 @@ impl Job for ExtModules {
             if self.watch.has_module(base) {
                 continue;
             }
-            let Some(path) = t.module_path(base) else { continue };
+            let Some(path) = t.module_path(base) else {
+                continue;
+            };
             let class = self.dirs.classify(&path);
             self.new_any = true;
             self.watch.add_module(Module {
@@ -666,7 +823,11 @@ impl Job for ExtModules {
                 sig: None,
                 after_start: self.settled_at_begin,
                 seen_secs: self.watch.secs(),
-                addon: class == Some(ModulePathClass::GameDir) && path.to_lowercase().replace('/', "\\").contains("\\addons\\"),
+                addon: class == Some(ModulePathClass::GameDir)
+                    && path
+                        .to_lowercase()
+                        .replace('/', "\\")
+                        .contains("\\addons\\"),
             });
             self.submit(&t, base, class, path);
             return Step::Continue;
@@ -733,7 +894,10 @@ impl ExtMemory {
             }
             let lfanew = u32::from_le_bytes(dos[0x3c..0x40].try_into().unwrap()) as usize;
             let mut sig = [0u8; 4];
-            if (0x40..0x1000).contains(&lfanew) && t.read(base + lfanew, &mut sig) && &sig == b"PE\0\0" {
+            if (0x40..0x1000).contains(&lfanew)
+                && t.read(base + lfanew, &mut sig)
+                && &sig == b"PE\0\0"
+            {
                 f |= UnbackedFlags::PeSignature as u64;
             }
         }
@@ -745,10 +909,16 @@ impl ExtMemory {
     }
 
     fn finish(&mut self, ctx: &Ctx<'_>) -> Step {
-        let Some(t) = self.cur.take() else { return Step::Done };
+        let Some(t) = self.cur.take() else {
+            return Step::Done;
+        };
         if self.reported != Some((t.pid(), self.count)) {
             self.reported = Some((t.pid(), self.count));
-            ctx.report(FindingCode::ExternalExecRegions as u32, self.count, self.bytes & ((1 << 48) - 1) | self.flags << 48);
+            ctx.report(
+                FindingCode::ExternalExecRegions as u32,
+                self.count,
+                self.bytes & ((1 << 48) - 1) | self.flags << 48,
+            );
         }
         for (base, size) in std::mem::take(&mut self.images) {
             if !self.seen.first(base as u64 ^ (t.pid() as u64) << 40) {
@@ -760,7 +930,12 @@ impl ExtMemory {
             }
             let id = format!("{:016x}", fnv1a(&[&head]));
             let flags = observed_flags(&self.watch, self.after_start, &format!("mapped:{id}"));
-            ctx.report_detail(FindingCode::ExternalMappedImage as u32, base as u64, size.min(u32::MAX as u64) | flags << 32, &id);
+            ctx.report_detail(
+                FindingCode::ExternalMappedImage as u32,
+                base as u64,
+                size.min(u32::MAX as u64) | flags << 32,
+                &id,
+            );
         }
         if self.after_picture && self.saw_start != Some(t.pid()) {
             self.saw_start = Some(t.pid());
@@ -789,13 +964,19 @@ impl Job for ExtMemory {
         if self.cur.as_ref().map(|t| t.pid()) != self.reported.map(|(pid, _)| pid) {
             self.headers.clear();
         }
-        self.after_picture = self.cur.as_ref().is_some_and(|t| self.watch.settled(t.pid()));
-        self.after_start = self.after_picture && self.saw_start == self.cur.as_ref().map(|t| t.pid());
+        self.after_picture = self
+            .cur
+            .as_ref()
+            .is_some_and(|t| self.watch.settled(t.pid()));
+        self.after_start =
+            self.after_picture && self.saw_start == self.cur.as_ref().map(|t| t.pid());
         self.images.clear();
         (self.addr, self.count, self.bytes, self.flags) = (0, 0, 0, 0);
     }
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
-        let Some(t) = self.cur.clone() else { return Step::Done };
+        let Some(t) = self.cur.clone() else {
+            return Step::Done;
+        };
         for _ in 0..48 {
             let Some(m) = t.query(self.addr) else {
                 // The walk ends where the address space does; a dead process ends it early and
@@ -880,7 +1061,19 @@ pub struct ExtCode {
 
 impl ExtCode {
     pub fn new(watch: Arc<Watch>) -> Self {
-        Self { watch, cur: None, pid: 0, mods: Vec::new(), mi: 0, ri: 0, off: 0, buf: vec![0; CODE_CHUNK], deferred: Vec::new(), patches: Vec::new(), seen: Seen::new(256) }
+        Self {
+            watch,
+            cur: None,
+            pid: 0,
+            mods: Vec::new(),
+            mi: 0,
+            ri: 0,
+            off: 0,
+            buf: vec![0; CODE_CHUNK],
+            deferred: Vec::new(),
+            patches: Vec::new(),
+            seen: Seen::new(256),
+        }
     }
 
     fn regions(t: &Target, m: &Module) -> Vec<CodeRegion> {
@@ -892,10 +1085,20 @@ impl ExtCode {
             if len == 0 || q.AllocationBase as usize != m.base {
                 break;
             }
-            if q.State == MEM_COMMIT && q.Type == MEM_IMAGE && win::is_exec(q.Protect) && !win::is_writable(q.Protect) {
-                let len = len.min(end.saturating_sub(start)).min(MAX_CODE_PER_MODULE - total);
+            if q.State == MEM_COMMIT
+                && q.Type == MEM_IMAGE
+                && win::is_exec(q.Protect)
+                && !win::is_writable(q.Protect)
+            {
+                let len = len
+                    .min(end.saturating_sub(start))
+                    .min(MAX_CODE_PER_MODULE - total);
                 total += len;
-                out.push(CodeRegion { addr: start, len, snap: Vec::new() });
+                out.push(CodeRegion {
+                    addr: start,
+                    len,
+                    snap: Vec::new(),
+                });
             }
             addr = start.saturating_add(len);
         }
@@ -903,7 +1106,14 @@ impl ExtCode {
     }
 
     /// Reports the change at `addr`; false to look again on the next pass.
-    fn changed(&mut self, ctx: &Ctx<'_>, t: &Target, module: &str, addr: usize, code: &[u8]) -> bool {
+    fn changed(
+        &mut self,
+        ctx: &Ctx<'_>,
+        t: &Target,
+        module: &str,
+        addr: usize,
+        code: &[u8],
+    ) -> bool {
         let decode = |code: &[u8], at: usize| {
             if t.is_wow64() {
                 watch::jump32(code, at as u32, |a| t.read_u32(a))
@@ -917,7 +1127,10 @@ impl ExtCode {
         for _ in 0..3 {
             let Patch::Jump(target) = patch else { break };
             let mut relay = [0u8; 16];
-            if self.watch.module_at(target as usize).is_some() || matches!(t.query(target as usize), Some(q) if q.Type == MEM_IMAGE) || !t.read(target as usize, &mut relay) {
+            if self.watch.module_at(target as usize).is_some()
+                || matches!(t.query(target as usize), Some(q) if q.Type == MEM_IMAGE)
+                || !t.read(target as usize, &mut relay)
+            {
                 break;
             }
             match decode(&relay, target as usize) {
@@ -933,17 +1146,36 @@ impl ExtCode {
                         return false;
                     }
                     let class = m.class.map_or(0, |c| c as u64 + 1);
-                    (CodeChangeKind::JumpModule, target, class << 8 | (m.sig.unwrap_or(ModuleSignature::Unspecified) as u64) << 16 | (m.after_start as u64) << 24, m.name)
+                    (
+                        CodeChangeKind::JumpModule,
+                        target,
+                        class << 8
+                            | (m.sig.unwrap_or(ModuleSignature::Unspecified) as u64) << 16
+                            | (m.after_start as u64) << 24,
+                        m.name,
+                    )
                 }
                 // An image the module scan has not come to yet: wait for it.
-                None if matches!(t.query(target as usize), Some(q) if q.Type == MEM_IMAGE) && self.defer(addr) => return false,
+                None if matches!(t.query(target as usize), Some(q) if q.Type == MEM_IMAGE)
+                    && self.defer(addr) =>
+                {
+                    return false
+                }
                 None => (CodeChangeKind::JumpUnbacked, target, 0, "?".to_owned()),
             },
             Patch::Breakpoint => (CodeChangeKind::Breakpoint, 0, 0, String::new()),
             Patch::Unknown => (CodeChangeKind::Bytes, 0, 0, String::new()),
         };
-        if self.seen.first(fnv1a(&[&t.pid().to_le_bytes(), &(addr as u64).to_le_bytes()])) {
-            ctx.report_detail(FindingCode::ExternalCodeChange as u32, addr as u64, target & 0xffff_ffff | (kind as u64 | about | addons) << 32, &format!("{module}>{to}"));
+        if self.seen.first(fnv1a(&[
+            &t.pid().to_le_bytes(),
+            &(addr as u64).to_le_bytes(),
+        ])) {
+            ctx.report_detail(
+                FindingCode::ExternalCodeChange as u32,
+                addr as u64,
+                target & 0xffff_ffff | (kind as u64 | about | addons) << 32,
+                &format!("{module}>{to}"),
+            );
         }
         true
     }
@@ -980,7 +1212,9 @@ impl ExtCode {
             r.len = self.off.min(r.snap.len());
             r.snap.truncate(r.len);
         } else if self.off >= have {
-            self.mods[self.mi].regions[self.ri].snap.extend_from_slice(&buf[..n]);
+            self.mods[self.mi].regions[self.ri]
+                .snap
+                .extend_from_slice(&buf[..n]);
         } else {
             let runs = {
                 let snap = &self.mods[self.mi].regions[self.ri].snap[self.off..self.off + n];
@@ -989,8 +1223,13 @@ impl ExtCode {
             for (i, j) in runs {
                 let mut was = [0u8; PATCH];
                 let k = (j - i).min(PATCH);
-                was[..k].copy_from_slice(&self.mods[self.mi].regions[self.ri].snap[self.off + i..self.off + i + k]);
-                let restored = self.patches.iter().position(|p| p.0 == at + i && p.2 == k && p.1[..k] == buf[i..i + k]);
+                was[..k].copy_from_slice(
+                    &self.mods[self.mi].regions[self.ri].snap[self.off + i..self.off + i + k],
+                );
+                let restored = self
+                    .patches
+                    .iter()
+                    .position(|p| p.0 == at + i && p.2 == k && p.1[..k] == buf[i..i + k]);
                 let accept = match restored {
                     // The bytes that were there before an earlier change are back: a hook
                     // that was taken out again (overlays do this) is not a second change.
@@ -1002,7 +1241,11 @@ impl ExtCode {
                         let mut code = [0u8; 16];
                         let have = (n - i).min(16);
                         code[..have].copy_from_slice(&buf[i..i + have]);
-                        let have = if have < 16 && t.read(at + i, &mut code) { 16 } else { have };
+                        let have = if have < 16 && t.read(at + i, &mut code) {
+                            16
+                        } else {
+                            have
+                        };
                         let reported = self.changed(ctx, t, &name, at + i, &code[..have]);
                         if reported {
                             if self.patches.len() >= MAX_PATCHES {
@@ -1014,7 +1257,8 @@ impl ExtCode {
                     }
                 };
                 if accept {
-                    self.mods[self.mi].regions[self.ri].snap[self.off + i..self.off + j].copy_from_slice(&buf[i..j]);
+                    self.mods[self.mi].regions[self.ri].snap[self.off + i..self.off + j]
+                        .copy_from_slice(&buf[i..j]);
                 }
             }
         }
@@ -1050,14 +1294,22 @@ impl Job for ExtCode {
         for m in self.watch.code_modules() {
             if self.mods.len() < MAX_CODE_MODULES && !self.mods.iter().any(|w| w.base == m.base) {
                 let regions = Self::regions(&t, &m);
-                self.mods.push(CodeModule { base: m.base, name: m.name, regions });
+                self.mods.push(CodeModule {
+                    base: m.base,
+                    name: m.name,
+                    regions,
+                });
             }
         }
     }
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
-        let Some(t) = self.cur.clone() else { return Step::Done };
+        let Some(t) = self.cur.clone() else {
+            return Step::Done;
+        };
         for _ in 0..2 {
-            let Some(m) = self.mods.get(self.mi) else { return Step::Done };
+            let Some(m) = self.mods.get(self.mi) else {
+                return Step::Done;
+            };
             match m.regions.get(self.ri) {
                 None => (self.mi, self.ri, self.off) = (self.mi + 1, 0, 0),
                 Some(r) if self.off >= r.len => (self.ri, self.off) = (self.ri + 1, 0),
@@ -1085,20 +1337,47 @@ impl ExtDebugger {
         let mut m = 0u64;
         let p = t.handle.0;
         let mut port = 0usize;
-        if unsafe { NtQueryInformationProcess(p, ProcessDebugPort, (&mut port as *mut usize).cast(), size_of::<usize>() as u32, std::ptr::null_mut()) } >= 0
+        if unsafe {
+            NtQueryInformationProcess(
+                p,
+                ProcessDebugPort,
+                (&mut port as *mut usize).cast(),
+                size_of::<usize>() as u32,
+                std::ptr::null_mut(),
+            )
+        } >= 0
             && port != 0
         {
             m |= DebugSignal::DebugPort as u64;
         }
         let mut obj: usize = 0;
-        if unsafe { NtQueryInformationProcess(p, ProcessDebugObjectHandle, (&mut obj as *mut usize).cast(), size_of::<usize>() as u32, std::ptr::null_mut()) } >= 0 {
+        if unsafe {
+            NtQueryInformationProcess(
+                p,
+                ProcessDebugObjectHandle,
+                (&mut obj as *mut usize).cast(),
+                size_of::<usize>() as u32,
+                std::ptr::null_mut(),
+            )
+        } >= 0
+        {
             m |= DebugSignal::DebugObject as u64;
             if obj != 0 {
                 unsafe { CloseHandle(obj as _) };
             }
         }
         let mut flags = 1u32;
-        if unsafe { NtQueryInformationProcess(p, ProcessDebugFlags, (&mut flags as *mut u32).cast(), 4, std::ptr::null_mut()) } >= 0 && flags == 0 {
+        if unsafe {
+            NtQueryInformationProcess(
+                p,
+                ProcessDebugFlags,
+                (&mut flags as *mut u32).cast(),
+                4,
+                std::ptr::null_mut(),
+            )
+        } >= 0
+            && flags == 0
+        {
             m |= DebugSignal::NoInheritFlag as u64;
         }
         let mut kd = [0u8; 1];
@@ -1125,7 +1404,9 @@ impl Job for ExtDebugger {
     }
     fn begin(&mut self) {}
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
-        let Some(t) = self.cell.live() else { return Step::Done };
+        let Some(t) = self.cell.live() else {
+            return Step::Done;
+        };
         let m = Self::sample(&t);
         if (t.pid(), m) != self.last {
             self.last = (t.pid(), m);
@@ -1146,7 +1427,10 @@ pub fn jobs(watch: Arc<Watch>, dirs: Arc<Dirs>) -> Vec<Box<dyn Job>> {
         Box::new(ExtMemory::new(watch.clone())),
         Box::new(ExtCode::new(watch.clone())),
         Box::new(ExtDebugger::new(cell.clone())),
-        Box::new(crate::jobs::ExternalHandles::for_target(watch.clone(), dirs)),
+        Box::new(crate::jobs::ExternalHandles::for_target(
+            watch.clone(),
+            dirs,
+        )),
         Box::new(crate::jobs::OverlayWindows::for_target(cell)),
         Box::new(crate::jobs::VulnerableDrivers::new()),
     ]

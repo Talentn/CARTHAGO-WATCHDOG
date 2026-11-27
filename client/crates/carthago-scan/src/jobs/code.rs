@@ -10,18 +10,58 @@ use crate::win::{self, File, Mapped};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 
 const WATCHED: &[(WatchedApi, &str, &str)] = &[
-    (WatchedApi::NtdllNtQueryPerformanceCounter, "ntdll.dll", "NtQueryPerformanceCounter"),
-    (WatchedApi::NtdllRtlQueryPerformanceCounter, "ntdll.dll", "RtlQueryPerformanceCounter"),
-    (WatchedApi::Kernel32QueryPerformanceCounter, "kernel32.dll", "QueryPerformanceCounter"),
-    (WatchedApi::KernelbaseGetTickCount64, "kernelbase.dll", "GetTickCount64"),
-    (WatchedApi::KernelbaseGetTickCount, "kernelbase.dll", "GetTickCount"),
+    (
+        WatchedApi::NtdllNtQueryPerformanceCounter,
+        "ntdll.dll",
+        "NtQueryPerformanceCounter",
+    ),
+    (
+        WatchedApi::NtdllRtlQueryPerformanceCounter,
+        "ntdll.dll",
+        "RtlQueryPerformanceCounter",
+    ),
+    (
+        WatchedApi::Kernel32QueryPerformanceCounter,
+        "kernel32.dll",
+        "QueryPerformanceCounter",
+    ),
+    (
+        WatchedApi::KernelbaseGetTickCount64,
+        "kernelbase.dll",
+        "GetTickCount64",
+    ),
+    (
+        WatchedApi::KernelbaseGetTickCount,
+        "kernelbase.dll",
+        "GetTickCount",
+    ),
     (WatchedApi::WinmmTimeGetTime, "winmm.dll", "timeGetTime"),
-    (WatchedApi::NtdllNtQuerySystemInformation, "ntdll.dll", "NtQuerySystemInformation"),
-    (WatchedApi::NtdllNtQueryVirtualMemory, "ntdll.dll", "NtQueryVirtualMemory"),
+    (
+        WatchedApi::NtdllNtQuerySystemInformation,
+        "ntdll.dll",
+        "NtQuerySystemInformation",
+    ),
+    (
+        WatchedApi::NtdllNtQueryVirtualMemory,
+        "ntdll.dll",
+        "NtQueryVirtualMemory",
+    ),
     (WatchedApi::NtdllLdrLoadDll, "ntdll.dll", "LdrLoadDll"),
-    (WatchedApi::KernelbaseLoadLibraryExW, "kernelbase.dll", "LoadLibraryExW"),
-    (WatchedApi::Kernel32LoadLibraryA, "kernel32.dll", "LoadLibraryA"),
-    (WatchedApi::Kernel32LoadLibraryW, "kernel32.dll", "LoadLibraryW"),
+    (
+        WatchedApi::KernelbaseLoadLibraryExW,
+        "kernelbase.dll",
+        "LoadLibraryExW",
+    ),
+    (
+        WatchedApi::Kernel32LoadLibraryA,
+        "kernel32.dll",
+        "LoadLibraryA",
+    ),
+    (
+        WatchedApi::Kernel32LoadLibraryW,
+        "kernel32.dll",
+        "LoadLibraryW",
+    ),
 ];
 
 const PROLOGUE: usize = 16;
@@ -68,16 +108,25 @@ pub struct ApiHooks {
 
 impl ApiHooks {
     pub fn new() -> Self {
-        Self { mods: Vec::new(), idx: 0, seen: Seen::new(64) }
+        Self {
+            mods: Vec::new(),
+            idx: 0,
+            seen: Seen::new(64),
+        }
     }
 
     fn check(&mut self, api: WatchedApi, module: &str, export: &str, ctx: &Ctx<'_>) {
-        let Some(m) = self.mods.iter().find(|m| m.name == module) else { return };
-        let Some(Export::Code { rva, eat_slot_rva }) = m.disk.export(export) else { return };
+        let Some(m) = self.mods.iter().find(|m| m.name == module) else {
+            return;
+        };
+        let Some(Export::Code { rva, eat_slot_rva }) = m.disk.export(export) else {
+            return;
+        };
         let addr = m.base as u64 + rva as u64;
         let mut actual = [0u8; PROLOGUE];
         let mut expected = [0u8; PROLOGUE];
-        let mem_ok = win::read_self(addr as usize, &mut actual) && m.disk.expected(rva, &mut expected, m.base as u64);
+        let mem_ok = win::read_self(addr as usize, &mut actual)
+            && m.disk.expected(rva, &mut expected, m.base as u64);
         let eat_rva = Mapped(m.base).read_u32(eat_slot_rva);
         let (target, owner) = if eat_rva.is_some_and(|r| r != rva) {
             let t = m.base as u64 + eat_rva.unwrap() as u64;
@@ -87,7 +136,10 @@ impl ApiHooks {
         } else {
             return;
         };
-        if self.seen.first(fnv1a(&[export.as_bytes(), &target.to_le_bytes()])) {
+        if self
+            .seen
+            .first(fnv1a(&[export.as_bytes(), &target.to_le_bytes()]))
+        {
             ctx.report_detail(FindingCode::ApiHook as u32, target, api as u64, &owner);
         }
     }
@@ -140,7 +192,9 @@ impl Job for ApiHooks {
             }
             return Step::Continue;
         }
-        let Some(&(api, module, export)) = WATCHED.get(self.idx - HOOKED_MODULES.len()) else { return Step::Done };
+        let Some(&(api, module, export)) = WATCHED.get(self.idx - HOOKED_MODULES.len()) else {
+            return Step::Done;
+        };
         self.idx += 1;
         self.check(api, module, export, ctx);
         Step::Continue
@@ -185,16 +239,25 @@ impl TextIntegrity {
     fn open_next(&mut self) -> bool {
         while let Some(&name) = self.targets.get(self.next_module) {
             self.next_module += 1;
-            let Some(mut m) = find_loaded(name).and_then(|b| open_module(name, b)) else { continue };
+            let Some(mut m) = find_loaded(name).and_then(|b| open_module(name, b)) else {
+                continue;
+            };
             // Trust the section layout on disk, but only if the mapped headers agree.
-            let Some(mapped) = Headers::parse(&Mapped(m.base)) else { continue };
+            let Some(mapped) = Headers::parse(&Mapped(m.base)) else {
+                continue;
+            };
             if mapped.sections != m.disk.h.sections || !m.disk.load_relocs() {
                 continue;
             }
             self.pages.clear();
             // The headers are the module's own: a section it cannot really have is skipped
             // with the module instead of being walked.
-            if !m.disk.h.exec_sections().all(|s| section_pages(&m.disk.h, s, PAGE, &mut self.pages)) {
+            if !m
+                .disk
+                .h
+                .exec_sections()
+                .all(|s| section_pages(&m.disk.h, s, PAGE, &mut self.pages))
+            {
                 self.pages.clear();
                 continue;
             }
@@ -209,16 +272,33 @@ impl TextIntegrity {
     fn compare_page(&mut self, ctx: &Ctx<'_>) {
         let Some(m) = &self.cur else { return };
         let (rva, len) = self.pages[self.page];
-        let (a, e) = (&mut self.actual[..len as usize], &mut self.expected[..len as usize]);
+        let (a, e) = (
+            &mut self.actual[..len as usize],
+            &mut self.expected[..len as usize],
+        );
         if !win::read_self(m.base + rva as usize, a) || !m.disk.expected(rva, e, m.base as u64) {
             return;
         }
-        let Some(off) = first_diff(a, e, rva, &self.masks) else { return };
+        let Some(off) = first_diff(a, e, rva, &self.masks) else {
+            return;
+        };
         let addr = m.base as u64 + rva as u64 + off as u64;
         let (target, owner) = jump_target(addr);
-        let owner = if target != 0 && owner.is_empty() { "?".to_owned() } else { owner };
-        if self.seen.first(fnv1a(&[m.name.as_bytes(), &rva.to_le_bytes()])) {
-            ctx.report_detail(FindingCode::CodePatch as u32, addr, target, &format!("{}>{}", m.name, owner));
+        let owner = if target != 0 && owner.is_empty() {
+            "?".to_owned()
+        } else {
+            owner
+        };
+        if self
+            .seen
+            .first(fnv1a(&[m.name.as_bytes(), &rva.to_le_bytes()]))
+        {
+            ctx.report_detail(
+                FindingCode::CodePatch as u32,
+                addr,
+                target,
+                &format!("{}>{}", m.name, owner),
+            );
         }
     }
 }
@@ -250,7 +330,11 @@ impl Job for TextIntegrity {
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         if self.cur.is_none() || self.page >= self.pages.len() {
             self.cur = None;
-            return if self.open_next() { Step::Continue } else { Step::Done };
+            return if self.open_next() {
+                Step::Continue
+            } else {
+                Step::Done
+            };
         }
         for _ in 0..2 {
             if self.page >= self.pages.len() {

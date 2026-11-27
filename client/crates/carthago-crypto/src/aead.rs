@@ -53,10 +53,22 @@ fn aad(session_id: &[u8], seq: u64) -> Vec<u8> {
 
 /// 0x03 || u64be(seq) || ChaCha20-Poly1305(plaintext); nonce = u32be(dir) || u64be(seq),
 /// AAD = dst || session_id || 0x03 || u64be(seq).
-pub fn seal(key: &[u8; 32], session_id: &[u8], dir: Direction, seq: u64, plaintext: &[u8]) -> Vec<u8> {
+pub fn seal(
+    key: &[u8; 32],
+    session_id: &[u8],
+    dir: Direction,
+    seq: u64,
+    plaintext: &[u8],
+) -> Vec<u8> {
     let cipher = ChaCha20Poly1305::new(key.into());
     let ct = cipher
-        .encrypt(&nonce(dir, seq).into(), Payload { msg: plaintext, aad: &aad(session_id, seq) })
+        .encrypt(
+            &nonce(dir, seq).into(),
+            Payload {
+                msg: plaintext,
+                aad: &aad(session_id, seq),
+            },
+        )
         .expect("ChaCha20-Poly1305 encryption cannot fail for in-range lengths");
     let mut out = Vec::with_capacity(SEALED_HEADER_LEN + ct.len());
     out.push(FRAME_SEALED);
@@ -66,17 +78,32 @@ pub fn seal(key: &[u8; 32], session_id: &[u8], dir: Direction, seq: u64, plainte
 }
 
 /// Opens a frame that must carry exactly `want_seq` (replays and gaps both fail).
-pub fn open(key: &[u8; 32], session_id: &[u8], dir: Direction, want_seq: u64, frame: &[u8]) -> Result<Vec<u8>, FrameError> {
+pub fn open(
+    key: &[u8; 32],
+    session_id: &[u8],
+    dir: Direction,
+    want_seq: u64,
+    frame: &[u8],
+) -> Result<Vec<u8>, FrameError> {
     if frame.len() < SEALED_HEADER_LEN + TAG_LEN || frame[0] != FRAME_SEALED {
         return Err(FrameError::Malformed);
     }
     let seq = u64::from_be_bytes(frame[1..SEALED_HEADER_LEN].try_into().unwrap());
     if seq != want_seq {
-        return Err(FrameError::Seq { got: seq, want: want_seq });
+        return Err(FrameError::Seq {
+            got: seq,
+            want: want_seq,
+        });
     }
     let cipher = ChaCha20Poly1305::new(key.into());
     cipher
-        .decrypt(&nonce(dir, seq).into(), Payload { msg: &frame[SEALED_HEADER_LEN..], aad: &aad(session_id, seq) })
+        .decrypt(
+            &nonce(dir, seq).into(),
+            Payload {
+                msg: &frame[SEALED_HEADER_LEN..],
+                aad: &aad(session_id, seq),
+            },
+        )
         .map_err(|_| FrameError::Auth)
 }
 
@@ -126,14 +153,26 @@ impl Channel {
     }
 
     pub fn seal_next(&mut self, plaintext: &[u8]) -> Vec<u8> {
-        let f = seal(&self.send_key, &self.session_id, self.send_dir, self.send_seq, plaintext);
+        let f = seal(
+            &self.send_key,
+            &self.session_id,
+            self.send_dir,
+            self.send_seq,
+            plaintext,
+        );
         self.send_seq += 1;
         f
     }
 
     /// Returns the plaintext and the sequence number it was sealed with.
     pub fn open_next(&mut self, frame: &[u8]) -> Result<(u64, Vec<u8>), FrameError> {
-        let pt = open(&self.recv_key, &self.session_id, self.recv_dir, self.recv_seq, frame)?;
+        let pt = open(
+            &self.recv_key,
+            &self.session_id,
+            self.recv_dir,
+            self.recv_seq,
+            frame,
+        )?;
         let seq = self.recv_seq;
         self.recv_seq += 1;
         Ok((seq, pt))

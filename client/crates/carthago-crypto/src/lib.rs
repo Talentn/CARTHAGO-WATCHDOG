@@ -11,7 +11,9 @@ pub mod trust;
 pub use aead::{Channel, Direction, FrameError};
 pub use ed25519_dalek::{SigningKey, VerifyingKey};
 pub use handshake::*;
-pub use token::{key_id, sign_token, Claims, TokenError, TokenKeys, DEFAULT_LEEWAY_SECS, TOKEN_ISSUER};
+pub use token::{
+    key_id, sign_token, Claims, TokenError, TokenKeys, DEFAULT_LEEWAY_SECS, TOKEN_ISSUER,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {

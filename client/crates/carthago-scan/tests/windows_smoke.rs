@@ -6,15 +6,18 @@
 
 use std::sync::{Arc, Mutex};
 
-use carthago_scan::{detect_dirs, jobs, phase1_jobs};
 use carthago_proto::v1::FindingCode;
+use carthago_scan::{detect_dirs, jobs, phase1_jobs};
 use carthago_sched::{drive, Finding};
 
 /// The jobs read process-wide state; keep the passes from overlapping so timings stay comparable.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 fn of(code: FindingCode, fs: &[Finding]) -> Vec<Finding> {
-    fs.iter().filter(|f| f.code == code as u32).copied().collect()
+    fs.iter()
+        .filter(|f| f.code == code as u32)
+        .copied()
+        .collect()
 }
 
 #[test]
@@ -33,5 +36,8 @@ fn clean_process_has_no_code_findings() {
     assert!(done);
     assert!(of(FindingCode::ApiHook, &hooks).is_empty(), "{hooks:?}");
     let (dbg, _) = drive(&mut jobs::DebuggerSignals::new(), 10);
-    assert!(dbg.is_empty() || std::env::var_os("CARTHAGO_EXPECT_DEBUGGER").is_some(), "{dbg:?}");
+    assert!(
+        dbg.is_empty() || std::env::var_os("CARTHAGO_EXPECT_DEBUGGER").is_some(),
+        "{dbg:?}"
+    );
 }

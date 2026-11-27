@@ -13,7 +13,9 @@ fn main() {
     extern "C" {
         fn game_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
     }
-    let args: Vec<CString> = std::env::args().filter_map(|a| CString::new(a).ok()).collect();
+    let args: Vec<CString> = std::env::args()
+        .filter_map(|a| CString::new(a).ok())
+        .collect();
     let mut argv: Vec<*mut c_char> = args.iter().map(|a| a.as_ptr() as *mut c_char).collect();
     argv.push(std::ptr::null_mut());
     std::process::exit(unsafe { game_main(args.len() as c_int, argv.as_mut_ptr()) });

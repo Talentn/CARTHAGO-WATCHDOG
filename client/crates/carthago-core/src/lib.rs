@@ -21,8 +21,8 @@ use carthago_proto::v1 as pb;
 use carthago_sched::{Activity, Scheduler};
 use tungstenite::Message as WsMessage;
 
-use device::DeviceIdentity;
 pub use ban::BanRefusal;
+use device::DeviceIdentity;
 pub use notice::Notice;
 
 pub use carthago_harden::Profile as MitigationProfile;
@@ -120,7 +120,10 @@ pub type NoticeFn = Box<dyn Fn(&Notice) + Send>;
 const NOTICE_QUEUE: usize = 8;
 
 enum Cmd {
-    Begin { player_id_hash: String, on_ready: Ready },
+    Begin {
+        player_id_hash: String,
+        on_ready: Ready,
+    },
 }
 
 struct Inner {
@@ -217,13 +220,22 @@ impl Runtime {
         });
         let (tx, rx) = channel();
         let i = inner.clone();
-        let thread = std::thread::Builder::new().name("carthago-sdk".into()).spawn(move || sdk_thread(i, rx))?;
-        Ok(Self { inner, cmd: Mutex::new(Some(tx)), thread: Mutex::new(Some(thread)) })
+        let thread = std::thread::Builder::new()
+            .name("carthago-sdk".into())
+            .spawn(move || sdk_thread(i, rx))?;
+        Ok(Self {
+            inner,
+            cmd: Mutex::new(Some(tx)),
+            thread: Mutex::new(Some(thread)),
+        })
     }
 
     pub fn begin_session(&self, player_id_hash: String, on_ready: ReadyFn) -> bool {
         match lock(&self.cmd).as_ref() {
-            Some(tx) => match tx.send(Cmd::Begin { player_id_hash, on_ready: Ready(Some(on_ready)) }) {
+            Some(tx) => match tx.send(Cmd::Begin {
+                player_id_hash,
+                on_ready: Ready(Some(on_ready)),
+            }) {
                 Ok(()) => true,
                 // Not accepted: the caller learns it from the return value, not the callback.
                 Err(e) => {
@@ -270,12 +282,16 @@ impl Runtime {
     /// Per scan job: passes completed, steps that went over their time, and whether the
     /// scheduler has stopped the job. For a companion's log.
     pub fn job_stats(&self) -> Vec<carthago_sched::JobStats> {
-        try_lock(&self.inner.sched).and_then(|g| g.as_ref().map(|s| s.stats().jobs)).unwrap_or_default()
+        try_lock(&self.inner.sched)
+            .and_then(|g| g.as_ref().map(|s| s.stats().jobs))
+            .unwrap_or_default()
     }
 
     pub fn status(&self) -> Status {
         let i = &self.inner;
-        let (cpu, slices) = try_lock(&i.sched).and_then(|g| g.as_ref().map(|s| s.stats())).map_or((0, 0), |s| (s.worker_cpu_ns, s.slices));
+        let (cpu, slices) = try_lock(&i.sched)
+            .and_then(|g| g.as_ref().map(|s| s.stats()))
+            .map_or((0, 0), |s| (s.worker_cpu_ns, s.slices));
         Status {
             state: i.state.load(Relaxed),
             trust_level: i.trust_level.load(Relaxed),
@@ -334,7 +350,9 @@ impl Runtime {
         // before the socket is cut underneath it.
         let deadline = Instant::now() + Duration::from_millis(300);
         while Instant::now() < deadline
-            && lock(&self.thread).as_ref().is_some_and(|t| t.thread().id() != std::thread::current().id() && !t.is_finished())
+            && lock(&self.thread)
+                .as_ref()
+                .is_some_and(|t| t.thread().id() != std::thread::current().id() && !t.is_finished())
         {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -375,7 +393,11 @@ fn sched_config() -> carthago_sched::Config {
     carthago_sched::Config {
         // Scheduler spike: 2 ms slices cost up to one slice of frame time on 1-2 core
         // machines; 0.5 ms slices cut that at the same CPU.
-        slice_target: if cores <= 2 { Duration::from_micros(500) } else { Duration::from_millis(2) },
+        slice_target: if cores <= 2 {
+            Duration::from_micros(500)
+        } else {
+            Duration::from_millis(2)
+        },
         // Room for a first heartbeat's module inventory; findings are ~90 bytes each.
         findings_capacity: 256,
         ..Default::default()
@@ -389,7 +411,13 @@ fn harden(inner: &Inner) {
     }
     let o = carthago_harden::apply(profile);
     if o.failed != 0 {
-        inner.log(LOG_WARN, &format!("mitigation profile {profile:?}: applied {:#x}, refused {:#x}", o.applied, o.failed));
+        inner.log(
+            LOG_WARN,
+            &format!(
+                "mitigation profile {profile:?}: applied {:#x}, refused {:#x}",
+                o.applied, o.failed
+            ),
+        );
     }
     lock(&inner.startup_findings).push(pb::Finding {
         job: "mitigations".into(),
@@ -432,7 +460,10 @@ fn sdk_thread(inner: Arc<Inner>, rx: Receiver<Cmd>) {
     let device = match DeviceIdentity::open(&inner.cfg.tenant_id, inner.cfg.allow_tpm) {
         Ok((d, why)) => {
             if let Some(why) = why {
-                inner.log(LOG_WARN, &format!("using software device key (lower trust level): {why}"));
+                inner.log(
+                    LOG_WARN,
+                    &format!("using software device key (lower trust level): {why}"),
+                );
             }
             Some(d)
         }
@@ -441,16 +472,32 @@ fn sdk_thread(inner: Arc<Inner>, rx: Receiver<Cmd>) {
             None
         }
     };
-    inner.log(LOG_INFO, &format!("SDK ready: scheduler {:.2} ms, device identity {} ms ({})", t_sched.as_secs_f64() * 1e3,
-        (t0.elapsed() - t_sched).as_millis(), device.as_ref().map_or("none", |d| if d.is_tpm() { "TPM" } else { "software" })));
+    inner.log(
+        LOG_INFO,
+        &format!(
+            "SDK ready: scheduler {:.2} ms, device identity {} ms ({})",
+            t_sched.as_secs_f64() * 1e3,
+            (t0.elapsed() - t_sched).as_millis(),
+            device
+                .as_ref()
+                .map_or("none", |d| if d.is_tpm() { "TPM" } else { "software" })
+        ),
+    );
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
-            Cmd::Begin { player_id_hash, mut on_ready } => match &device {
+            Cmd::Begin {
+                player_id_hash,
+                mut on_ready,
+            } => match &device {
                 Some(d) => {
                     // A panic in one session must not end the SDK thread: later sessions
                     // would then be refused for the rest of the process.
-                    if catch_unwind(AssertUnwindSafe(|| run_session(&inner, d, player_id_hash, &mut on_ready))).is_err() {
+                    if catch_unwind(AssertUnwindSafe(|| {
+                        run_session(&inner, d, player_id_hash, &mut on_ready)
+                    }))
+                    .is_err()
+                    {
                         inner.set_state(State::Failed);
                         inner.log(LOG_ERROR, "session ended by an internal error");
                     }
@@ -480,7 +527,11 @@ fn heartbeat(inner: &Inner) -> pb::Heartbeat {
     let t = carthago_scan::time::sample();
     let mut hb = pb::Heartbeat {
         activity: inner.activity.load(Relaxed) as u32,
-        time: Some(pb::TimeSample { qpc_ns: t.qpc_ns, tick_count_ms: t.tick_count_ms, interrupt_time_100ns: t.interrupt_time_100ns }),
+        time: Some(pb::TimeSample {
+            qpc_ns: t.qpc_ns,
+            tick_count_ms: t.tick_count_ms,
+            interrupt_time_100ns: t.interrupt_time_100ns,
+        }),
         ..Default::default()
     };
     hb.findings.append(&mut lock(&inner.startup_findings));
@@ -489,25 +540,26 @@ fn heartbeat(inner: &Inner) -> pb::Heartbeat {
     #[cfg(windows)]
     if inner.cfg.input_monitor {
         let c = carthago_scan::input::counters();
-        hb.input = Some(pb::InputStats { mouse_events: c.mouse_events, injected: c.injected, lower_il_injected: c.lower_il_injected, focused_ms: c.focused_ms });
+        hb.input = Some(pb::InputStats {
+            mouse_events: c.mouse_events,
+            injected: c.injected,
+            lower_il_injected: c.lower_il_injected,
+            focused_ms: c.focused_ms,
+        });
         input_cpu_ns = carthago_scan::input::thread_cpu_ns();
     }
     if let Some(s) = lock(&inner.sched).as_mut() {
         let room = HEARTBEAT_FINDINGS.saturating_sub(hb.findings.len());
         let mut taken = s.take_findings();
-        hb.findings.extend(
-            taken
-                .by_ref()
-                .take(room)
-                .map(|f| pb::Finding {
-                    job: f.job.into(),
-                    code: f.code,
-                    a: f.a,
-                    b: f.b,
-                    detail: f.detail.as_str().into(),
-                    file_sha256: f.file_sha256.map(Vec::from).unwrap_or_default(),
-                }),
-        );
+        hb.findings
+            .extend(taken.by_ref().take(room).map(|f| pb::Finding {
+                job: f.job.into(),
+                code: f.code,
+                a: f.a,
+                b: f.b,
+                detail: f.detail.as_str().into(),
+                file_sha256: f.file_sha256.map(Vec::from).unwrap_or_default(),
+            }));
         let rest: Vec<carthago_sched::Finding> = taken.collect();
         s.requeue_findings(rest);
         let st = s.stats();
@@ -524,7 +576,12 @@ fn heartbeat(inner: &Inner) -> pb::Heartbeat {
         hb.coverage = st
             .jobs
             .iter()
-            .map(|j| pb::JobCoverage { job: j.name.into(), runs_completed: j.runs_completed, overruns: j.overruns, quarantined: j.quarantined })
+            .map(|j| pb::JobCoverage {
+                job: j.name.into(),
+                runs_completed: j.runs_completed,
+                overruns: j.overruns,
+                quarantined: j.quarantined,
+            })
             .collect();
     }
     hb
@@ -539,7 +596,12 @@ fn notify_kick(inner: &Inner, reason: &str) {
     }
 }
 
-fn run_session(inner: &Inner, device: &DeviceIdentity, player_id_hash: String, on_ready: &mut Ready) {
+fn run_session(
+    inner: &Inner,
+    device: &DeviceIdentity,
+    player_id_hash: String,
+    on_ready: &mut Ready,
+) {
     inner.set_state(State::Connecting);
     let params = session::Params {
         gateway_url: inner.cfg.gateway_url.clone(),
@@ -559,7 +621,13 @@ fn run_session(inner: &Inner, device: &DeviceIdentity, player_id_hash: String, o
     let mut est = match session::handshake(&params, device, &log, &on_tcp) {
         Ok(e) => e,
         Err(session::SessionError::Banned(refusal)) => {
-            inner.log(LOG_ERROR, &format!("the gateway refused the session: banned (reference {})", refusal.reference));
+            inner.log(
+                LOG_ERROR,
+                &format!(
+                    "the gateway refused the session: banned (reference {})",
+                    refusal.reference
+                ),
+            );
             let msg = format!("banned (reference {})", refusal.reference);
             *lock(&inner.ban) = Some(refusal);
             inner.set_state(State::Banned);
@@ -575,7 +643,12 @@ fn run_session(inner: &Inner, device: &DeviceIdentity, player_id_hash: String, o
     };
     *lock(&inner.ban) = None;
     *lock(&inner.token) = est.session.session_token.clone();
-    *lock(&inner.session_id) = est.chan.session_id().iter().map(|b| format!("{b:02x}")).collect();
+    *lock(&inner.session_id) = est
+        .chan
+        .session_id()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     inner.trust_level.store(est.session.trust_level, Relaxed);
     inner.attest_flags.store(est.session.attest_flags, Relaxed);
     inner.set_state(State::Active);
@@ -586,10 +659,19 @@ fn run_session(inner: &Inner, device: &DeviceIdentity, player_id_hash: String, o
     for n in &est.session.notes {
         inner.log(LOG_INFO, &format!("gateway note: {n}"));
     }
-    on_ready.call(Ok(SessionReady { trust_level: est.session.trust_level, attest_flags: est.session.attest_flags, notes: est.session.notes.clone() }));
+    on_ready.call(Ok(SessionReady {
+        trust_level: est.session.trust_level,
+        attest_flags: est.session.attest_flags,
+        notes: est.session.notes.clone(),
+    }));
 
-    est.ws.get_ref().set_read_timeout(Some(Duration::from_millis(50))).ok();
-    let mut rng = (Instant::now().elapsed().as_nanos() as u64) ^ 0x9e37_79b9_7f4a_7c15 ^ std::process::id() as u64;
+    est.ws
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .ok();
+    let mut rng = (Instant::now().elapsed().as_nanos() as u64)
+        ^ 0x9e37_79b9_7f4a_7c15
+        ^ std::process::id() as u64;
     let mut next_hb = Instant::now() + jitter(est.heartbeat_interval, &mut rng);
     let mut suppressed_logged = false;
     loop {
@@ -630,12 +712,20 @@ fn run_session(inner: &Inner, device: &DeviceIdentity, player_id_hash: String, o
                     }
                     Some(pb::server_msg::Body::Kicked(k)) => {
                         inner.set_state(State::Kicked);
-                        inner.log(LOG_WARN, &format!("gateway ended the session: {}", k.reason));
+                        inner.log(
+                            LOG_WARN,
+                            &format!("gateway ended the session: {}", k.reason),
+                        );
                         notify_kick(inner, &k.reason);
                         return;
                     }
-                    Some(pb::server_msg::Body::EnforcementNotice(n)) => accept_notice(inner, &n, est.chan.session_id()),
-                    Some(pb::server_msg::Body::Error(e)) => inner.log(LOG_WARN, &format!("gateway error {}: {}", e.code, e.message)),
+                    Some(pb::server_msg::Body::EnforcementNotice(n)) => {
+                        accept_notice(inner, &n, est.chan.session_id())
+                    }
+                    Some(pb::server_msg::Body::Error(e)) => inner.log(
+                        LOG_WARN,
+                        &format!("gateway error {}: {}", e.code, e.message),
+                    ),
                     _ => {}
                 },
                 Err(e) => {
@@ -645,7 +735,13 @@ fn run_session(inner: &Inner, device: &DeviceIdentity, player_id_hash: String, o
                 }
             },
             Ok(WsMessage::Close(f)) => {
-                inner.log(LOG_WARN, &format!("gateway closed the connection: {}", f.map(|f| f.reason.to_string()).unwrap_or_default()));
+                inner.log(
+                    LOG_WARN,
+                    &format!(
+                        "gateway closed the connection: {}",
+                        f.map(|f| f.reason.to_string()).unwrap_or_default()
+                    ),
+                );
                 inner.set_state(State::Disconnected);
                 return;
             }
@@ -670,11 +766,22 @@ fn accept_notice(inner: &Inner, n: &pb::EnforcementNotice, session_id: &[u8]) {
     let notice = match Notice::verify_for_session(&inner.cfg.server_identity, n, session_id) {
         Ok(notice) => notice,
         Err(e) => {
-            inner.log(LOG_WARN, &format!("ignoring a notice from the gateway: {e}"));
+            inner.log(
+                LOG_WARN,
+                &format!("ignoring a notice from the gateway: {e}"),
+            );
             return;
         }
     };
-    inner.log(LOG_WARN, &format!("gateway notice {}: session flagged, category {} severity {}", notice.notice_id_hex(), notice.category_name(), notice.severity_name()));
+    inner.log(
+        LOG_WARN,
+        &format!(
+            "gateway notice {}: session flagged, category {} severity {}",
+            notice.notice_id_hex(),
+            notice.category_name(),
+            notice.severity_name()
+        ),
+    );
     {
         let mut q = lock(&inner.notices);
         if q.len() == NOTICE_QUEUE {
@@ -691,11 +798,22 @@ fn accept_notice(inner: &Inner, n: &pb::EnforcementNotice, session_id: &[u8]) {
 pub fn os_build() -> String {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
     let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (key, val) = (w(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), w("CurrentBuildNumber"));
+    let (key, val) = (
+        w(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+        w("CurrentBuildNumber"),
+    );
     let mut buf = [0u16; 32];
     let mut size = (buf.len() * 2) as u32;
     let rc = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), val.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size)
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
     };
     if rc != 0 {
         return String::new();
@@ -705,13 +823,23 @@ pub fn os_build() -> String {
 
 /// Windows build with its update revision, such as `26100.7705`, for a person to read.
 pub fn os_build_full() -> String {
-    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
+    };
     let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let (key, val) = (w(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), w("UBR"));
     let mut ubr = 0u32;
     let mut size = 4u32;
     let rc = unsafe {
-        RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), val.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut ubr as *mut u32).cast(), &mut size)
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut ubr as *mut u32).cast(),
+            &mut size,
+        )
     };
     match (os_build(), rc) {
         (b, _) if b.is_empty() => "unknown".into(),
@@ -726,7 +854,11 @@ pub fn driver_list_probe() -> (bool, String) {
     let nonce = carthago_crypto::driver_list_nonce(&[0x5a; 32]);
     let list = carthago_attest::driver_list(&nonce);
     let line = if list.supported() {
-        format!("DRIVER LIST: supported on this PC (Windows build {}). {}.", os_build_full(), capitalised(&list.describe()))
+        format!(
+            "DRIVER LIST: supported on this PC (Windows build {}). {}.",
+            os_build_full(),
+            capitalised(&list.describe())
+        )
     } else {
         format!("DRIVER LIST: not available on this PC (Windows build {}). {}. The session works without it.", os_build_full(), capitalised(&list.describe()))
     };
@@ -735,7 +867,8 @@ pub fn driver_list_probe() -> (bool, String) {
 
 fn capitalised(s: &str) -> String {
     let mut c = s.chars();
-    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
 #[cfg(test)]
@@ -746,7 +879,8 @@ mod tests {
     use std::sync::mpsc::RecvTimeoutError;
 
     fn runtime(gateway_url: String) -> Arc<Runtime> {
-        let key = hex::decode("290184ec194e65f6578796e87f8cd2c3beaa96857a0d883c19ee85b71781a548").unwrap();
+        let key = hex::decode("290184ec194e65f6578796e87f8cd2c3beaa96857a0d883c19ee85b71781a548")
+            .unwrap();
         Arc::new(
             Runtime::start(Config {
                 tenant_id: "demo".into(),
@@ -766,7 +900,11 @@ mod tests {
 
     /// Runs `f` on its own thread and fails the test if it has not returned in time (a
     /// deadlock would otherwise hang the whole test run).
-    fn within<T: Send + 'static>(limit: Duration, what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    fn within<T: Send + 'static>(
+        limit: Duration,
+        what: &str,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
         let (tx, rx) = channel();
         std::thread::spawn(move || tx.send(f()));
         match rx.recv_timeout(limit) {
@@ -790,22 +928,42 @@ mod tests {
         });
         let rt = runtime(format!("ws://127.0.0.1:{port}/v1/client"));
         let (ready_tx, ready) = channel();
-        assert!(rt.begin_session("player".into(), Box::new(move |r| ready_tx.send(r.map(|_| ())).unwrap())));
-        accepted.recv_timeout(Duration::from_secs(20)).expect("the client never connected");
+        assert!(rt.begin_session(
+            "player".into(),
+            Box::new(move |r| ready_tx.send(r.map(|_| ())).unwrap())
+        ));
+        accepted
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the client never connected");
         std::thread::sleep(Duration::from_millis(200));
 
         let t = Instant::now();
         let rt2 = rt.clone();
-        within(Duration::from_secs(10), "shutdown during a handshake", move || rt2.shutdown());
-        assert!(t.elapsed() < Duration::from_secs(5), "shutdown took {:?}", t.elapsed());
-        assert!(ready.recv_timeout(Duration::from_secs(1)).expect("on_ready was never called").is_err());
+        within(
+            Duration::from_secs(10),
+            "shutdown during a handshake",
+            move || rt2.shutdown(),
+        );
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "shutdown took {:?}",
+            t.elapsed()
+        );
+        assert!(ready
+            .recv_timeout(Duration::from_secs(1))
+            .expect("on_ready was never called")
+            .is_err());
         assert_eq!(rt.status().state, State::Failed as u32);
     }
 
     #[test]
     fn a_session_callback_may_shut_the_sdk_down() {
         // Nothing listens on this port: the handshake fails and on_ready runs on the SDK thread.
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let rt = runtime(format!("ws://127.0.0.1:{port}/v1/client"));
         let (done_tx, done) = channel();
         let rt2 = rt.clone();
@@ -817,9 +975,15 @@ mod tests {
                 done_tx.send(()).unwrap();
             }),
         ));
-        done.recv_timeout(Duration::from_secs(30)).expect("shutdown from the session callback did not return");
-        assert!(!rt.begin_session("player".into(), Box::new(|_| {})), "a session was accepted after shutdown");
-        within(Duration::from_secs(10), "second shutdown", move || rt.shutdown());
+        done.recv_timeout(Duration::from_secs(30))
+            .expect("shutdown from the session callback did not return");
+        assert!(
+            !rt.begin_session("player".into(), Box::new(|_| {})),
+            "a session was accepted after shutdown"
+        );
+        within(Duration::from_secs(10), "second shutdown", move || {
+            rt.shutdown()
+        });
     }
 
     #[test]
@@ -832,22 +996,35 @@ mod tests {
             tx.send(reason.to_owned()).unwrap();
         })));
         let rt2 = rt.clone();
-        within(Duration::from_secs(10), "kick callback that clears itself", move || notify_kick(&rt2.inner, "integrity"));
+        within(
+            Duration::from_secs(10),
+            "kick callback that clears itself",
+            move || notify_kick(&rt2.inner, "integrity"),
+        );
         assert_eq!(rx.try_recv().unwrap(), "integrity");
         notify_kick(&rt.inner, "again");
-        assert!(rx.try_recv().is_err(), "the cleared callback was called again");
+        assert!(
+            rx.try_recv().is_err(),
+            "the cleared callback was called again"
+        );
         rt.shutdown();
     }
 
     #[test]
     fn a_dropped_session_request_reports_an_error() {
         let (tx, rx) = channel();
-        drop(Ready(Some(Box::new(move |r| tx.send(r.map(|_| ())).unwrap()))));
+        drop(Ready(Some(Box::new(move |r| {
+            tx.send(r.map(|_| ())).unwrap()
+        }))));
         assert!(rx.try_recv().unwrap().is_err());
 
         let (tx, rx) = channel();
         let mut r = Ready(Some(Box::new(move |r| tx.send(r.map(|_| ())).unwrap())));
-        r.call(Ok(SessionReady { trust_level: 1, attest_flags: 0, notes: Vec::new() }));
+        r.call(Ok(SessionReady {
+            trust_level: 1,
+            attest_flags: 0,
+            notes: Vec::new(),
+        }));
         drop(r);
         assert!(rx.try_recv().unwrap().is_ok());
         assert!(rx.try_recv().is_err(), "the callback ran twice");

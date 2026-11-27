@@ -52,7 +52,11 @@ impl Settle {
     /// times that at the latest.
     pub fn after(secs: u32) -> Self {
         let secs = secs.clamp(2, 600) as u64;
-        Self { min: Duration::from_secs(secs), quiet: Duration::from_secs((secs / 4).clamp(1, 5)), max: Duration::from_secs(secs * 4) }
+        Self {
+            min: Duration::from_secs(secs),
+            quiet: Duration::from_secs((secs / 4).clamp(1, 5)),
+            max: Duration::from_secs(secs * 4),
+        }
     }
 }
 
@@ -74,7 +78,13 @@ pub struct Baseline {
 
 impl Baseline {
     pub fn new(settle: Settle, now: Instant) -> Self {
-        Self { settle, started: now, engine_seen: None, last_new: now, settled: None }
+        Self {
+            settle,
+            started: now,
+            engine_seen: None,
+            last_new: now,
+            settled: None,
+        }
     }
 
     /// One pass over the game's modules ended at `now`. Returns true on the pass that
@@ -89,7 +99,10 @@ impl Baseline {
         if engine_loaded && self.engine_seen.is_none() {
             self.engine_seen = Some(now);
         }
-        let ready = self.engine_seen.is_some_and(|t| now.duration_since(t) >= self.settle.min) && now.duration_since(self.last_new) >= self.settle.quiet;
+        let ready = self
+            .engine_seen
+            .is_some_and(|t| now.duration_since(t) >= self.settle.min)
+            && now.duration_since(self.last_new) >= self.settle.quiet;
         if ready || now.duration_since(self.started) >= self.settle.max {
             self.settled = Some(now);
             return true;
@@ -114,11 +127,14 @@ impl Baseline {
 
     /// Seconds from the start of the game to the picture.
     pub fn settled_after(&self) -> Option<u32> {
-        self.settled.map(|t| t.duration_since(self.started).as_secs() as u32)
+        self.settled
+            .map(|t| t.duration_since(self.started).as_secs() as u32)
     }
 
     pub fn secs_since_start(&self, now: Instant) -> u32 {
-        now.duration_since(self.started).as_secs().min(u32::MAX as u64) as u32
+        now.duration_since(self.started)
+            .as_secs()
+            .min(u32::MAX as u64) as u32
     }
 }
 
@@ -154,13 +170,20 @@ const LATE_KINDS: [&str; 2] = ["mapped", "holder"];
 impl StartProfile {
     /// For a companion that keeps no record.
     pub fn none() -> Self {
-        Self { absent: true, ..Self::default() }
+        Self {
+            absent: true,
+            ..Self::default()
+        }
     }
 
     /// `text` is the file's content, `None` when there is no file yet.
     pub fn load(text: Option<&str>) -> Self {
         let Some(text) = text.filter(|t| t.lines().next().map(str::trim) == Some(HEADER)) else {
-            return Self { learning: true, dirty: true, ..Self::default() };
+            return Self {
+                learning: true,
+                dirty: true,
+                ..Self::default()
+            };
         };
         let mut p = Self::default();
         for line in text.lines().skip(1) {
@@ -179,7 +202,11 @@ impl StartProfile {
                 _ => {}
             }
         }
-        p.open = LATE_KINDS.iter().filter(|k| !p.whole.contains(**k)).map(|k| (*k).to_owned()).collect();
+        p.open = LATE_KINDS
+            .iter()
+            .filter(|k| !p.whole.contains(**k))
+            .map(|k| (*k).to_owned())
+            .collect();
         p
     }
 
@@ -194,7 +221,12 @@ impl StartProfile {
         if self.absent {
             return true;
         }
-        if self.learning || key.split(':').next().is_some_and(|kind| self.open.contains(kind)) {
+        if self.learning
+            || key
+                .split(':')
+                .next()
+                .is_some_and(|kind| self.open.contains(kind))
+        {
             self.dirty |= self.start.insert(key);
             return true;
         }
@@ -213,7 +245,11 @@ impl StartProfile {
         if self.absent {
             return Vec::new();
         }
-        LATE_KINDS.iter().filter(|k| !self.whole.contains(**k)).copied().collect()
+        LATE_KINDS
+            .iter()
+            .filter(|k| !self.whole.contains(**k))
+            .copied()
+            .collect()
     }
 
     /// A game file was seen loaded. A path that is new is recorded; during the first
@@ -268,14 +304,21 @@ impl StartProfile {
 }
 
 fn clean(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_lowercase()
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_lowercase()
 }
 
 /// Libraries of the Windows system directory are found there and nowhere else. For a 32-bit
 /// game on 64-bit Windows that directory is SysWOW64.
 pub fn system_copy(windows_dir: &str, wow64: bool, base_name: &str) -> String {
     let dir = windows_dir.trim_end_matches(['\\', '/']);
-    format!("{dir}\\{}\\{base_name}", if wow64 { "SysWOW64" } else { "System32" })
+    format!(
+        "{dir}\\{}\\{base_name}",
+        if wow64 { "SysWOW64" } else { "System32" }
+    )
 }
 
 /// The file behind a module that a game's loader lists under the Windows directory. The
@@ -287,7 +330,9 @@ pub fn loaded_system_file(path: &str, wow64: bool, base: usize) -> String {
     const SYSTEM32: &str = "\\system32\\";
     let lower = path.to_ascii_lowercase().replace('/', "\\");
     match lower.find(SYSTEM32) {
-        Some(i) if wow64 && (base as u64) <= u32::MAX as u64 => format!("{}\\SysWOW64\\{}", &path[..i], &path[i + SYSTEM32.len()..]),
+        Some(i) if wow64 && (base as u64) <= u32::MAX as u64 => {
+            format!("{}\\SysWOW64\\{}", &path[..i], &path[i + SYSTEM32.len()..])
+        }
         _ => path.to_owned(),
     }
 }
@@ -296,17 +341,30 @@ pub fn loaded_system_file(path: &str, wow64: bool, base: usize) -> String {
 /// `addr`; `read_u32` reads a pointer for `jmp dword ptr [abs32]`.
 pub fn jump32(code: &[u8], addr: u32, read_u32: impl Fn(u32) -> Option<u32>) -> crate::hook::Patch {
     use crate::hook::Patch;
-    let u32_at = |i: usize| code.get(i..i + 4).map(|s| u32::from_le_bytes(s.try_into().unwrap()));
+    let u32_at = |i: usize| {
+        code.get(i..i + 4)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()))
+    };
     match (code.first().copied(), code.get(1).copied()) {
         // jmp rel32, call rel32
-        (Some(0xE9 | 0xE8), _) => u32_at(1).map_or(Patch::Unknown, |r| Patch::Jump(addr.wrapping_add(5).wrapping_add(r) as u64)),
-        (Some(0xEB), Some(r)) => Patch::Jump(addr.wrapping_add(2).wrapping_add(r as i8 as i32 as u32) as u64),
+        (Some(0xE9 | 0xE8), _) => u32_at(1).map_or(Patch::Unknown, |r| {
+            Patch::Jump(addr.wrapping_add(5).wrapping_add(r) as u64)
+        }),
+        (Some(0xEB), Some(r)) => {
+            Patch::Jump(addr.wrapping_add(2).wrapping_add(r as i8 as i32 as u32) as u64)
+        }
         // jmp dword ptr [abs32]
-        (Some(0xFF), Some(0x25)) => u32_at(2).and_then(&read_u32).map_or(Patch::Unknown, |t| Patch::Jump(t as u64)),
+        (Some(0xFF), Some(0x25)) => u32_at(2)
+            .and_then(&read_u32)
+            .map_or(Patch::Unknown, |t| Patch::Jump(t as u64)),
         // push imm32; ret
-        (Some(0x68), _) if code.get(5) == Some(&0xC3) => u32_at(1).map_or(Patch::Unknown, |t| Patch::Jump(t as u64)),
+        (Some(0x68), _) if code.get(5) == Some(&0xC3) => {
+            u32_at(1).map_or(Patch::Unknown, |t| Patch::Jump(t as u64))
+        }
         // mov eax, imm32; jmp eax
-        (Some(0xB8), _) if code.get(5..7) == Some(&[0xFF, 0xE0]) => u32_at(1).map_or(Patch::Unknown, |t| Patch::Jump(t as u64)),
+        (Some(0xB8), _) if code.get(5..7) == Some(&[0xFF, 0xE0]) => {
+            u32_at(1).map_or(Patch::Unknown, |t| Patch::Jump(t as u64))
+        }
         (Some(0xCC), _) => Patch::Breakpoint,
         _ => Patch::Unknown,
     }
@@ -374,7 +432,10 @@ mod tests {
         assert!(!b.pass(t0 + secs(5), true, false), "no engine yet");
         assert!(!b.pass(t0 + secs(10), true, true), "engine first seen now");
         assert!(!b.pass(t0 + secs(25), false, true), "15 s after the engine");
-        assert!(!b.pass(t0 + secs(30), true, true), "20 s after the engine, but a module just arrived");
+        assert!(
+            !b.pass(t0 + secs(30), true, true),
+            "20 s after the engine, but a module just arrived"
+        );
         assert!(!b.pass(t0 + secs(33), false, true), "3 s of quiet is not 5");
         assert!(b.pass(t0 + secs(35), false, true));
         assert!(b.settled() && b.settled_after() == Some(35));
@@ -393,27 +454,58 @@ mod tests {
     fn first_start_is_learned_and_later_starts_are_compared() {
         let mut first = StartProfile::load(None);
         assert!(first.learning());
-        assert!(first.known_at_start("shadow:opengl32.dll:ab12"), "whatever the first start shows is the build");
-        assert_eq!(first.file(r"cstrike\cl_dlls\client.dll", "11"), FileState::Same);
+        assert!(
+            first.known_at_start("shadow:opengl32.dll:ab12"),
+            "whatever the first start shows is the build"
+        );
+        assert_eq!(
+            first.file(r"cstrike\cl_dlls\client.dll", "11"),
+            FileState::Same
+        );
         let text = first.save().expect("something to write");
         assert!(first.save().is_none(), "written once");
 
         let mut later = StartProfile::load(Some(&text));
         assert!(!later.learning());
         assert!(later.known_at_start("SHADOW:opengl32.dll:ab12"));
-        assert!(!later.known_at_start("shadow:opengl32.dll:ffff"), "another file under the same name is new");
+        assert!(
+            !later.known_at_start("shadow:opengl32.dll:ffff"),
+            "another file under the same name is new"
+        );
         assert!(!later.known_at_start("module:other:hook.dll:77"));
-        assert!(later.save().is_none(), "start entries are never added after the first start");
+        assert!(
+            later.save().is_none(),
+            "start entries are never added after the first start"
+        );
 
-        assert_eq!(later.file(r"cstrike\cl_dlls\client.dll", "11"), FileState::Same);
-        assert_eq!(later.file(r"CSTRIKE\cl_dlls\client.dll", "22"), FileState::Changed, "the file was replaced");
-        assert_eq!(later.file(r"cstrike\dlls\mp.dll", "33"), FileState::New, "a path no earlier run loaded");
-        assert_eq!(later.file(r"cstrike\dlls\mp.dll", "33"), FileState::Same, "new once");
+        assert_eq!(
+            later.file(r"cstrike\cl_dlls\client.dll", "11"),
+            FileState::Same
+        );
+        assert_eq!(
+            later.file(r"CSTRIKE\cl_dlls\client.dll", "22"),
+            FileState::Changed,
+            "the file was replaced"
+        );
+        assert_eq!(
+            later.file(r"cstrike\dlls\mp.dll", "33"),
+            FileState::New,
+            "a path no earlier run loaded"
+        );
+        assert_eq!(
+            later.file(r"cstrike\dlls\mp.dll", "33"),
+            FileState::Same,
+            "new once"
+        );
         let text = later.save().expect("the new path is written");
         let mut third = StartProfile::load(Some(&text));
         assert_eq!(third.file(r"cstrike\dlls\mp.dll", "34"), FileState::Changed);
         assert_eq!(third.file(r"cstrike\dlls\mp.dll", "33"), FileState::Same);
-        assert_eq!(third.file(r"cstrike\cl_dlls\client.dll", "22"), FileState::Changed, "the first content stays the reference");
+        assert_eq!(
+            third.file(r"cstrike\cl_dlls\client.dll", "22"),
+            FileState::Changed,
+            "the first content stays the reference"
+        );
         assert_eq!((third.start_entries(), third.file_entries()), (1, 2));
     }
 
@@ -426,8 +518,14 @@ mod tests {
         // The game was closed before its memory and the other programs had been looked at.
         let mut second = StartProfile::load(Some(&text));
         assert!(!second.learning());
-        assert!(!second.known_at_start("module:other:hook.dll:2"), "modules were recorded");
-        assert!(second.known_at_start("mapped:aa"), "mapped images were not, so this run records them");
+        assert!(
+            !second.known_at_start("module:other:hook.dll:2"),
+            "modules were recorded"
+        );
+        assert!(
+            second.known_at_start("mapped:aa"),
+            "mapped images were not, so this run records them"
+        );
         assert!(second.known_at_start("holder:launcher.exe:3"));
         second.whole("mapped");
         assert!(second.known_at_start("mapped:bb"), "the whole run counts");
@@ -437,8 +535,14 @@ mod tests {
 
         let mut third = StartProfile::load(Some(&text));
         assert!(third.known_at_start("mapped:aa") && third.known_at_start("mapped:bb"));
-        assert!(!third.known_at_start("mapped:cc"), "recorded now, so another one is new");
-        assert!(third.known_at_start("holder:other.exe:4"), "other programs still were not looked at");
+        assert!(
+            !third.known_at_start("mapped:cc"),
+            "recorded now, so another one is new"
+        );
+        assert!(
+            third.known_at_start("holder:other.exe:4"),
+            "other programs still were not looked at"
+        );
     }
 
     #[test]
@@ -457,13 +561,31 @@ mod tests {
 
     #[test]
     fn system_copies() {
-        assert_eq!(system_copy(r"C:\Windows\", true, "opengl32.dll"), r"C:\Windows\SysWOW64\opengl32.dll");
-        assert_eq!(system_copy(r"C:\Windows", false, "opengl32.dll"), r"C:\Windows\System32\opengl32.dll");
+        assert_eq!(
+            system_copy(r"C:\Windows\", true, "opengl32.dll"),
+            r"C:\Windows\SysWOW64\opengl32.dll"
+        );
+        assert_eq!(
+            system_copy(r"C:\Windows", false, "opengl32.dll"),
+            r"C:\Windows\System32\opengl32.dll"
+        );
         // The file a 32-bit game really loaded, for hashing.
-        assert_eq!(loaded_system_file(r"C:\Windows\SYSTEM32\version.dll", true, 0x7400_0000), r"C:\Windows\SysWOW64\version.dll");
-        assert_eq!(loaded_system_file(r"C:\Windows\SysWOW64\version.dll", true, 0x7400_0000), r"C:\Windows\SysWOW64\version.dll");
-        assert_eq!(loaded_system_file(r"C:\Windows\SYSTEM32\ntdll.dll", true, 0x7ffb_1234_0000), r"C:\Windows\SYSTEM32\ntdll.dll");
-        assert_eq!(loaded_system_file(r"C:\Windows\System32\version.dll", false, 0x7400_0000), r"C:\Windows\System32\version.dll");
+        assert_eq!(
+            loaded_system_file(r"C:\Windows\SYSTEM32\version.dll", true, 0x7400_0000),
+            r"C:\Windows\SysWOW64\version.dll"
+        );
+        assert_eq!(
+            loaded_system_file(r"C:\Windows\SysWOW64\version.dll", true, 0x7400_0000),
+            r"C:\Windows\SysWOW64\version.dll"
+        );
+        assert_eq!(
+            loaded_system_file(r"C:\Windows\SYSTEM32\ntdll.dll", true, 0x7ffb_1234_0000),
+            r"C:\Windows\SYSTEM32\ntdll.dll"
+        );
+        assert_eq!(
+            loaded_system_file(r"C:\Windows\System32\version.dll", false, 0x7400_0000),
+            r"C:\Windows\System32\version.dll"
+        );
     }
 
     #[test]
@@ -473,22 +595,53 @@ mod tests {
         assert!(diff_runs(&now, &was).is_empty());
         now[10..15].copy_from_slice(&[0xE9, 1, 2, 0x90, 4]);
         now[100] = 0xCC;
-        assert_eq!(diff_runs(&now, &was), vec![(10, 15), (100, 101)], "an equal byte inside a patch does not split it");
-        assert_eq!(diff_runs(&was, &now), vec![(10, 15), (100, 101)], "undoing a change shows the same stretches");
-        let all: Vec<u8> = (0..200).map(|i| if i % 20 == 0 { 0 } else { 0x90 }).collect();
+        assert_eq!(
+            diff_runs(&now, &was),
+            vec![(10, 15), (100, 101)],
+            "an equal byte inside a patch does not split it"
+        );
+        assert_eq!(
+            diff_runs(&was, &now),
+            vec![(10, 15), (100, 101)],
+            "undoing a change shows the same stretches"
+        );
+        let all: Vec<u8> = (0..200)
+            .map(|i| if i % 20 == 0 { 0 } else { 0x90 })
+            .collect();
         assert_eq!(diff_runs(&all, &was).len(), 8, "bounded");
     }
 
     #[test]
     fn decodes_32_bit_jumps() {
         let none = |_| None;
-        assert_eq!(jump32(&[0xE9, 0xFB, 0xFF, 0xFF, 0xFF], 0x1000, none), Patch::Jump(0x1000));
-        assert_eq!(jump32(&[0xE9, 0x00, 0x00, 0x00, 0x80], 0x9000_0000, none), Patch::Jump(0x1000_0005), "wraps at 4 GB");
+        assert_eq!(
+            jump32(&[0xE9, 0xFB, 0xFF, 0xFF, 0xFF], 0x1000, none),
+            Patch::Jump(0x1000)
+        );
+        assert_eq!(
+            jump32(&[0xE9, 0x00, 0x00, 0x00, 0x80], 0x9000_0000, none),
+            Patch::Jump(0x1000_0005),
+            "wraps at 4 GB"
+        );
         assert_eq!(jump32(&[0xEB, 0xFE], 0x1000, none), Patch::Jump(0x1000));
-        assert_eq!(jump32(&[0x68, 0x78, 0x56, 0x34, 0x12, 0xC3], 0x1000, none), Patch::Jump(0x1234_5678));
-        assert_eq!(jump32(&[0xB8, 0x78, 0x56, 0x34, 0x12, 0xFF, 0xE0], 0x1000, none), Patch::Jump(0x1234_5678));
-        assert_eq!(jump32(&[0xFF, 0x25, 0x00, 0x20, 0x00, 0x00], 0x1000, |a| (a == 0x2000).then_some(0x7000_0000)), Patch::Jump(0x7000_0000));
-        assert_eq!(jump32(&[0xFF, 0x25, 0x00, 0x20, 0x00, 0x00], 0x1000, none), Patch::Unknown);
+        assert_eq!(
+            jump32(&[0x68, 0x78, 0x56, 0x34, 0x12, 0xC3], 0x1000, none),
+            Patch::Jump(0x1234_5678)
+        );
+        assert_eq!(
+            jump32(&[0xB8, 0x78, 0x56, 0x34, 0x12, 0xFF, 0xE0], 0x1000, none),
+            Patch::Jump(0x1234_5678)
+        );
+        assert_eq!(
+            jump32(&[0xFF, 0x25, 0x00, 0x20, 0x00, 0x00], 0x1000, |a| (a
+                == 0x2000)
+                .then_some(0x7000_0000)),
+            Patch::Jump(0x7000_0000)
+        );
+        assert_eq!(
+            jump32(&[0xFF, 0x25, 0x00, 0x20, 0x00, 0x00], 0x1000, none),
+            Patch::Unknown
+        );
         assert_eq!(jump32(&[0xCC], 0x1000, none), Patch::Breakpoint);
         assert_eq!(jump32(&[0x90, 0x90], 0x1000, none), Patch::Unknown);
     }

@@ -128,7 +128,17 @@ fn gunshot_radius(weapon: &str) -> f32 {
 }
 
 fn hash_part(name: &str) -> String {
-    let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).take(40).collect();
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
     if s.is_empty() {
         "unnamed".into()
     } else {
@@ -137,7 +147,11 @@ fn hash_part(name: &str) -> String {
 }
 
 fn in_view(obs: &Sample, target: &Sample) -> bool {
-    let d = [target.eye[0] - obs.eye[0], target.eye[1] - obs.eye[1], target.eye[2] - obs.eye[2]];
+    let d = [
+        target.eye[0] - obs.eye[0],
+        target.eye[1] - obs.eye[1],
+        target.eye[2] - obs.eye[2],
+    ];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     if len < 1.0 {
         return true;
@@ -186,7 +200,11 @@ impl Bridge {
         if self.map_dirs.is_empty() {
             return;
         }
-        let loaded = bsp::find(&self.map_dirs, &self.map).and_then(|(path, bytes)| bsp::World::parse(&bytes).map(|w| (path, w)).map_err(|e| format!("{}: {e}", self.map)));
+        let loaded = bsp::find(&self.map_dirs, &self.map).and_then(|(path, bytes)| {
+            bsp::World::parse(&bytes)
+                .map(|w| (path, w))
+                .map_err(|e| format!("{}: {e}", self.map))
+        });
         match loaded {
             Ok((path, world)) => {
                 let id = bsp::safe_name(&self.map).unwrap_or_default();
@@ -205,7 +223,9 @@ impl Bridge {
                 }
                 self.world = Some(world);
             }
-            Err(e) => self.notes.push(format!("MAP not sent: {e}. Information-leak scoring is off for this match")),
+            Err(e) => self.notes.push(format!(
+                "MAP not sent: {e}. Information-leak scoring is off for this match"
+            )),
         }
     }
 
@@ -216,7 +236,11 @@ impl Bridge {
             self.notes.push(format!(
                 "MAP check for {}: {bad} of {n} player positions were inside walls ({pct:.2} %){}",
                 self.map,
-                if pct > 2.0 { ": the map file does not match the map being played" } else { "" }
+                if pct > 2.0 {
+                    ": the map file does not match the map being played"
+                } else {
+                    ""
+                }
             ));
         }
         self.stats.eyes = 0;
@@ -237,7 +261,17 @@ impl Bridge {
 
     /// Slots as (slot, name, bot, local), for the status line.
     pub fn roster(&self) -> Vec<(u32, String, bool, bool)> {
-        self.slots.iter().map(|(s, p)| (*s, p.name.clone(), p.flags & FLAG_BOT != 0, p.flags & FLAG_LOCAL != 0)).collect()
+        self.slots
+            .iter()
+            .map(|(s, p)| {
+                (
+                    *s,
+                    p.name.clone(),
+                    p.flags & FLAG_BOT != 0,
+                    p.flags & FLAG_LOCAL != 0,
+                )
+            })
+            .collect()
     }
 
     /// The slots that are tied to the companion's session right now: a session is known, a
@@ -246,7 +280,11 @@ impl Bridge {
         if self.binding.is_none() || self.rec.is_none() {
             return Vec::new();
         }
-        self.slots.iter().filter(|(_, p)| p.flags & (FLAG_BOT | FLAG_HLTV) == 0 && p.flags & FLAG_LOCAL != 0).map(|(s, p)| (*s, p.name.clone())).collect()
+        self.slots
+            .iter()
+            .filter(|(_, p)| p.flags & (FLAG_BOT | FLAG_HLTV) == 0 && p.flags & FLAG_LOCAL != 0)
+            .map(|(s, p)| (*s, p.name.clone()))
+            .collect()
     }
 
     /// Sets or clears the companion's session. The local human's slot is declared with it
@@ -262,7 +300,9 @@ impl Bridge {
     }
 
     fn declare(&mut self, slot: u32) {
-        let (Some(rec), Some(p)) = (self.rec.as_mut(), self.slots.get(&slot)) else { return };
+        let (Some(rec), Some(p)) = (self.rec.as_mut(), self.slots.get(&slot)) else {
+            return;
+        };
         if p.flags & FLAG_HLTV != 0 {
             return;
         }
@@ -279,7 +319,11 @@ impl Bridge {
     }
 
     fn fresh(&self, slot: u32) -> Option<&Sample> {
-        self.slots.get(&slot)?.last.as_ref().filter(|s| s.tick + 2 >= self.tick)
+        self.slots
+            .get(&slot)?
+            .last
+            .as_ref()
+            .filter(|s| s.tick + 2 >= self.tick)
     }
 
     /// Closes a tick: who sees whom, and who makes footstep noise.
@@ -310,11 +354,20 @@ impl Bridge {
         let Some(rec) = self.rec.as_mut() else { return };
         let step_gap = (self.rate * 2 / 5).max(1);
         for (&slot, p) in self.slots.iter_mut() {
-            let Some(s) = p.last.as_ref().filter(|s| s.tick == tick) else { continue };
+            let Some(s) = p.last.as_ref().filter(|s| s.tick == tick) else {
+                continue;
+            };
             let speed = (s.vel[0] * s.vel[0] + s.vel[1] * s.vel[1] + s.vel[2] * s.vel[2]).sqrt();
-            if s.flags & 1 != 0 && s.flags & 2 == 0 && speed > FOOTSTEP_SPEED && tick >= p.next_step {
+            if s.flags & 1 != 0 && s.flags & 2 == 0 && speed > FOOTSTEP_SPEED && tick >= p.next_step
+            {
                 p.next_step = tick + step_gap;
-                rec.sound(tick, Some(slot), pb::SoundKind::Footstep, s.eye.map(|v| v * UNIT_M), NORMAL_SOUND_RADIUS * UNIT_M);
+                rec.sound(
+                    tick,
+                    Some(slot),
+                    pb::SoundKind::Footstep,
+                    s.eye.map(|v| v * UNIT_M),
+                    NORMAL_SOUND_RADIUS * UNIT_M,
+                );
             }
         }
     }
@@ -326,8 +379,16 @@ impl Bridge {
         let alive = |p: &Slot| p.last.as_ref().is_some_and(|s| s.tick + self.rate >= tick);
         let mut info = Vec::new();
         for team in [1u32, 2] {
-            let Some((&watcher, _)) = self.slots.iter().find(|(_, p)| p.team == team && p.flags & (FLAG_BOT | FLAG_HLTV) == 0 && !alive(p)) else { continue };
-            for (&slot, p) in self.slots.iter().filter(|(_, p)| matches!(p.team, 1 | 2) && p.team != team && alive(p)) {
+            let Some((&watcher, _)) = self.slots.iter().find(|(_, p)| {
+                p.team == team && p.flags & (FLAG_BOT | FLAG_HLTV) == 0 && !alive(p)
+            }) else {
+                continue;
+            };
+            for (&slot, p) in self
+                .slots
+                .iter()
+                .filter(|(_, p)| matches!(p.team, 1 | 2) && p.team != team && alive(p))
+            {
                 let eye = p.last.as_ref().expect("alive").eye;
                 info.push(pb::TeamInfo {
                     tick,
@@ -470,7 +531,9 @@ impl Bridge {
             }
             "T" => {
                 let s = slot(1)?;
-                let v: Vec<f32> = (2..=10).map(|i| num(i).map(|n| n as f32)).collect::<Option<_>>()?;
+                let v: Vec<f32> = (2..=10)
+                    .map(|i| num(i).map(|n| n as f32))
+                    .collect::<Option<_>>()?;
                 let sample = Sample {
                     tick: self.tick,
                     yaw: (v[0] / 100.0).rem_euclid(360.0),
@@ -485,7 +548,12 @@ impl Bridge {
                 }
                 let rec = self.rec.as_mut()?;
                 rec.aim(s, self.tick, sample.yaw, sample.pitch_up);
-                rec.motion(s, self.tick, sample.eye.map(|c| c * UNIT_M), sample.vel.map(|c| c * UNIT_M));
+                rec.motion(
+                    s,
+                    self.tick,
+                    sample.eye.map(|c| c * UNIT_M),
+                    sample.vel.map(|c| c * UNIT_M),
+                );
                 self.slots.entry(s).or_default().last = Some(sample);
                 self.stats.samples += 1;
             }
@@ -510,7 +578,11 @@ impl Bridge {
                 let hit = (1..=64).contains(&target);
                 let tick = self.tick;
                 let at = self.fresh(s).map(|p| p.eye);
-                let victim = if hit { self.fresh(target as u32).map(|p| p.eye) } else { None };
+                let victim = if hit {
+                    self.fresh(target as u32).map(|p| p.eye)
+                } else {
+                    None
+                };
                 let rec = self.rec.as_mut()?;
                 rec.shot(pb::ShotEvent {
                     slot: s,
@@ -523,11 +595,23 @@ impl Bridge {
                     distance_m: if hit { dist * UNIT_M } else { 0.0 },
                 });
                 if let Some(eye) = at {
-                    rec.sound(tick, Some(s), pb::SoundKind::Gunshot, eye.map(|c| c * UNIT_M), gunshot_radius(weapon) * UNIT_M);
+                    rec.sound(
+                        tick,
+                        Some(s),
+                        pb::SoundKind::Gunshot,
+                        eye.map(|c| c * UNIT_M),
+                        gunshot_radius(weapon) * UNIT_M,
+                    );
                 }
                 // A player who is hit cries out where they stand.
                 if let Some(eye) = victim {
-                    rec.sound(tick, Some(target as u32), pb::SoundKind::Voice, eye.map(|c| c * UNIT_M), NORMAL_SOUND_RADIUS * UNIT_M);
+                    rec.sound(
+                        tick,
+                        Some(target as u32),
+                        pb::SoundKind::Voice,
+                        eye.map(|c| c * UNIT_M),
+                        NORMAL_SOUND_RADIUS * UNIT_M,
+                    );
                 }
                 self.stats.shots += 1;
                 self.stats.hits += hit as u64;
@@ -587,8 +671,17 @@ pub fn synth(seconds: u32, rate: u32, match_id: &str, local_is_machine: bool) ->
         (rng >> 11) as f64 / (1u64 << 53) as f64
     };
     // slot, flags, team, name
-    let (first, second) = if local_is_machine { ((FLAG_BOT, "[BOT] Slow"), (FLAG_LOCAL, "Founder")) } else { ((FLAG_LOCAL, "Founder"), (FLAG_BOT, "[BOT] Snap")) };
-    let roster = [(1u32, first.0, 1u32, first.1), (2, second.0, 2, second.1), (3, FLAG_BOT, 2, "[BOT] Calm"), (4, FLAG_BOT, 1, "[BOT] Mate")];
+    let (first, second) = if local_is_machine {
+        ((FLAG_BOT, "[BOT] Slow"), (FLAG_LOCAL, "Founder"))
+    } else {
+        ((FLAG_LOCAL, "Founder"), (FLAG_BOT, "[BOT] Snap"))
+    };
+    let roster = [
+        (1u32, first.0, 1u32, first.1),
+        (2, second.0, 2, second.1),
+        (3, FLAG_BOT, 2, "[BOT] Calm"),
+        (4, FLAG_BOT, 1, "[BOT] Mate"),
+    ];
     // The ordinary bots start out facing the opponent they will fight.
     let mut yaw = [10.0f64, 200.0, 265.0, 76.0];
     let mut pos = [[0.0f64, 0.0], [900.0, 0.0], [0.0, 900.0], [-200.0, 100.0]];
@@ -600,7 +693,10 @@ pub fn synth(seconds: u32, rate: u32, match_id: &str, local_is_machine: bool) ->
     let mut visible = [false; 3];
     // An ordinary bot's fight: (index of the bot, index and slot of its opponent, entry of
     // `sight`, weapon), and the tick of the cycle at which it fires first this time.
-    let duels = [(2usize, 0usize, 1u32, 2usize, "m4a1"), (3, 2, 3, 1, "famas")];
+    let duels = [
+        (2usize, 0usize, 1u32, 2usize, "m4a1"),
+        (3, 2, 3, 1, "famas"),
+    ];
     let mut fire_at = [0u32; 2];
     for t in 1..=seconds * rate {
         let _ = writeln!(out, "D {seq} {t}");
@@ -620,24 +716,42 @@ pub fn synth(seconds: u32, rate: u32, match_id: &str, local_is_machine: bool) ->
                 let _ = writeln!(out, "V {a} {b} {}", now as u8);
                 // The bot of this pair reacts 280 to 380 ms after its opponent appears.
                 if let Some(d) = duels.iter().position(|duel| now && duel.3 == i) {
-                    fire_at[d] = phase + ((280.0 + rnd() * 100.0) * rate as f64 / 1000.0).round() as u32;
+                    fire_at[d] =
+                        phase + ((280.0 + rnd() * 100.0) * rate as f64 / 1000.0).round() as u32;
                 }
             }
         }
         for (i, (slot, ..)) in roster.iter().enumerate() {
-            let to_enemy = |from: [f64; 2], to: [f64; 2]| (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees();
+            let to_enemy = |from: [f64; 2], to: [f64; 2]| {
+                (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees()
+            };
             let turn = |from: f64, to: f64| (to - from + 540.0).rem_euclid(360.0) - 180.0;
             match slot {
                 // Slot 1 turns toward a visible enemy over a third of a second, with jitter.
                 1 => {
-                    let want = if visible[0] { to_enemy(pos[0], pos[1]) } else if visible[2] { to_enemy(pos[0], pos[2]) } else { yaw[0] };
+                    let want = if visible[0] {
+                        to_enemy(pos[0], pos[1])
+                    } else if visible[2] {
+                        to_enemy(pos[0], pos[2])
+                    } else {
+                        yaw[0]
+                    };
                     yaw[0] += turn(yaw[0], want) * 0.25 + (rnd() - 0.5) * 0.8;
                 }
                 // The machine-like player looks away, then lands on the target in one sample.
-                2 => yaw[1] = if exposed { to_enemy(pos[1], pos[0]) } else { 95.0 + (t / rate) as f64 * 37.0 },
+                2 => {
+                    yaw[1] = if exposed {
+                        to_enemy(pos[1], pos[0])
+                    } else {
+                        95.0 + (t / rate) as f64 * 37.0
+                    }
+                }
                 // An ordinary bot keeps its aim near its opponent, without snapping.
                 _ => {
-                    let want = duels.iter().find(|duel| duel.0 == i).map_or(yaw[i], |duel| to_enemy(pos[i], pos[duel.1]));
+                    let want = duels
+                        .iter()
+                        .find(|duel| duel.0 == i)
+                        .map_or(yaw[i], |duel| to_enemy(pos[i], pos[duel.1]));
                     yaw[i] += turn(yaw[i], want) * 0.25 + (rnd() - 0.5) * 2.0;
                 }
             }
@@ -663,13 +777,27 @@ pub fn synth(seconds: u32, rate: u32, match_id: &str, local_is_machine: bool) ->
             client_ms += 240 + (rnd() * 90.0) as u64;
             let _ = writeln!(out, "G 1 {client_ms}");
             let hit = rnd() < 0.6;
-            let _ = writeln!(out, "S 1 usp {} {} 0 900", if hit { 2 } else { -1 }, if hit && rnd() < 0.2 { 1 } else { 3 });
+            let _ = writeln!(
+                out,
+                "S 1 usp {} {} 0 900",
+                if hit { 2 } else { -1 },
+                if hit && rnd() < 0.2 { 1 } else { 3 }
+            );
         }
         // An ordinary bot fires short bursts at its opponent while it can see it.
         for (d, (bot, _, opponent, pair, weapon)) in duels.into_iter().enumerate() {
-            if visible[pair] && phase >= fire_at[d] && (phase - fire_at[d]).is_multiple_of((rate / 4).max(1)) {
+            if visible[pair]
+                && phase >= fire_at[d]
+                && (phase - fire_at[d]).is_multiple_of((rate / 4).max(1))
+            {
                 let hit = rnd() < 0.8;
-                let _ = writeln!(out, "S {} {weapon} {} {} 0 900", roster[bot].0, if hit { opponent as i64 } else { -1 }, if hit && rnd() < 0.15 { 1 } else { 3 });
+                let _ = writeln!(
+                    out,
+                    "S {} {weapon} {} {} 0 900",
+                    roster[bot].0,
+                    if hit { opponent as i64 } else { -1 },
+                    if hit && rnd() < 0.15 { 1 } else { 3 }
+                );
             }
         }
         if t % 16 == 0 {
@@ -696,35 +824,77 @@ mod tests {
     }
 
     fn players(batches: &[pb::GameplayBatch]) -> BTreeMap<u32, pb::MatchPlayer> {
-        batches.iter().flat_map(|b| b.players.iter().cloned()).map(|p| (p.slot, p)).collect()
+        batches
+            .iter()
+            .flat_map(|b| b.players.iter().cloned())
+            .map(|p| (p.slot, p))
+            .collect()
     }
 
     #[test]
     fn converts_units_angles_and_marks_bots() {
         let text = "D 0 100\nH m1 de_dust2 32 32 0\nP 1 4 1 Ala Ghabi\nP 2 1 2 [BOT] Eric\nT 1 -9000 1500 100 200 64 250 0 0 1\nT 2 4500 0 1000 200 64 0 0 0 1\n";
-        let bind = Binding { session_id: "ab".repeat(16), player_hash: "cs16-local-player".into() };
+        let bind = Binding {
+            session_id: "ab".repeat(16),
+            player_hash: "cs16-local-player".into(),
+        };
         let (b, out) = run(text, Some(bind.clone()));
         assert_eq!(b.stats.bad_lines, 0);
         assert_eq!(out.len(), 1);
         let batch = &out[0];
-        assert!(batch.match_over && batch.schema_version == 2 && batch.tick_rate == 32 && batch.map.is_none());
+        assert!(
+            batch.match_over
+                && batch.schema_version == 2
+                && batch.tick_rate == 32
+                && batch.map.is_none()
+        );
         let p = players(&out);
-        assert_eq!((p[&1].session_id.as_str(), p[&1].player_hash.as_str(), p[&1].bot, p[&1].team), (bind.session_id.as_str(), "cs16-local-player", false, 1));
-        assert_eq!((p[&2].session_id.as_str(), p[&2].player_hash.as_str(), p[&2].bot, p[&2].team), ("", "bot:_BOT__Eric", true, 2));
+        assert_eq!(
+            (
+                p[&1].session_id.as_str(),
+                p[&1].player_hash.as_str(),
+                p[&1].bot,
+                p[&1].team
+            ),
+            (bind.session_id.as_str(), "cs16-local-player", false, 1)
+        );
+        assert_eq!(
+            (
+                p[&2].session_id.as_str(),
+                p[&2].player_hash.as_str(),
+                p[&2].bot,
+                p[&2].team
+            ),
+            ("", "bot:_BOT__Eric", true, 2)
+        );
         let aim = batch.aim.iter().find(|a| a.slot == 1).unwrap();
-        assert_eq!((aim.first_tick, aim.yaw[0], aim.pitch[0]), (100, 270.0, -15.0), "yaw wraps to 0..360, pitch is positive up");
+        assert_eq!(
+            (aim.first_tick, aim.yaw[0], aim.pitch[0]),
+            (100, 270.0, -15.0),
+            "yaw wraps to 0..360, pitch is positive up"
+        );
         let m = batch.motion.iter().find(|m| m.slot == 1).unwrap();
-        assert_eq!((m.x_cm[0], m.y_cm[0], m.z_cm[0], m.vx_cm_s[0]), (254, 508, 163, 635), "inches to centimetres");
+        assert_eq!(
+            (m.x_cm[0], m.y_cm[0], m.z_cm[0], m.vx_cm_s[0]),
+            (254, 508, 163, 635),
+            "inches to centimetres"
+        );
     }
 
     #[test]
     fn a_slot_is_bound_only_when_a_local_human_is_in_a_match() {
-        let bind = Binding { session_id: "ab".repeat(16), player_hash: "cs16-local-player".into() };
+        let bind = Binding {
+            session_id: "ab".repeat(16),
+            player_hash: "cs16-local-player".into(),
+        };
         let mut b = Bridge::new();
         b.bind(Some(bind));
         assert!(b.bound_slots().is_empty(), "a session alone binds nothing");
         b.feed("D 0 1\nH m1 de_dust2 32 12 0\nP 2 1 2 Bot\nP 3 0 1 Remote\n");
-        assert!(b.bound_slots().is_empty(), "bots and remote humans are not the companion's player");
+        assert!(
+            b.bound_slots().is_empty(),
+            "bots and remote humans are not the companion's player"
+        );
         b.feed("D 1 2\nP 1 4 1 Ala\n");
         assert_eq!(b.bound_slots(), vec![(1, "Ala".to_owned())]);
         b.bind(None);
@@ -735,7 +905,14 @@ mod tests {
     fn an_unbound_local_human_is_a_named_player_not_a_bot() {
         let (_, out) = run("D 0 1\nH m1 de_dust2 32 32 0\nP 1 4 1 Ala\n", None);
         let p = players(&out);
-        assert_eq!((p[&1].session_id.as_str(), p[&1].player_hash.as_str(), p[&1].bot), ("", "cs16:Ala", false));
+        assert_eq!(
+            (
+                p[&1].session_id.as_str(),
+                p[&1].player_hash.as_str(),
+                p[&1].bot
+            ),
+            ("", "cs16:Ala", false)
+        );
     }
 
     #[test]
@@ -747,15 +924,31 @@ mod tests {
         text += "D 2 12\nT 1 0 0 0 0 64 0 0 0 1\nT 2 18000 0 500 0 64 0 0 0 1\n";
         text += "D 3 13\nT 1 0 0 0 0 64 0 0 0 1\nT 2 18000 0 500 0 64 0 0 0 1\nV 1 2 0\nD 4 14\n";
         let (_, out) = run(&text, None);
-        let vis: Vec<(u32, u32, u32, bool)> = out.iter().flat_map(|b| &b.visibility).map(|v| (v.observer_slot, v.target_slot, v.tick, v.visible)).collect();
-        assert_eq!(vis, vec![(1, 2, 10, true), (2, 1, 12, true), (1, 2, 13, false), (2, 1, 13, false)]);
+        let vis: Vec<(u32, u32, u32, bool)> = out
+            .iter()
+            .flat_map(|b| &b.visibility)
+            .map(|v| (v.observer_slot, v.target_slot, v.tick, v.visible))
+            .collect();
+        assert_eq!(
+            vis,
+            vec![
+                (1, 2, 10, true),
+                (2, 1, 12, true),
+                (1, 2, 13, false),
+                (2, 1, 13, false)
+            ]
+        );
     }
 
     #[test]
     fn the_map_file_is_sent_once_with_the_first_batch() {
         let dir = std::env::temp_dir().join(format!("carthago-bridge-map-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("cs_fixture.bsp"), include_bytes!("../tests/data/cs_fixture.bsp")).unwrap();
+        std::fs::write(
+            dir.join("cs_fixture.bsp"),
+            include_bytes!("../tests/data/cs_fixture.bsp"),
+        )
+        .unwrap();
         std::fs::write(dir.join("de_broken.bsp"), b"not a map").unwrap();
         let mut b = Bridge::new();
         b.set_map_dirs(vec![dir.clone()]);
@@ -765,26 +958,60 @@ mod tests {
             out.extend(b.feed(&format!("D {i} {}\nT 1 0 0 300 600 64 0 0 0 1\n", i + 1)));
         }
         let notes = b.take_notes();
-        assert!(notes.len() == 1 && notes[0].starts_with("MAP cs_fixture: read ") && notes[0].contains("geometry hash 09b4e45e4aeb5616"), "{notes:?}");
+        assert!(
+            notes.len() == 1
+                && notes[0].starts_with("MAP cs_fixture: read ")
+                && notes[0].contains("geometry hash 09b4e45e4aeb5616"),
+            "{notes:?}"
+        );
         assert_eq!((b.stats.eyes, b.stats.eyes_in_solid), (201, 1));
         out.extend(b.finish());
-        let with_map: Vec<u64> = out.iter().filter(|b| b.map_geometry.is_some()).map(|b| b.batch_seq).collect();
-        assert_eq!(with_map, vec![out[0].batch_seq], "the geometry travels once");
+        let with_map: Vec<u64> = out
+            .iter()
+            .filter(|b| b.map_geometry.is_some())
+            .map(|b| b.batch_seq)
+            .collect();
+        assert_eq!(
+            with_map,
+            vec![out[0].batch_seq],
+            "the geometry travels once"
+        );
         let g = out[0].map_geometry.as_ref().unwrap();
         assert!(g.map_id == "cs_fixture" && g.solid.is_some() && g.source_sha256.len() == 32);
-        assert!(out.iter().all(|b| b.map.as_ref().is_some_and(|m| m.map_id == "cs_fixture" && m.version == g.version)));
+        assert!(out.iter().all(|b| b
+            .map
+            .as_ref()
+            .is_some_and(|m| m.map_id == "cs_fixture" && m.version == g.version)));
         let notes = b.take_notes();
-        assert!(notes.len() == 1 && notes[0].contains("1 of 201 player positions were inside walls") && !notes[0].contains("does not match"), "{notes:?}");
+        assert!(
+            notes.len() == 1
+                && notes[0].contains("1 of 201 player positions were inside walls")
+                && !notes[0].contains("does not match"),
+            "{notes:?}"
+        );
 
         // A file that is not a map, and a map that is not there: no geometry, and a reason.
-        for (map, why) in [("de_broken", "too short"), ("de_missing", "in none of the map folders"), ("../x", "not a usable map name")] {
+        for (map, why) in [
+            ("de_broken", "too short"),
+            ("de_missing", "in none of the map folders"),
+            ("../x", "not a usable map name"),
+        ] {
             let mut b = Bridge::new();
             b.set_map_dirs(vec![dir.clone()]);
-            let mut out = b.feed(&format!("D 0 1\nH m2 {map} 32 32 0\nP 1 4 1 A\nT 1 0 0 300 600 64 0 0 0 1\n"));
+            let mut out = b.feed(&format!(
+                "D 0 1\nH m2 {map} 32 32 0\nP 1 4 1 A\nT 1 0 0 300 600 64 0 0 0 1\n"
+            ));
             out.extend(b.finish());
-            assert!(out.iter().all(|b| b.map_geometry.is_none() && b.map.is_none()));
+            assert!(out
+                .iter()
+                .all(|b| b.map_geometry.is_none() && b.map.is_none()));
             let notes = b.take_notes();
-            assert!(notes.len() == 1 && notes[0].starts_with("MAP not sent: ") && notes[0].contains(why), "{notes:?}");
+            assert!(
+                notes.len() == 1
+                    && notes[0].starts_with("MAP not sent: ")
+                    && notes[0].contains(why),
+                "{notes:?}"
+            );
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -792,7 +1019,9 @@ mod tests {
     #[test]
     fn a_dead_person_tells_their_team_where_the_enemies_are() {
         // Team 1: the local person (1) and another person (2). Team 2: two bots (3, 4).
-        let mut text = String::from("D 0 1\nH m1 de_dust2 32 32 0\nP 1 4 1 A\nP 2 0 1 B\nP 3 1 2 C\nP 4 1 2 D\n");
+        let mut text = String::from(
+            "D 0 1\nH m1 de_dust2 32 32 0\nP 1 4 1 A\nP 2 0 1 B\nP 3 1 2 C\nP 4 1 2 D\n",
+        );
         let mut tick = 1;
         let mut play = |text: &mut String, secs: u32, alive: &[u32]| {
             for _ in 0..secs * 32 {
@@ -810,42 +1039,92 @@ mod tests {
         play(&mut text, 4, &[1, 2, 4]);
 
         let (bridge, out) = run(&text[..everyone_alive], None);
-        assert!(out.iter().all(|b| b.team_info.is_empty()) && bridge.stats.callouts == 0, "nobody is dead, nobody is told anything");
+        assert!(
+            out.iter().all(|b| b.team_info.is_empty()) && bridge.stats.callouts == 0,
+            "nobody is dead, nobody is told anything"
+        );
 
         let (bridge, out) = run(&text[..person_dead], None);
         let info: Vec<&pb::TeamInfo> = out.iter().flat_map(|b| &b.team_info).collect();
-        assert!(info.len() >= 6 && info.len() <= 8 && bridge.stats.callouts == info.len() as u64, "about one callout a second for each enemy: {}", info.len());
-        assert!(info.iter().all(|i| i.team == 1 && i.source_slot == 2 && i.kind == pb::TeamInfoKind::Spotted as i32 && i.duration_ms == 1000));
+        assert!(
+            info.len() >= 6 && info.len() <= 8 && bridge.stats.callouts == info.len() as u64,
+            "about one callout a second for each enemy: {}",
+            info.len()
+        );
+        assert!(info.iter().all(|i| i.team == 1
+            && i.source_slot == 2
+            && i.kind == pb::TeamInfoKind::Spotted as i32
+            && i.duration_ms == 1000));
         for target in [3, 4] {
-            let at: Vec<i32> = info.iter().filter(|i| i.target_slot == target).map(|i| i.x_cm).collect();
-            assert!(at.len() >= 3 && at.iter().all(|&x| x == (target as f32 * 300.0 * UNIT_M * 100.0).round() as i32), "enemy {target}: {at:?}");
+            let at: Vec<i32> = info
+                .iter()
+                .filter(|i| i.target_slot == target)
+                .map(|i| i.x_cm)
+                .collect();
+            assert!(
+                at.len() >= 3
+                    && at
+                        .iter()
+                        .all(|&x| x == (target as f32 * 300.0 * UNIT_M * 100.0).round() as i32),
+                "enemy {target}: {at:?}"
+            );
         }
 
         // A dead bot watches nothing: team 2 is told nothing while only its bot is dead.
         let (_, all) = run(&text, None);
-        let later: Vec<&pb::TeamInfo> = all.iter().flat_map(|b| &b.team_info).skip(info.len()).collect();
-        assert!(later.iter().all(|i| i.team == 1), "a team of bots gets no callouts");
-        assert!(later.len() <= 2, "the person is alive again: {}", later.len());
+        let later: Vec<&pb::TeamInfo> = all
+            .iter()
+            .flat_map(|b| &b.team_info)
+            .skip(info.len())
+            .collect();
+        assert!(
+            later.iter().all(|i| i.team == 1),
+            "a team of bots gets no callouts"
+        );
+        assert!(
+            later.len() <= 2,
+            "the person is alive again: {}",
+            later.len()
+        );
     }
 
     #[test]
     fn sounds_carry_the_distance_the_game_plays_them_to() {
         // Slot 1 runs, slot 2 walks, slot 3 runs crouched; slot 1 hits slot 2 with an AWP.
-        let mut text = String::from("D 0 1\nH m1 de_dust2 32 32 0\nP 1 4 1 A\nP 2 1 2 B\nP 3 1 2 C\n");
+        let mut text =
+            String::from("D 0 1\nH m1 de_dust2 32 32 0\nP 1 4 1 A\nP 2 1 2 B\nP 3 1 2 C\n");
         for i in 0..64 {
             text += &format!("D {} {}\nT 1 0 0 0 0 64 250 0 0 1\nT 2 0 0 500 0 64 120 0 0 1\nT 3 0 0 900 0 46 200 0 0 3\n", i + 1, i + 2);
         }
         text += "S 1 awp 2 0 0 500\nS 1 usp -1 0 0 0\n";
         let (_, out) = run(&text, None);
         let sounds: Vec<&pb::SoundEvent> = out.iter().flat_map(|b| &b.sounds).collect();
-        let of = |kind: pb::SoundKind, slot: i32| sounds.iter().filter(|s| s.kind == kind as i32 && s.source_slot == slot).map(|s| s.radius_cm).collect::<Vec<_>>();
+        let of = |kind: pb::SoundKind, slot: i32| {
+            sounds
+                .iter()
+                .filter(|s| s.kind == kind as i32 && s.source_slot == slot)
+                .map(|s| s.radius_cm)
+                .collect::<Vec<_>>()
+        };
         let steps = of(pb::SoundKind::Footstep, 1);
-        assert!(steps.len() >= 4 && steps.iter().all(|&r| r == 3175), "a runner is heard to 1250 units: {steps:?}");
-        assert!(of(pb::SoundKind::Footstep, 2).is_empty() && of(pb::SoundKind::Footstep, 3).is_empty(), "walking and crouching are silent");
+        assert!(
+            steps.len() >= 4 && steps.iter().all(|&r| r == 3175),
+            "a runner is heard to 1250 units: {steps:?}"
+        );
+        assert!(
+            of(pb::SoundKind::Footstep, 2).is_empty() && of(pb::SoundKind::Footstep, 3).is_empty(),
+            "walking and crouching are silent"
+        );
         assert_eq!(of(pb::SoundKind::Gunshot, 1), vec![9144, 6350]);
-        assert_eq!(of(pb::SoundKind::Voice, 2), vec![3175], "a hit player cries out");
+        assert_eq!(
+            of(pb::SoundKind::Voice, 2),
+            vec![3175],
+            "a hit player cries out"
+        );
         let p = players(&out);
-        assert!(p.values().all(|p| p.input_device == pb::InputDevice::MouseKeyboard as i32 && !p.aim_assist));
+        assert!(p
+            .values()
+            .all(|p| p.input_device == pb::InputDevice::MouseKeyboard as i32 && !p.aim_assist));
     }
 
     #[test]
@@ -855,12 +1134,34 @@ mod tests {
         assert_eq!((b.stats.shots, b.stats.hits, b.stats.bad_lines), (2, 1, 0));
         let batch = &out[0];
         let s = &batch.shots[0];
-        assert!(s.hit && s.headshot && s.kill && s.target_slot == 2 && s.weapon == "ak47" && (s.distance_m - 25.4).abs() < 0.01);
+        assert!(
+            s.hit
+                && s.headshot
+                && s.kill
+                && s.target_slot == 2
+                && s.weapon == "ak47"
+                && (s.distance_m - 25.4).abs() < 0.01
+        );
         assert!(!batch.shots[1].hit && batch.shots[1].target_slot == -1);
         assert_eq!(batch.triggers[0].client_time_us, vec![1_500_000]);
         // One second of simulated time at 32 ticks/s is 32 commands, whatever the frame rate.
-        assert_eq!(batch.commands.iter().find(|c| c.slot == 1).unwrap().commands, 32);
-        assert_eq!(batch.sounds.iter().filter(|s| s.kind == pb::SoundKind::Gunshot as i32).count(), 2);
+        assert_eq!(
+            batch
+                .commands
+                .iter()
+                .find(|c| c.slot == 1)
+                .unwrap()
+                .commands,
+            32
+        );
+        assert_eq!(
+            batch
+                .sounds
+                .iter()
+                .filter(|s| s.kind == pb::SoundKind::Gunshot as i32)
+                .count(),
+            2
+        );
     }
 
     #[test]
@@ -871,10 +1172,25 @@ mod tests {
         }
         text += "D 200 5\nH m2 de_inferno 32 32 0\nP 1 4 1 A\nT 1 0 0 0 0 64 0 0 0 1\n";
         let (b, out) = run(&text, None);
-        let ids: Vec<(&str, u64, bool)> = out.iter().map(|b| (b.match_id.as_str(), b.batch_seq, b.match_over)).collect();
-        assert_eq!(ids, vec![("m1", 1, false), ("m1", 2, false), ("m1", 3, false), ("m1", 4, true), ("m2", 1, true)]);
+        let ids: Vec<(&str, u64, bool)> = out
+            .iter()
+            .map(|b| (b.match_id.as_str(), b.batch_seq, b.match_over))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                ("m1", 1, false),
+                ("m1", 2, false),
+                ("m1", 3, false),
+                ("m1", 4, true),
+                ("m2", 1, true)
+            ]
+        );
         assert_eq!((b.stats.matches, b.stats.lost), (2, 0));
-        assert!(out[4].players.iter().any(|p| p.slot == 1), "the roster is declared again in the new match");
+        assert!(
+            out[4].players.iter().any(|p| p.slot == 1),
+            "the roster is declared again in the new match"
+        );
     }
 
     #[test]
@@ -896,8 +1212,17 @@ mod tests {
     fn reactions(batches: &[pb::GameplayBatch]) -> BTreeMap<u32, Vec<u32>> {
         let mut events: Vec<(u32, u8, u32, u32, bool)> = Vec::new();
         for b in batches {
-            events.extend(b.visibility.iter().map(|v| (v.tick, 0, v.observer_slot, v.target_slot, v.visible)));
-            events.extend(b.shots.iter().filter(|s| s.hit).map(|s| (s.tick, 1, s.slot, s.target_slot as u32, true)));
+            events.extend(
+                b.visibility
+                    .iter()
+                    .map(|v| (v.tick, 0, v.observer_slot, v.target_slot, v.visible)),
+            );
+            events.extend(
+                b.shots
+                    .iter()
+                    .filter(|s| s.hit)
+                    .map(|s| (s.tick, 1, s.slot, s.target_slot as u32, true)),
+            );
         }
         events.sort();
         let mut since: BTreeMap<(u32, u32), u32> = BTreeMap::new();
@@ -911,7 +1236,8 @@ mod tests {
                     since.remove(&(from, to));
                 }
                 _ => {
-                    if let Some(seen) = since.get_mut(&(from, to)).filter(|seen| **seen != u32::MAX) {
+                    if let Some(seen) = since.get_mut(&(from, to)).filter(|seen| **seen != u32::MAX)
+                    {
                         out.entry(from).or_default().push(tick - *seen);
                         *seen = u32::MAX;
                     }
@@ -931,14 +1257,36 @@ mod tests {
             v[v.len() / 2]
         };
         let by_slot = reactions(&out);
-        assert_eq!(by_slot.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3, 4], "every player reacts to an opponent");
+        assert_eq!(
+            by_slot.keys().copied().collect::<Vec<_>>(),
+            vec![1, 2, 3, 4],
+            "every player reacts to an opponent"
+        );
         // The gateway's defaults: 8 samples from the judged player, 12 from 3 other players.
-        assert!(by_slot[&2].len() >= 8, "machine-like bot: {} samples", by_slot[&2].len());
-        assert!(by_slot.iter().filter(|(slot, _)| **slot != 2).map(|(_, v)| v.len()).sum::<usize>() >= 12);
-        assert_eq!(median(&by_slot[&2]), 0, "the machine-like bot hits on the tick its target appears");
+        assert!(
+            by_slot[&2].len() >= 8,
+            "machine-like bot: {} samples",
+            by_slot[&2].len()
+        );
+        assert!(
+            by_slot
+                .iter()
+                .filter(|(slot, _)| **slot != 2)
+                .map(|(_, v)| v.len())
+                .sum::<usize>()
+                >= 12
+        );
+        assert_eq!(
+            median(&by_slot[&2]),
+            0,
+            "the machine-like bot hits on the tick its target appears"
+        );
         for slot in [1, 3, 4] {
             let ms = median(&by_slot[&slot]) * 1000 / rate;
-            assert!((200..600).contains(&ms), "slot {slot} reacts in {ms} ms, which must look human");
+            assert!(
+                (200..600).contains(&ms),
+                "slot {slot} reacts in {ms} ms, which must look human"
+            );
         }
     }
 }

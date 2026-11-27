@@ -39,13 +39,21 @@ struct Args(Vec<String>);
 
 impl Args {
     fn get(&self, name: &str) -> Option<String> {
-        self.0.iter().position(|a| a == name).and_then(|i| self.0.get(i + 1)).cloned()
+        self.0
+            .iter()
+            .position(|a| a == name)
+            .and_then(|i| self.0.get(i + 1))
+            .cloned()
     }
     fn get_or(&self, name: &str, default: &str) -> String {
         self.get(name).unwrap_or_else(|| default.to_owned())
     }
     fn all(&self, name: &str) -> Vec<String> {
-        self.0.windows(2).filter(|w| w[0] == name).map(|w| w[1].clone()).collect()
+        self.0
+            .windows(2)
+            .filter(|w| w[0] == name)
+            .map(|w| w[1].clone())
+            .collect()
     }
     fn has(&self, name: &str) -> bool {
         self.0.iter().any(|a| a == name)
@@ -54,7 +62,9 @@ impl Args {
 
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    let Some(mode) = argv.first().cloned() else { usage() };
+    let Some(mode) = argv.first().cloned() else {
+        usage()
+    };
     let a = Args(argv);
     let code = match mode.as_str() {
         "serve" => serve(&a),
@@ -72,7 +82,10 @@ fn usage() -> ! {
 
 fn verifier(a: &Args) -> Result<Verifier, String> {
     let keys = PublicKeys::load(a.get("--keys").ok_or("--keys is required")?)?;
-    let min_trust = a.get_or("--min-trust", "0").parse().map_err(|_| "--min-trust: not a number")?;
+    let min_trust = a
+        .get_or("--min-trust", "0")
+        .parse()
+        .map_err(|_| "--min-trust: not a number")?;
     Ok(Verifier::new(keys.token_keys, a.get_or("--tenant", "demo")).with_min_trust(min_trust))
 }
 
@@ -103,7 +116,11 @@ fn verify(a: &Args) -> i32 {
         },
         _ => usage(),
     };
-    let token = if a.has("--tamper") { tamper(&token) } else { token };
+    let token = if a.has("--tamper") {
+        tamper(&token)
+    } else {
+        token
+    };
     let skew: i64 = a.get_or("--skew", "0").parse().unwrap_or(0);
     let label = match (a.has("--tamper"), skew) {
         (true, _) => "tampered token".to_owned(),
@@ -112,7 +129,10 @@ fn verify(a: &Args) -> i32 {
     };
     match v.verify_at(&token, now_unix() + skew) {
         Ok(c) => {
-            println!("ACCEPT {label}: session {} player {} trust_level {} attest_flags {:#x} exp {}", c.session_id, c.player_hash, c.trust_level, c.attest_flags, c.exp);
+            println!(
+                "ACCEPT {label}: session {} player {} trust_level {} attest_flags {:#x} exp {}",
+                c.session_id, c.player_hash, c.trust_level, c.attest_flags, c.exp
+            );
             0
         }
         Err(e) => {
@@ -147,7 +167,11 @@ fn serve(a: &Args) -> i32 {
             return 1;
         }
     };
-    let (kick, events) = KickListener::start(&a.get_or("--gateway", "ws://127.0.0.1:8750/v1/gs"), &a.get_or("--server-key", "demo-server-key"), &pins);
+    let (kick, events) = KickListener::start(
+        &a.get_or("--gateway", "ws://127.0.0.1:8750/v1/gs"),
+        &a.get_or("--server-key", "demo-server-key"),
+        &pins,
+    );
     let kick = Arc::new(kick);
     let players: Players = Arc::default();
     println!("[gs] listening on {listen}");
@@ -156,15 +180,23 @@ fn serve(a: &Args) -> i32 {
     std::thread::spawn(move || {
         for e in events {
             match e {
-                GsEvent::Kick { session_id, reason, player_hash } => {
-                    println!("[gs] gateway KICK session {session_id} (player {player_hash}): {reason}");
+                GsEvent::Kick {
+                    session_id,
+                    reason,
+                    player_hash,
+                } => {
+                    println!(
+                        "[gs] gateway KICK session {session_id} (player {player_hash}): {reason}"
+                    );
                     if let Some(mut s) = p.lock().unwrap().remove(&session_id) {
                         let _ = writeln!(s, "KICK {reason}");
                         let _ = s.shutdown(Shutdown::Both);
                         println!("[gs] player for session {session_id} disconnected");
                     }
                 }
-                GsEvent::WatchAck { session_id, known } => println!("[gs] watching session {session_id} (gateway knows it: {known})"),
+                GsEvent::WatchAck { session_id, known } => {
+                    println!("[gs] watching session {session_id} (gateway knows it: {known})")
+                }
                 GsEvent::Connected => println!("[gs] kick channel connected"),
                 GsEvent::Disconnected(why) => println!("[gs] kick channel down: {why}"),
             }
@@ -180,7 +212,9 @@ fn serve(a: &Args) -> i32 {
 
 fn handle_player(conn: TcpStream, v: &Verifier, kick: &KickListener, players: &Players) {
     let peer = conn.peer_addr().map(|a| a.to_string()).unwrap_or_default();
-    let Ok(mut out) = conn.try_clone() else { return };
+    let Ok(mut out) = conn.try_clone() else {
+        return;
+    };
     let mut lines = BufReader::new(conn).lines();
     let Some(Ok(line)) = lines.next() else { return };
     let Some(token) = line.strip_prefix("TOKEN ") else {
@@ -199,7 +233,11 @@ fn handle_player(conn: TcpStream, v: &Verifier, kick: &KickListener, players: &P
         "[gs] {peer}: ADMIT player {} session {} trust_level {} attest_flags {:#x} (verified offline)",
         claims.player_hash, claims.session_id, claims.trust_level, claims.attest_flags
     );
-    let _ = writeln!(out, "OK {} trust={} flags={:#x}", claims.session_id, claims.trust_level, claims.attest_flags);
+    let _ = writeln!(
+        out,
+        "OK {} trust={} flags={:#x}",
+        claims.session_id, claims.trust_level, claims.attest_flags
+    );
     if let Ok(s) = out.try_clone() {
         players.lock().unwrap().insert(claims.session_id.clone(), s);
     }

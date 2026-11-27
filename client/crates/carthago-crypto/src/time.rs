@@ -25,21 +25,41 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 pub fn format_rfc3339(unix: i64) -> String {
     let (days, secs) = (unix.div_euclid(86_400), unix.rem_euclid(86_400));
     let (y, m, d) = civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs / 60 % 60, secs % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
 }
 
 /// Parses RFC 3339 date-times (`Z` or `±HH:MM` offset, optional fraction, which is
 /// truncated) into Unix seconds.
 pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let b = s.as_bytes();
-    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't') || b[13] != b':' || b[16] != b':' {
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !matches!(b[10], b'T' | b't')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
         return None;
     }
     let num = |r: std::ops::Range<usize>| -> Option<i64> {
         let t = s.get(r)?;
-        t.bytes().all(|c| c.is_ascii_digit()).then(|| t.parse().ok())?
+        t.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| t.parse().ok())?
     };
-    let (y, mo, d, h, mi, se) = (num(0..4)?, num(5..7)?, num(8..10)?, num(11..13)?, num(14..16)?, num(17..19)?);
+    let (y, mo, d, h, mi, se) = (
+        num(0..4)?,
+        num(5..7)?,
+        num(8..10)?,
+        num(11..13)?,
+        num(14..16)?,
+        num(17..19)?,
+    );
     if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
         return None;
     }
@@ -58,7 +78,11 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
         b'Z' | b'z' if i + 1 == b.len() => 0,
         sign @ (b'+' | b'-') if i + 6 == b.len() && b[i + 3] == b':' => {
             let off = num(i + 1..i + 3)? * 3600 + num(i + 4..i + 6)? * 60;
-            if *sign == b'+' { off } else { -off }
+            if *sign == b'+' {
+                off
+            } else {
+                -off
+            }
         }
         _ => return None,
     };
@@ -79,10 +103,18 @@ mod tests {
     #[test]
     fn roundtrip() {
         for t in [0i64, 951_782_400, 1_794_225_600, 4_102_444_800, -86_400] {
-            assert_eq!(parse_rfc3339(&format_rfc3339(t)), Some(t), "{}", format_rfc3339(t));
+            assert_eq!(
+                parse_rfc3339(&format_rfc3339(t)),
+                Some(t),
+                "{}",
+                format_rfc3339(t)
+            );
         }
         assert_eq!(format_rfc3339(1_794_225_600), "2026-11-09T12:00:00Z");
-        assert_eq!(parse_rfc3339("2026-11-09T13:00:00.123+01:00"), Some(1_794_225_600));
+        assert_eq!(
+            parse_rfc3339("2026-11-09T13:00:00.123+01:00"),
+            Some(1_794_225_600)
+        );
         assert_eq!(parse_rfc3339("2026-11-09 12:00:00Z"), None);
         assert_eq!(parse_rfc3339("2026-11-09T12:00:00"), None);
     }

@@ -14,7 +14,11 @@ pub struct TimeSample {
 #[cfg(windows)]
 pub fn sample() -> TimeSample {
     use windows_sys::Win32::System::SystemInformation::GetTickCount64;
-    TimeSample { qpc_ns: carthago_sched::clock::now_ns(), tick_count_ms: unsafe { GetTickCount64() }, interrupt_time_100ns: interrupt_time() }
+    TimeSample {
+        qpc_ns: carthago_sched::clock::now_ns(),
+        tick_count_ms: unsafe { GetTickCount64() },
+        interrupt_time_100ns: interrupt_time(),
+    }
 }
 
 /// KSYSTEM_TIME at KUSER_SHARED_DATA+0x08: re-read until High1Time == High2Time.
@@ -25,7 +29,13 @@ fn interrupt_time() -> u64 {
     for _ in 0..16 {
         // SAFETY: KUSER_SHARED_DATA is mapped read-only at this fixed address in every
         // Windows process; volatile reads because the kernel updates it concurrently.
-        let (high1, low, high2) = unsafe { (p.add(1).read_volatile(), p.read_volatile(), p.add(2).read_volatile()) };
+        let (high1, low, high2) = unsafe {
+            (
+                p.add(1).read_volatile(),
+                p.read_volatile(),
+                p.add(2).read_volatile(),
+            )
+        };
         if high1 == high2 {
             return (high1 as u64) << 32 | low as u64;
         }
@@ -36,5 +46,9 @@ fn interrupt_time() -> u64 {
 #[cfg(not(windows))]
 pub fn sample() -> TimeSample {
     let ns = carthago_sched::clock::now_ns();
-    TimeSample { qpc_ns: ns, tick_count_ms: ns / 1_000_000, interrupt_time_100ns: ns / 100 }
+    TimeSample {
+        qpc_ns: ns,
+        tick_count_ms: ns / 1_000_000,
+        interrupt_time_100ns: ns / 100,
+    }
 }

@@ -62,7 +62,10 @@ pub struct Detail {
 
 impl Detail {
     pub const CAP: usize = 47;
-    pub const EMPTY: Detail = Detail { len: 0, buf: [0; Detail::CAP] };
+    pub const EMPTY: Detail = Detail {
+        len: 0,
+        buf: [0; Detail::CAP],
+    };
 
     /// Truncates on a UTF-8 boundary.
     pub fn new(s: &str) -> Self {
@@ -125,8 +128,22 @@ impl Ctx<'_> {
     }
 
     /// A finding about a file, with the file's SHA-256.
-    pub fn report_file(&self, code: u32, a: u64, b: u64, detail: &str, file_sha256: Option<[u8; 32]>) {
-        let f = Finding { job: self.job, code, a, b, detail: Detail::new(detail), file_sha256 };
+    pub fn report_file(
+        &self,
+        code: u32,
+        a: u64,
+        b: u64,
+        detail: &str,
+        file_sha256: Option<[u8; 32]>,
+    ) {
+        let f = Finding {
+            job: self.job,
+            code,
+            a,
+            b,
+            detail: Detail::new(detail),
+            file_sha256,
+        };
         if let Err(TrySendError::Full(_)) = self.tx.try_send(f) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -149,7 +166,11 @@ pub trait Job: Send {
 pub fn drive(job: &mut dyn Job, max_steps: usize) -> (Vec<Finding>, bool) {
     let (tx, rx) = std::sync::mpsc::sync_channel(4096);
     let dropped = AtomicU64::new(0);
-    let ctx = Ctx { job: job.name(), tx: &tx, dropped: &dropped };
+    let ctx = Ctx {
+        job: job.name(),
+        tx: &tx,
+        dropped: &dropped,
+    };
     job.begin();
     let mut done = false;
     for _ in 0..max_steps {
