@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use carthago_proto::v1::{FindingCode, WatchedApi};
-use carthago_sched::{Ctx, Job, JobBudget, Step};
+use carthago_sched::{Ctx, FailReason, Job, JobBudget, Step};
 
 use crate::hook::{self, Patch};
 use crate::pe::{first_diff, section_pages, Dir, DiskImage, Export, Headers, DIR_IAT};
@@ -193,6 +193,10 @@ impl Job for ApiHooks {
             return Step::Continue;
         }
         let Some(&(api, module, export)) = WATCHED.get(self.idx - HOOKED_MODULES.len()) else {
+            if self.mods.is_empty() {
+                // None of the system libraries could be read from disk: nothing was compared.
+                ctx.fail(FailReason::Read);
+            }
             return Step::Done;
         };
         self.idx += 1;
@@ -213,6 +217,8 @@ pub struct TextIntegrity {
     pages: Vec<(u32, u32)>,
     page: usize,
     masks: Vec<Dir>,
+    /// A loaded target could not be compared in this pass.
+    unread: bool,
     actual: Vec<u8>,
     expected: Vec<u8>,
     seen: Seen,
@@ -230,6 +236,7 @@ impl TextIntegrity {
             pages: Vec::new(),
             page: 0,
             masks: Vec::new(),
+            unread: false,
             actual: vec![0; PAGE as usize],
             expected: vec![0; PAGE as usize],
             seen: Seen::new(256),
@@ -239,14 +246,21 @@ impl TextIntegrity {
     fn open_next(&mut self) -> bool {
         while let Some(&name) = self.targets.get(self.next_module) {
             self.next_module += 1;
-            let Some(mut m) = find_loaded(name).and_then(|b| open_module(name, b)) else {
+            let Some(base) = find_loaded(name) else {
+                continue;
+            };
+            // From here on the library is loaded: skipping it is a library not compared.
+            let Some(mut m) = open_module(name, base) else {
+                self.unread = true;
                 continue;
             };
             // Trust the section layout on disk, but only if the mapped headers agree.
             let Some(mapped) = Headers::parse(&Mapped(m.base)) else {
+                self.unread = true;
                 continue;
             };
             if mapped.sections != m.disk.h.sections || !m.disk.load_relocs() {
+                self.unread = true;
                 continue;
             }
             self.pages.clear();
@@ -259,6 +273,7 @@ impl TextIntegrity {
                 .all(|s| section_pages(&m.disk.h, s, PAGE, &mut self.pages))
             {
                 self.pages.clear();
+                self.unread = true;
                 continue;
             }
             self.masks = vec![m.disk.h.dirs[DIR_IAT]];
@@ -326,6 +341,7 @@ impl Job for TextIntegrity {
     fn begin(&mut self) {
         self.cur = None;
         self.next_module = 0;
+        self.unread = false;
     }
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         if self.cur.is_none() || self.page >= self.pages.len() {
@@ -333,6 +349,10 @@ impl Job for TextIntegrity {
             return if self.open_next() {
                 Step::Continue
             } else {
+                if self.unread {
+                    // A loaded graphics library was left out of the comparison.
+                    ctx.fail(FailReason::Read);
+                }
                 Step::Done
             };
         }

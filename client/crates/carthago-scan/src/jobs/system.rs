@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use carthago_proto::v1::{DebugSignal, FindingCode};
-use carthago_sched::{Ctx, Job, JobBudget, Step};
+use carthago_sched::{Ctx, FailReason, Job, JobBudget, Step};
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessDebugFlags, ProcessDebugObjectHandle, ProcessDebugPort,
@@ -299,18 +299,28 @@ impl Job for VulnerableDrivers {
     fn begin(&mut self) {}
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         let mut need = 0u32;
-        let st = unsafe {
+        let query = |buf: &mut Vec<u8>, need: &mut u32| unsafe {
             NtQuerySystemInformation(
                 SYSTEM_MODULE_INFORMATION,
-                self.buf.as_mut_ptr().cast(),
-                self.buf.len() as u32,
-                &mut need,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                need,
             )
         };
+        let mut st = query(&mut self.buf, &mut need);
+        if st < 0 && (need as usize) > self.buf.len() && (need as usize) <= MAX_MODULE_BUF {
+            // The list is longer than the buffer: once more, with room for it.
+            self.buf.resize(need as usize + 4096, 0);
+            st = query(&mut self.buf, &mut need);
+        }
         if st < 0 {
-            if (need as usize) > self.buf.len() && (need as usize) <= MAX_MODULE_BUF {
-                self.buf.resize(need as usize + 4096, 0);
-            }
+            // Windows does not give this process the driver list, or the list is longer
+            // than this job reads: either way nothing was looked at.
+            ctx.fail(if (need as usize) > MAX_MODULE_BUF {
+                FailReason::Read
+            } else {
+                FailReason::Denied
+            });
             return Step::Done;
         }
         let n = u32::from_le_bytes(self.buf[..4].try_into().unwrap()) as usize;

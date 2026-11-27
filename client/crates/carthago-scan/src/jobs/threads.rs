@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use carthago_proto::v1::{FindingCode, WatchedApi};
-use carthago_sched::{Ctx, Job, JobBudget, Step};
+use carthago_sched::{Ctx, FailReason, Job, JobBudget, Step};
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationThread, ThreadQuerySetWin32StartAddress,
 };
@@ -113,6 +113,11 @@ impl Job for ThreadAudit {
                 )
             };
             if st < 0 {
+                if self.cur.0.is_null() {
+                    // The walk ended before its first thread, and this thread is one:
+                    // the system refused the walk.
+                    ctx.fail(FailReason::Denied);
+                }
                 self.cur = Owned(std::ptr::null_mut());
                 return Step::Done;
             }

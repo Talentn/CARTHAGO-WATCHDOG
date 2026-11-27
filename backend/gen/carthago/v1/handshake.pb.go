@@ -217,6 +217,11 @@ const (
 	// FINDING_CODE_MODULE_SIGNATURE finding. a = base, detail = base name, file_sha256 =
 	// the SHA-256 of the file. It says nothing by itself: the gateway looks the hash up.
 	FindingCode_FINDING_CODE_MODULE_FILE FindingCode = 18
+	// The SDK's own module in memory differs from its file on disk, as the SDK itself sees
+	// it. a = address of the first changed byte, b = SelfCheckKind. An observation about the
+	// scanner: a cheat that can change the SDK can also change this check, and security
+	// software changes code too, so the gateway never treats it as proof.
+	FindingCode_FINDING_CODE_SELF_CHECK FindingCode = 19
 )
 
 // Enum value maps for FindingCode.
@@ -241,6 +246,7 @@ var (
 		16: "FINDING_CODE_EXTERNAL_MAPPED_IMAGE",
 		17: "FINDING_CODE_EXTERNAL_CODE_CHANGE",
 		18: "FINDING_CODE_MODULE_FILE",
+		19: "FINDING_CODE_SELF_CHECK",
 	}
 	FindingCode_value = map[string]int32{
 		"FINDING_CODE_UNSPECIFIED":           0,
@@ -262,6 +268,7 @@ var (
 		"FINDING_CODE_EXTERNAL_MAPPED_IMAGE": 16,
 		"FINDING_CODE_EXTERNAL_CODE_CHANGE":  17,
 		"FINDING_CODE_MODULE_FILE":           18,
+		"FINDING_CODE_SELF_CHECK":            19,
 	}
 )
 
@@ -290,6 +297,55 @@ func (x FindingCode) Number() protoreflect.EnumNumber {
 // Deprecated: Use FindingCode.Descriptor instead.
 func (FindingCode) EnumDescriptor() ([]byte, []int) {
 	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{2}
+}
+
+type SelfCheckKind int32
+
+const (
+	SelfCheckKind_SELF_CHECK_KIND_UNSPECIFIED SelfCheckKind = 0
+	SelfCheckKind_SELF_CHECK_KIND_CODE        SelfCheckKind = 1 // an executable section
+	SelfCheckKind_SELF_CHECK_KIND_EXPORTS     SelfCheckKind = 2 // the export directory
+)
+
+// Enum value maps for SelfCheckKind.
+var (
+	SelfCheckKind_name = map[int32]string{
+		0: "SELF_CHECK_KIND_UNSPECIFIED",
+		1: "SELF_CHECK_KIND_CODE",
+		2: "SELF_CHECK_KIND_EXPORTS",
+	}
+	SelfCheckKind_value = map[string]int32{
+		"SELF_CHECK_KIND_UNSPECIFIED": 0,
+		"SELF_CHECK_KIND_CODE":        1,
+		"SELF_CHECK_KIND_EXPORTS":     2,
+	}
+)
+
+func (x SelfCheckKind) Enum() *SelfCheckKind {
+	p := new(SelfCheckKind)
+	*p = x
+	return p
+}
+
+func (x SelfCheckKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SelfCheckKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_carthago_v1_handshake_proto_enumTypes[3].Descriptor()
+}
+
+func (SelfCheckKind) Type() protoreflect.EnumType {
+	return &file_carthago_v1_handshake_proto_enumTypes[3]
+}
+
+func (x SelfCheckKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SelfCheckKind.Descriptor instead.
+func (SelfCheckKind) EnumDescriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{3}
 }
 
 // What a companion knows about when it first saw something. It takes a picture of the game
@@ -357,11 +413,11 @@ func (x ObservedFlags) String() string {
 }
 
 func (ObservedFlags) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[3].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[4].Descriptor()
 }
 
 func (ObservedFlags) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[3]
+	return &file_carthago_v1_handshake_proto_enumTypes[4]
 }
 
 func (x ObservedFlags) Number() protoreflect.EnumNumber {
@@ -370,7 +426,7 @@ func (x ObservedFlags) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ObservedFlags.Descriptor instead.
 func (ObservedFlags) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{3}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{4}
 }
 
 // FINDING_CODE_EXTERNAL_HANDLE b >> 32, bit 16.
@@ -404,11 +460,11 @@ func (x HolderFlags) String() string {
 }
 
 func (HolderFlags) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[4].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[5].Descriptor()
 }
 
 func (HolderFlags) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[4]
+	return &file_carthago_v1_handshake_proto_enumTypes[5]
 }
 
 func (x HolderFlags) Number() protoreflect.EnumNumber {
@@ -417,7 +473,7 @@ func (x HolderFlags) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HolderFlags.Descriptor instead.
 func (HolderFlags) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{4}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{5}
 }
 
 // FINDING_CODE_EXTERNAL_CODE_CHANGE b >> 32: CodeChangeKind in bits 0-3, then about the
@@ -462,11 +518,11 @@ func (x CodeChangeKind) String() string {
 }
 
 func (CodeChangeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[5].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[6].Descriptor()
 }
 
 func (CodeChangeKind) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[5]
+	return &file_carthago_v1_handshake_proto_enumTypes[6]
 }
 
 func (x CodeChangeKind) Number() protoreflect.EnumNumber {
@@ -475,7 +531,7 @@ func (x CodeChangeKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CodeChangeKind.Descriptor instead.
 func (CodeChangeKind) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{5}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{6}
 }
 
 // FINDING_CODE_MODULE_SIGNATURE b & 0xff: what WinVerifyTrust says about the file on disk
@@ -525,11 +581,11 @@ func (x ModuleSignature) String() string {
 }
 
 func (ModuleSignature) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[6].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[7].Descriptor()
 }
 
 func (ModuleSignature) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[6]
+	return &file_carthago_v1_handshake_proto_enumTypes[7]
 }
 
 func (x ModuleSignature) Number() protoreflect.EnumNumber {
@@ -538,7 +594,7 @@ func (x ModuleSignature) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ModuleSignature.Descriptor instead.
 func (ModuleSignature) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{6}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{7}
 }
 
 // Bits in FINDING_CODE_UNBACKED_EXEC b >> 48.
@@ -581,11 +637,11 @@ func (x UnbackedFlags) String() string {
 }
 
 func (UnbackedFlags) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[7].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[8].Descriptor()
 }
 
 func (UnbackedFlags) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[7]
+	return &file_carthago_v1_handshake_proto_enumTypes[8]
 }
 
 func (x UnbackedFlags) Number() protoreflect.EnumNumber {
@@ -594,7 +650,7 @@ func (x UnbackedFlags) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UnbackedFlags.Descriptor instead.
 func (UnbackedFlags) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{7}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{8}
 }
 
 // Bits in FINDING_CODE_DEBUGGER a.
@@ -643,11 +699,11 @@ func (x DebugSignal) String() string {
 }
 
 func (DebugSignal) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[8].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[9].Descriptor()
 }
 
 func (DebugSignal) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[8]
+	return &file_carthago_v1_handshake_proto_enumTypes[9]
 }
 
 func (x DebugSignal) Number() protoreflect.EnumNumber {
@@ -656,7 +712,7 @@ func (x DebugSignal) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DebugSignal.Descriptor instead.
 func (DebugSignal) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{8}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{9}
 }
 
 type ModulePathClass int32
@@ -692,11 +748,11 @@ func (x ModulePathClass) String() string {
 }
 
 func (ModulePathClass) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[9].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[10].Descriptor()
 }
 
 func (ModulePathClass) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[9]
+	return &file_carthago_v1_handshake_proto_enumTypes[10]
 }
 
 func (x ModulePathClass) Number() protoreflect.EnumNumber {
@@ -705,7 +761,7 @@ func (x ModulePathClass) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ModulePathClass.Descriptor instead.
 func (ModulePathClass) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{9}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{10}
 }
 
 // Curated exports checked for inline hooks (timing APIs for speedhacks, loader and query
@@ -776,11 +832,11 @@ func (x WatchedApi) String() string {
 }
 
 func (WatchedApi) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[10].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[11].Descriptor()
 }
 
 func (WatchedApi) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[10]
+	return &file_carthago_v1_handshake_proto_enumTypes[11]
 }
 
 func (x WatchedApi) Number() protoreflect.EnumNumber {
@@ -789,7 +845,218 @@ func (x WatchedApi) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use WatchedApi.Descriptor instead.
 func (WatchedApi) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{10}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{11}
+}
+
+// Why a scan pass could not observe what it is there to observe.
+type ScanFail int32
+
+const (
+	ScanFail_SCAN_FAIL_UNSPECIFIED ScanFail = 0
+	ScanFail_SCAN_FAIL_UNAVAILABLE ScanFail = 1 // the job cannot work on this system
+	ScanFail_SCAN_FAIL_DENIED      ScanFail = 2 // the system refused access
+	ScanFail_SCAN_FAIL_READ        ScanFail = 3 // a read of memory, a file or a system table failed
+	ScanFail_SCAN_FAIL_INTERNAL    ScanFail = 4
+)
+
+// Enum value maps for ScanFail.
+var (
+	ScanFail_name = map[int32]string{
+		0: "SCAN_FAIL_UNSPECIFIED",
+		1: "SCAN_FAIL_UNAVAILABLE",
+		2: "SCAN_FAIL_DENIED",
+		3: "SCAN_FAIL_READ",
+		4: "SCAN_FAIL_INTERNAL",
+	}
+	ScanFail_value = map[string]int32{
+		"SCAN_FAIL_UNSPECIFIED": 0,
+		"SCAN_FAIL_UNAVAILABLE": 1,
+		"SCAN_FAIL_DENIED":      2,
+		"SCAN_FAIL_READ":        3,
+		"SCAN_FAIL_INTERNAL":    4,
+	}
+)
+
+func (x ScanFail) Enum() *ScanFail {
+	p := new(ScanFail)
+	*p = x
+	return p
+}
+
+func (x ScanFail) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ScanFail) Descriptor() protoreflect.EnumDescriptor {
+	return file_carthago_v1_handshake_proto_enumTypes[12].Descriptor()
+}
+
+func (ScanFail) Type() protoreflect.EnumType {
+	return &file_carthago_v1_handshake_proto_enumTypes[12]
+}
+
+func (x ScanFail) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ScanFail.Descriptor instead.
+func (ScanFail) EnumDescriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{12}
+}
+
+type ScannerState int32
+
+const (
+	ScannerState_SCANNER_STATE_UNSPECIFIED ScannerState = 0 // a client that predates this message
+	ScannerState_SCANNER_STATE_RUNNING     ScannerState = 1
+	ScannerState_SCANNER_STATE_UNAVAILABLE ScannerState = 2 // the scan scheduler could not be started
+)
+
+// Enum value maps for ScannerState.
+var (
+	ScannerState_name = map[int32]string{
+		0: "SCANNER_STATE_UNSPECIFIED",
+		1: "SCANNER_STATE_RUNNING",
+		2: "SCANNER_STATE_UNAVAILABLE",
+	}
+	ScannerState_value = map[string]int32{
+		"SCANNER_STATE_UNSPECIFIED": 0,
+		"SCANNER_STATE_RUNNING":     1,
+		"SCANNER_STATE_UNAVAILABLE": 2,
+	}
+)
+
+func (x ScannerState) Enum() *ScannerState {
+	p := new(ScannerState)
+	*p = x
+	return p
+}
+
+func (x ScannerState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ScannerState) Descriptor() protoreflect.EnumDescriptor {
+	return file_carthago_v1_handshake_proto_enumTypes[13].Descriptor()
+}
+
+func (ScannerState) Type() protoreflect.EnumType {
+	return &file_carthago_v1_handshake_proto_enumTypes[13]
+}
+
+func (x ScannerState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ScannerState.Descriptor instead.
+func (ScannerState) EnumDescriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{13}
+}
+
+type ScanChallengeKind int32
+
+const (
+	ScanChallengeKind_SCAN_CHALLENGE_KIND_UNSPECIFIED ScanChallengeKind = 0
+	// Run the named scan job's next pass now and say how it ended.
+	ScanChallengeKind_SCAN_CHALLENGE_KIND_RUN_JOB ScanChallengeKind = 1
+	// A keyed digest of rva..rva+length of the SDK's own code as loaded.
+	ScanChallengeKind_SCAN_CHALLENGE_KIND_SELF_CODE ScanChallengeKind = 2
+)
+
+// Enum value maps for ScanChallengeKind.
+var (
+	ScanChallengeKind_name = map[int32]string{
+		0: "SCAN_CHALLENGE_KIND_UNSPECIFIED",
+		1: "SCAN_CHALLENGE_KIND_RUN_JOB",
+		2: "SCAN_CHALLENGE_KIND_SELF_CODE",
+	}
+	ScanChallengeKind_value = map[string]int32{
+		"SCAN_CHALLENGE_KIND_UNSPECIFIED": 0,
+		"SCAN_CHALLENGE_KIND_RUN_JOB":     1,
+		"SCAN_CHALLENGE_KIND_SELF_CODE":   2,
+	}
+)
+
+func (x ScanChallengeKind) Enum() *ScanChallengeKind {
+	p := new(ScanChallengeKind)
+	*p = x
+	return p
+}
+
+func (x ScanChallengeKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ScanChallengeKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_carthago_v1_handshake_proto_enumTypes[14].Descriptor()
+}
+
+func (ScanChallengeKind) Type() protoreflect.EnumType {
+	return &file_carthago_v1_handshake_proto_enumTypes[14]
+}
+
+func (x ScanChallengeKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ScanChallengeKind.Descriptor instead.
+func (ScanChallengeKind) EnumDescriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{14}
+}
+
+type ScanAnswerStatus int32
+
+const (
+	ScanAnswerStatus_SCAN_ANSWER_STATUS_UNSPECIFIED ScanAnswerStatus = 0
+	ScanAnswerStatus_SCAN_ANSWER_STATUS_OK          ScanAnswerStatus = 1
+	ScanAnswerStatus_SCAN_ANSWER_STATUS_UNSUPPORTED ScanAnswerStatus = 2 // no such check or job in this client
+	ScanAnswerStatus_SCAN_ANSWER_STATUS_FAILED      ScanAnswerStatus = 3 // the check ran and could not observe
+	ScanAnswerStatus_SCAN_ANSWER_STATUS_UNAVAILABLE ScanAnswerStatus = 4 // the job is quarantined or does not run now
+)
+
+// Enum value maps for ScanAnswerStatus.
+var (
+	ScanAnswerStatus_name = map[int32]string{
+		0: "SCAN_ANSWER_STATUS_UNSPECIFIED",
+		1: "SCAN_ANSWER_STATUS_OK",
+		2: "SCAN_ANSWER_STATUS_UNSUPPORTED",
+		3: "SCAN_ANSWER_STATUS_FAILED",
+		4: "SCAN_ANSWER_STATUS_UNAVAILABLE",
+	}
+	ScanAnswerStatus_value = map[string]int32{
+		"SCAN_ANSWER_STATUS_UNSPECIFIED": 0,
+		"SCAN_ANSWER_STATUS_OK":          1,
+		"SCAN_ANSWER_STATUS_UNSUPPORTED": 2,
+		"SCAN_ANSWER_STATUS_FAILED":      3,
+		"SCAN_ANSWER_STATUS_UNAVAILABLE": 4,
+	}
+)
+
+func (x ScanAnswerStatus) Enum() *ScanAnswerStatus {
+	p := new(ScanAnswerStatus)
+	*p = x
+	return p
+}
+
+func (x ScanAnswerStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ScanAnswerStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_carthago_v1_handshake_proto_enumTypes[15].Descriptor()
+}
+
+func (ScanAnswerStatus) Type() protoreflect.EnumType {
+	return &file_carthago_v1_handshake_proto_enumTypes[15]
+}
+
+func (x ScanAnswerStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ScanAnswerStatus.Descriptor instead.
+func (ScanAnswerStatus) EnumDescriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{15}
 }
 
 // Why a session was flagged, as a broad category. Which rule fired, its scores and its
@@ -846,11 +1113,11 @@ func (x EnforcementCategory) String() string {
 }
 
 func (EnforcementCategory) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[11].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[16].Descriptor()
 }
 
 func (EnforcementCategory) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[11]
+	return &file_carthago_v1_handshake_proto_enumTypes[16]
 }
 
 func (x EnforcementCategory) Number() protoreflect.EnumNumber {
@@ -859,7 +1126,7 @@ func (x EnforcementCategory) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EnforcementCategory.Descriptor instead.
 func (EnforcementCategory) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{11}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{16}
 }
 
 type EnforcementSeverity int32
@@ -898,11 +1165,11 @@ func (x EnforcementSeverity) String() string {
 }
 
 func (EnforcementSeverity) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[12].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[17].Descriptor()
 }
 
 func (EnforcementSeverity) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[12]
+	return &file_carthago_v1_handshake_proto_enumTypes[17]
 }
 
 func (x EnforcementSeverity) Number() protoreflect.EnumNumber {
@@ -911,7 +1178,7 @@ func (x EnforcementSeverity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EnforcementSeverity.Descriptor instead.
 func (EnforcementSeverity) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{12}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{17}
 }
 
 type DeviceKey struct {
@@ -2237,13 +2504,19 @@ func (x *InputStats) GetFocusedMs() uint64 {
 	return 0
 }
 
-// Per scan family: completed passes so far (coverage accounting, plan §5.3).
+// Per scan family: completed passes so far (coverage accounting, plan §5.3). All counters
+// are cumulative for the session and never go down.
 type JobCoverage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Job           string                 `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
-	RunsCompleted uint64                 `protobuf:"varint,2,opt,name=runs_completed,json=runsCompleted,proto3" json:"runs_completed,omitempty"`
+	RunsCompleted uint64                 `protobuf:"varint,2,opt,name=runs_completed,json=runsCompleted,proto3" json:"runs_completed,omitempty"` // passes that ran to their end and observed
 	Overruns      uint64                 `protobuf:"varint,3,opt,name=overruns,proto3" json:"overruns,omitempty"`
 	Quarantined   bool                   `protobuf:"varint,4,opt,name=quarantined,proto3" json:"quarantined,omitempty"`
+	RunsFailed    uint64                 `protobuf:"varint,5,opt,name=runs_failed,json=runsFailed,proto3" json:"runs_failed,omitempty"`    // passes that ran to their end and could not observe
+	LastFail      uint32                 `protobuf:"varint,6,opt,name=last_fail,json=lastFail,proto3" json:"last_fail,omitempty"`          // ScanFail of the latest failed pass
+	Unavailable   bool                   `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`                    // the latest pass said the job cannot work on this system
+	RunsAborted   uint64                 `protobuf:"varint,8,opt,name=runs_aborted,json=runsAborted,proto3" json:"runs_aborted,omitempty"` // passes cut off by the job's CPU budget
+	Panics        uint64                 `protobuf:"varint,9,opt,name=panics,proto3" json:"panics,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2306,21 +2579,329 @@ func (x *JobCoverage) GetQuarantined() bool {
 	return false
 }
 
-type Heartbeat struct {
+func (x *JobCoverage) GetRunsFailed() uint64 {
+	if x != nil {
+		return x.RunsFailed
+	}
+	return 0
+}
+
+func (x *JobCoverage) GetLastFail() uint32 {
+	if x != nil {
+		return x.LastFail
+	}
+	return 0
+}
+
+func (x *JobCoverage) GetUnavailable() bool {
+	if x != nil {
+		return x.Unavailable
+	}
+	return false
+}
+
+func (x *JobCoverage) GetRunsAborted() uint64 {
+	if x != nil {
+		return x.RunsAborted
+	}
+	return 0
+}
+
+func (x *JobCoverage) GetPanics() uint64 {
+	if x != nil {
+		return x.Panics
+	}
+	return 0
+}
+
+// What the client says about its own scanner. The gateway derives the session's coverage
+// from it. None of it is evidence against the player: a scanner that cannot run is missing
+// coverage, not a cheat.
+type ScannerStatus struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	State uint32                 `protobuf:"varint,1,opt,name=state,proto3" json:"state,omitempty"` // ScannerState
+	// Turns of the scan worker's loop. It wakes at least every 50 ms, so a value that stands
+	// still between two heartbeats means the worker is not running.
+	WorkerTicks       uint64 `protobuf:"varint,2,opt,name=worker_ticks,json=workerTicks,proto3" json:"worker_ticks,omitempty"`
+	Jobs              uint32 `protobuf:"varint,3,opt,name=jobs,proto3" json:"jobs,omitempty"`                                                    // scan jobs the scheduler holds
+	AnswersChallenges bool   `protobuf:"varint,4,opt,name=answers_challenges,json=answersChallenges,proto3" json:"answers_challenges,omitempty"` // this client answers ScanChallenge
+	// Which build of the SDK this is: SHA-256 over the executable sections of its file
+	// (proto/README.md, "Scan challenges"). Empty when the file could not be read.
+	SdkCodeId []byte `protobuf:"bytes,5,opt,name=sdk_code_id,json=sdkCodeId,proto3" json:"sdk_code_id,omitempty"`
+	// The suspend count of the scan worker thread as the SDK's own thread read it; 0 when
+	// it is running or the count could not be read.
+	WorkerSuspended uint32 `protobuf:"varint,6,opt,name=worker_suspended,json=workerSuspended,proto3" json:"worker_suspended,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ScannerStatus) Reset() {
+	*x = ScannerStatus{}
+	mi := &file_carthago_v1_handshake_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScannerStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScannerStatus) ProtoMessage() {}
+
+func (x *ScannerStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_carthago_v1_handshake_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScannerStatus.ProtoReflect.Descriptor instead.
+func (*ScannerStatus) Descriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ScannerStatus) GetState() uint32 {
+	if x != nil {
+		return x.State
+	}
+	return 0
+}
+
+func (x *ScannerStatus) GetWorkerTicks() uint64 {
+	if x != nil {
+		return x.WorkerTicks
+	}
+	return 0
+}
+
+func (x *ScannerStatus) GetJobs() uint32 {
+	if x != nil {
+		return x.Jobs
+	}
+	return 0
+}
+
+func (x *ScannerStatus) GetAnswersChallenges() bool {
+	if x != nil {
+		return x.AnswersChallenges
+	}
+	return false
+}
+
+func (x *ScannerStatus) GetSdkCodeId() []byte {
+	if x != nil {
+		return x.SdkCodeId
+	}
+	return nil
+}
+
+func (x *ScannerStatus) GetWorkerSuspended() uint32 {
+	if x != nil {
+		return x.WorkerSuspended
+	}
+	return 0
+}
+
+// A check the gateway asks the scan worker for. It is data, never code: a client answers
+// the kinds it knows and says "unsupported" to the rest.
+type ScanChallenge struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Activity      uint32                 `protobuf:"varint,1,opt,name=activity,proto3" json:"activity,omitempty"` // 0 gameplay, 1 menu, 2 loading
-	Sched         *SchedSummary          `protobuf:"bytes,2,opt,name=sched,proto3" json:"sched,omitempty"`
-	Findings      []*Finding             `protobuf:"bytes,3,rep,name=findings,proto3" json:"findings,omitempty"`
-	Time          *TimeSample            `protobuf:"bytes,4,opt,name=time,proto3" json:"time,omitempty"`
-	Input         *InputStats            `protobuf:"bytes,5,opt,name=input,proto3" json:"input,omitempty"`
-	Coverage      []*JobCoverage         `protobuf:"bytes,6,rep,name=coverage,proto3" json:"coverage,omitempty"`
+	Id            uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Kind          uint32                 `protobuf:"varint,2,opt,name=kind,proto3" json:"kind,omitempty"`                               // ScanChallengeKind
+	Nonce         []byte                 `protobuf:"bytes,3,opt,name=nonce,proto3" json:"nonce,omitempty"`                              // 32 random bytes, new for every challenge
+	DeadlineMs    uint32                 `protobuf:"varint,4,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"` // the answer is late this long after the challenge was sent
+	Job           string                 `protobuf:"bytes,5,opt,name=job,proto3" json:"job,omitempty"`                                  // RUN_JOB
+	Rva           uint32                 `protobuf:"varint,6,opt,name=rva,proto3" json:"rva,omitempty"`                                 // SELF_CODE
+	Length        uint32                 `protobuf:"varint,7,opt,name=length,proto3" json:"length,omitempty"`                           // SELF_CODE, at most 65536
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
+func (x *ScanChallenge) Reset() {
+	*x = ScanChallenge{}
+	mi := &file_carthago_v1_handshake_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanChallenge) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanChallenge) ProtoMessage() {}
+
+func (x *ScanChallenge) ProtoReflect() protoreflect.Message {
+	mi := &file_carthago_v1_handshake_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanChallenge.ProtoReflect.Descriptor instead.
+func (*ScanChallenge) Descriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ScanChallenge) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *ScanChallenge) GetKind() uint32 {
+	if x != nil {
+		return x.Kind
+	}
+	return 0
+}
+
+func (x *ScanChallenge) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *ScanChallenge) GetDeadlineMs() uint32 {
+	if x != nil {
+		return x.DeadlineMs
+	}
+	return 0
+}
+
+func (x *ScanChallenge) GetJob() string {
+	if x != nil {
+		return x.Job
+	}
+	return ""
+}
+
+func (x *ScanChallenge) GetRva() uint32 {
+	if x != nil {
+		return x.Rva
+	}
+	return 0
+}
+
+func (x *ScanChallenge) GetLength() uint32 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
+type ScanAnswer struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Status uint32                 `protobuf:"varint,2,opt,name=status,proto3" json:"status,omitempty"` // ScanAnswerStatus
+	// HMAC-SHA-256 under the challenge's nonce (proto/README.md, "Scan challenges").
+	Digest        []byte `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
+	RunsCompleted uint64 `protobuf:"varint,4,opt,name=runs_completed,json=runsCompleted,proto3" json:"runs_completed,omitempty"` // RUN_JOB: the job's completed passes after the answering one
+	WorkerTicks   uint64 `protobuf:"varint,5,opt,name=worker_ticks,json=workerTicks,proto3" json:"worker_ticks,omitempty"`       // the worker's tick counter when it answered
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanAnswer) Reset() {
+	*x = ScanAnswer{}
+	mi := &file_carthago_v1_handshake_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanAnswer) ProtoMessage() {}
+
+func (x *ScanAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_carthago_v1_handshake_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanAnswer.ProtoReflect.Descriptor instead.
+func (*ScanAnswer) Descriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ScanAnswer) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *ScanAnswer) GetStatus() uint32 {
+	if x != nil {
+		return x.Status
+	}
+	return 0
+}
+
+func (x *ScanAnswer) GetDigest() []byte {
+	if x != nil {
+		return x.Digest
+	}
+	return nil
+}
+
+func (x *ScanAnswer) GetRunsCompleted() uint64 {
+	if x != nil {
+		return x.RunsCompleted
+	}
+	return 0
+}
+
+func (x *ScanAnswer) GetWorkerTicks() uint64 {
+	if x != nil {
+		return x.WorkerTicks
+	}
+	return 0
+}
+
+type Heartbeat struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Activity uint32                 `protobuf:"varint,1,opt,name=activity,proto3" json:"activity,omitempty"` // 0 gameplay, 1 menu, 2 loading
+	Sched    *SchedSummary          `protobuf:"bytes,2,opt,name=sched,proto3" json:"sched,omitempty"`
+	Findings []*Finding             `protobuf:"bytes,3,rep,name=findings,proto3" json:"findings,omitempty"`
+	Time     *TimeSample            `protobuf:"bytes,4,opt,name=time,proto3" json:"time,omitempty"`
+	Input    *InputStats            `protobuf:"bytes,5,opt,name=input,proto3" json:"input,omitempty"`
+	Coverage []*JobCoverage         `protobuf:"bytes,6,rep,name=coverage,proto3" json:"coverage,omitempty"`
+	// 1, 2, 3, ... for the heartbeats of one session; 0 from a client that predates it. The
+	// frame sequence already rules out replay and reordering on the wire; this number makes
+	// a heartbeat the client made and never sent visible.
+	Seq uint64 `protobuf:"varint,7,opt,name=seq,proto3" json:"seq,omitempty"`
+	// server_ts_ms of the latest server message the client had read when it made this
+	// heartbeat; 0 from a client that predates it. It bounds how old the heartbeat is.
+	EchoServerTsMs uint64         `protobuf:"varint,8,opt,name=echo_server_ts_ms,json=echoServerTsMs,proto3" json:"echo_server_ts_ms,omitempty"`
+	Scanner        *ScannerStatus `protobuf:"bytes,9,opt,name=scanner,proto3" json:"scanner,omitempty"`
+	Answers        []*ScanAnswer  `protobuf:"bytes,10,rep,name=answers,proto3" json:"answers,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[18]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2332,7 +2913,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[18]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2345,7 +2926,7 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{18}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Heartbeat) GetActivity() uint32 {
@@ -2390,17 +2971,46 @@ func (x *Heartbeat) GetCoverage() []*JobCoverage {
 	return nil
 }
 
+func (x *Heartbeat) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetEchoServerTsMs() uint64 {
+	if x != nil {
+		return x.EchoServerTsMs
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetScanner() *ScannerStatus {
+	if x != nil {
+		return x.Scanner
+	}
+	return nil
+}
+
+func (x *Heartbeat) GetAnswers() []*ScanAnswer {
+	if x != nil {
+		return x.Answers
+	}
+	return nil
+}
+
 type HeartbeatAck struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	RenewedToken       string                 `protobuf:"bytes,1,opt,name=renewed_token,json=renewedToken,proto3" json:"renewed_token,omitempty"` // set when the current token is close to expiry
 	RenewedExpiresAtMs uint64                 `protobuf:"varint,2,opt,name=renewed_expires_at_ms,json=renewedExpiresAtMs,proto3" json:"renewed_expires_at_ms,omitempty"`
+	Challenge          *ScanChallenge         `protobuf:"bytes,3,opt,name=challenge,proto3" json:"challenge,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
 
 func (x *HeartbeatAck) Reset() {
 	*x = HeartbeatAck{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[19]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2412,7 +3022,7 @@ func (x *HeartbeatAck) String() string {
 func (*HeartbeatAck) ProtoMessage() {}
 
 func (x *HeartbeatAck) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[19]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2425,7 +3035,7 @@ func (x *HeartbeatAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeartbeatAck.ProtoReflect.Descriptor instead.
 func (*HeartbeatAck) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{19}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *HeartbeatAck) GetRenewedToken() string {
@@ -2442,6 +3052,13 @@ func (x *HeartbeatAck) GetRenewedExpiresAtMs() uint64 {
 	return 0
 }
 
+func (x *HeartbeatAck) GetChallenge() *ScanChallenge {
+	if x != nil {
+		return x.Challenge
+	}
+	return nil
+}
+
 type Kicked struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
@@ -2451,7 +3068,7 @@ type Kicked struct {
 
 func (x *Kicked) Reset() {
 	*x = Kicked{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[20]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2463,7 +3080,7 @@ func (x *Kicked) String() string {
 func (*Kicked) ProtoMessage() {}
 
 func (x *Kicked) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[20]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2476,7 +3093,7 @@ func (x *Kicked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Kicked.ProtoReflect.Descriptor instead.
 func (*Kicked) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{20}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Kicked) GetReason() string {
@@ -2496,7 +3113,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[21]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2508,7 +3125,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[21]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2521,7 +3138,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{21}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Error) GetCode() string {
@@ -2553,7 +3170,7 @@ type EnforcementNoticeBody struct {
 
 func (x *EnforcementNoticeBody) Reset() {
 	*x = EnforcementNoticeBody{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[22]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2565,7 +3182,7 @@ func (x *EnforcementNoticeBody) String() string {
 func (*EnforcementNoticeBody) ProtoMessage() {}
 
 func (x *EnforcementNoticeBody) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[22]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2578,7 +3195,7 @@ func (x *EnforcementNoticeBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnforcementNoticeBody.ProtoReflect.Descriptor instead.
 func (*EnforcementNoticeBody) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{22}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *EnforcementNoticeBody) GetNoticeId() []byte {
@@ -2645,7 +3262,7 @@ type EnforcementNotice struct {
 
 func (x *EnforcementNotice) Reset() {
 	*x = EnforcementNotice{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[23]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2657,7 +3274,7 @@ func (x *EnforcementNotice) String() string {
 func (*EnforcementNotice) ProtoMessage() {}
 
 func (x *EnforcementNotice) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[23]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2670,7 +3287,7 @@ func (x *EnforcementNotice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnforcementNotice.ProtoReflect.Descriptor instead.
 func (*EnforcementNotice) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{23}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EnforcementNotice) GetBody() []byte {
@@ -2707,7 +3324,7 @@ type BanRefusalBody struct {
 
 func (x *BanRefusalBody) Reset() {
 	*x = BanRefusalBody{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[24]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2719,7 +3336,7 @@ func (x *BanRefusalBody) String() string {
 func (*BanRefusalBody) ProtoMessage() {}
 
 func (x *BanRefusalBody) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[24]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2732,7 +3349,7 @@ func (x *BanRefusalBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BanRefusalBody.ProtoReflect.Descriptor instead.
 func (*BanRefusalBody) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{24}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *BanRefusalBody) GetSessionId() []byte {
@@ -2784,7 +3401,7 @@ type BanRefusal struct {
 
 func (x *BanRefusal) Reset() {
 	*x = BanRefusal{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[25]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2796,7 +3413,7 @@ func (x *BanRefusal) String() string {
 func (*BanRefusal) ProtoMessage() {}
 
 func (x *BanRefusal) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[25]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2809,7 +3426,7 @@ func (x *BanRefusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BanRefusal.ProtoReflect.Descriptor instead.
 func (*BanRefusal) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{25}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *BanRefusal) GetBody() []byte {
@@ -2850,7 +3467,7 @@ type ClientMsg struct {
 
 func (x *ClientMsg) Reset() {
 	*x = ClientMsg{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[26]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2862,7 +3479,7 @@ func (x *ClientMsg) String() string {
 func (*ClientMsg) ProtoMessage() {}
 
 func (x *ClientMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[26]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2875,7 +3492,7 @@ func (x *ClientMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientMsg.ProtoReflect.Descriptor instead.
 func (*ClientMsg) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{26}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ClientMsg) GetSeq() uint64 {
@@ -2960,7 +3577,7 @@ type ServerMsg struct {
 
 func (x *ServerMsg) Reset() {
 	*x = ServerMsg{}
-	mi := &file_carthago_v1_handshake_proto_msgTypes[27]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2972,7 +3589,7 @@ func (x *ServerMsg) String() string {
 func (*ServerMsg) ProtoMessage() {}
 
 func (x *ServerMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_carthago_v1_handshake_proto_msgTypes[27]
+	mi := &file_carthago_v1_handshake_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2985,7 +3602,7 @@ func (x *ServerMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMsg.ProtoReflect.Descriptor instead.
 func (*ServerMsg) Descriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{27}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ServerMsg) GetSeq() uint64 {
@@ -3236,22 +3853,57 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\binjected\x18\x02 \x01(\x04R\binjected\x12*\n" +
 	"\x11lower_il_injected\x18\x03 \x01(\x04R\x0flowerIlInjected\x12\x1d\n" +
 	"\n" +
-	"focused_ms\x18\x04 \x01(\x04R\tfocusedMs\"\x84\x01\n" +
+	"focused_ms\x18\x04 \x01(\x04R\tfocusedMs\"\x9f\x02\n" +
 	"\vJobCoverage\x12\x10\n" +
 	"\x03job\x18\x01 \x01(\tR\x03job\x12%\n" +
 	"\x0eruns_completed\x18\x02 \x01(\x04R\rrunsCompleted\x12\x1a\n" +
 	"\boverruns\x18\x03 \x01(\x04R\boverruns\x12 \n" +
-	"\vquarantined\x18\x04 \x01(\bR\vquarantined\"\x9c\x02\n" +
+	"\vquarantined\x18\x04 \x01(\bR\vquarantined\x12\x1f\n" +
+	"\vruns_failed\x18\x05 \x01(\x04R\n" +
+	"runsFailed\x12\x1b\n" +
+	"\tlast_fail\x18\x06 \x01(\rR\blastFail\x12 \n" +
+	"\vunavailable\x18\a \x01(\bR\vunavailable\x12!\n" +
+	"\fruns_aborted\x18\b \x01(\x04R\vrunsAborted\x12\x16\n" +
+	"\x06panics\x18\t \x01(\x04R\x06panics\"\xd6\x01\n" +
+	"\rScannerStatus\x12\x14\n" +
+	"\x05state\x18\x01 \x01(\rR\x05state\x12!\n" +
+	"\fworker_ticks\x18\x02 \x01(\x04R\vworkerTicks\x12\x12\n" +
+	"\x04jobs\x18\x03 \x01(\rR\x04jobs\x12-\n" +
+	"\x12answers_challenges\x18\x04 \x01(\bR\x11answersChallenges\x12\x1e\n" +
+	"\vsdk_code_id\x18\x05 \x01(\fR\tsdkCodeId\x12)\n" +
+	"\x10worker_suspended\x18\x06 \x01(\rR\x0fworkerSuspended\"\xa6\x01\n" +
+	"\rScanChallenge\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\rR\x04kind\x12\x14\n" +
+	"\x05nonce\x18\x03 \x01(\fR\x05nonce\x12\x1f\n" +
+	"\vdeadline_ms\x18\x04 \x01(\rR\n" +
+	"deadlineMs\x12\x10\n" +
+	"\x03job\x18\x05 \x01(\tR\x03job\x12\x10\n" +
+	"\x03rva\x18\x06 \x01(\rR\x03rva\x12\x16\n" +
+	"\x06length\x18\a \x01(\rR\x06length\"\x96\x01\n" +
+	"\n" +
+	"ScanAnswer\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\rR\x06status\x12\x16\n" +
+	"\x06digest\x18\x03 \x01(\fR\x06digest\x12%\n" +
+	"\x0eruns_completed\x18\x04 \x01(\x04R\rrunsCompleted\x12!\n" +
+	"\fworker_ticks\x18\x05 \x01(\x04R\vworkerTicks\"\xc2\x03\n" +
 	"\tHeartbeat\x12\x1a\n" +
 	"\bactivity\x18\x01 \x01(\rR\bactivity\x12/\n" +
 	"\x05sched\x18\x02 \x01(\v2\x19.carthago.v1.SchedSummaryR\x05sched\x120\n" +
 	"\bfindings\x18\x03 \x03(\v2\x14.carthago.v1.FindingR\bfindings\x12+\n" +
 	"\x04time\x18\x04 \x01(\v2\x17.carthago.v1.TimeSampleR\x04time\x12-\n" +
 	"\x05input\x18\x05 \x01(\v2\x17.carthago.v1.InputStatsR\x05input\x124\n" +
-	"\bcoverage\x18\x06 \x03(\v2\x18.carthago.v1.JobCoverageR\bcoverage\"f\n" +
+	"\bcoverage\x18\x06 \x03(\v2\x18.carthago.v1.JobCoverageR\bcoverage\x12\x10\n" +
+	"\x03seq\x18\a \x01(\x04R\x03seq\x12)\n" +
+	"\x11echo_server_ts_ms\x18\b \x01(\x04R\x0eechoServerTsMs\x124\n" +
+	"\ascanner\x18\t \x01(\v2\x1a.carthago.v1.ScannerStatusR\ascanner\x121\n" +
+	"\aanswers\x18\n" +
+	" \x03(\v2\x17.carthago.v1.ScanAnswerR\aanswers\"\xa0\x01\n" +
 	"\fHeartbeatAck\x12#\n" +
 	"\rrenewed_token\x18\x01 \x01(\tR\frenewedToken\x121\n" +
-	"\x15renewed_expires_at_ms\x18\x02 \x01(\x04R\x12renewedExpiresAtMs\" \n" +
+	"\x15renewed_expires_at_ms\x18\x02 \x01(\x04R\x12renewedExpiresAtMs\x128\n" +
+	"\tchallenge\x18\x03 \x01(\v2\x1a.carthago.v1.ScanChallengeR\tchallenge\" \n" +
 	"\x06Kicked\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"5\n" +
 	"\x05Error\x12\x12\n" +
@@ -3319,7 +3971,7 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"$DRIVER_LIST_UNAVAILABLE_NO_INTERFACE\x10\x01\x12$\n" +
 	" DRIVER_LIST_UNAVAILABLE_HVCI_OFF\x10\x02\x12#\n" +
 	"\x1fDRIVER_LIST_UNAVAILABLE_VBS_OFF\x10\x03\x12\"\n" +
-	"\x1eDRIVER_LIST_UNAVAILABLE_FAILED\x10\x04*\x92\x05\n" +
+	"\x1eDRIVER_LIST_UNAVAILABLE_FAILED\x10\x04*\xaf\x05\n" +
 	"\vFindingCode\x12\x1c\n" +
 	"\x18FINDING_CODE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dFINDING_CODE_MODULE_NOT_IMAGE\x10\x01\x12$\n" +
@@ -3340,7 +3992,12 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\"FINDING_CODE_EXTERNAL_EXEC_REGIONS\x10\x0f\x12&\n" +
 	"\"FINDING_CODE_EXTERNAL_MAPPED_IMAGE\x10\x10\x12%\n" +
 	"!FINDING_CODE_EXTERNAL_CODE_CHANGE\x10\x11\x12\x1c\n" +
-	"\x18FINDING_CODE_MODULE_FILE\x10\x12*\x86\x02\n" +
+	"\x18FINDING_CODE_MODULE_FILE\x10\x12\x12\x1b\n" +
+	"\x17FINDING_CODE_SELF_CHECK\x10\x13*g\n" +
+	"\rSelfCheckKind\x12\x1f\n" +
+	"\x1bSELF_CHECK_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14SELF_CHECK_KIND_CODE\x10\x01\x12\x1b\n" +
+	"\x17SELF_CHECK_KIND_EXPORTS\x10\x02*\x86\x02\n" +
 	"\rObservedFlags\x12\x17\n" +
 	"\x13OBSERVED_FLAGS_NONE\x10\x00\x12\x1e\n" +
 	"\x1aOBSERVED_FLAGS_AFTER_START\x10\x01\x12\x1b\n" +
@@ -3400,7 +4057,27 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\x12'\n" +
 	"#WATCHED_API_KERNEL32_LOAD_LIBRARY_A\x10\v\x12'\n" +
 	"#WATCHED_API_KERNEL32_LOAD_LIBRARY_W\x10\f\x12,\n" +
-	"(WATCHED_API_KERNELBASE_LOAD_LIBRARY_EX_A\x10\r*\xa0\x02\n" +
+	"(WATCHED_API_KERNELBASE_LOAD_LIBRARY_EX_A\x10\r*\x82\x01\n" +
+	"\bScanFail\x12\x19\n" +
+	"\x15SCAN_FAIL_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15SCAN_FAIL_UNAVAILABLE\x10\x01\x12\x14\n" +
+	"\x10SCAN_FAIL_DENIED\x10\x02\x12\x12\n" +
+	"\x0eSCAN_FAIL_READ\x10\x03\x12\x16\n" +
+	"\x12SCAN_FAIL_INTERNAL\x10\x04*g\n" +
+	"\fScannerState\x12\x1d\n" +
+	"\x19SCANNER_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15SCANNER_STATE_RUNNING\x10\x01\x12\x1d\n" +
+	"\x19SCANNER_STATE_UNAVAILABLE\x10\x02*|\n" +
+	"\x11ScanChallengeKind\x12#\n" +
+	"\x1fSCAN_CHALLENGE_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bSCAN_CHALLENGE_KIND_RUN_JOB\x10\x01\x12!\n" +
+	"\x1dSCAN_CHALLENGE_KIND_SELF_CODE\x10\x02*\xb8\x01\n" +
+	"\x10ScanAnswerStatus\x12\"\n" +
+	"\x1eSCAN_ANSWER_STATUS_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15SCAN_ANSWER_STATUS_OK\x10\x01\x12\"\n" +
+	"\x1eSCAN_ANSWER_STATUS_UNSUPPORTED\x10\x02\x12\x1d\n" +
+	"\x19SCAN_ANSWER_STATUS_FAILED\x10\x03\x12\"\n" +
+	"\x1eSCAN_ANSWER_STATUS_UNAVAILABLE\x10\x04*\xa0\x02\n" +
 	"\x13EnforcementCategory\x12$\n" +
 	" ENFORCEMENT_CATEGORY_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19ENFORCEMENT_CATEGORY_TEST\x10\x01\x12'\n" +
@@ -3427,80 +4104,91 @@ func file_carthago_v1_handshake_proto_rawDescGZIP() []byte {
 	return file_carthago_v1_handshake_proto_rawDescData
 }
 
-var file_carthago_v1_handshake_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_carthago_v1_handshake_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_carthago_v1_handshake_proto_enumTypes = make([]protoimpl.EnumInfo, 18)
+var file_carthago_v1_handshake_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_carthago_v1_handshake_proto_goTypes = []any{
 	(DeviceKeyAlg)(0),             // 0: carthago.v1.DeviceKeyAlg
 	(DriverListUnavailable)(0),    // 1: carthago.v1.DriverListUnavailable
 	(FindingCode)(0),              // 2: carthago.v1.FindingCode
-	(ObservedFlags)(0),            // 3: carthago.v1.ObservedFlags
-	(HolderFlags)(0),              // 4: carthago.v1.HolderFlags
-	(CodeChangeKind)(0),           // 5: carthago.v1.CodeChangeKind
-	(ModuleSignature)(0),          // 6: carthago.v1.ModuleSignature
-	(UnbackedFlags)(0),            // 7: carthago.v1.UnbackedFlags
-	(DebugSignal)(0),              // 8: carthago.v1.DebugSignal
-	(ModulePathClass)(0),          // 9: carthago.v1.ModulePathClass
-	(WatchedApi)(0),               // 10: carthago.v1.WatchedApi
-	(EnforcementCategory)(0),      // 11: carthago.v1.EnforcementCategory
-	(EnforcementSeverity)(0),      // 12: carthago.v1.EnforcementSeverity
-	(*DeviceKey)(nil),             // 13: carthago.v1.DeviceKey
-	(*TpmEnrollment)(nil),         // 14: carthago.v1.TpmEnrollment
-	(*EnvReport)(nil),             // 15: carthago.v1.EnvReport
-	(*Hello)(nil),                 // 16: carthago.v1.Hello
-	(*EkChallenge)(nil),           // 17: carthago.v1.EkChallenge
-	(*AttestRequest)(nil),         // 18: carthago.v1.AttestRequest
-	(*ChallengeBody)(nil),         // 19: carthago.v1.ChallengeBody
-	(*Challenge)(nil),             // 20: carthago.v1.Challenge
-	(*Pcr)(nil),                   // 21: carthago.v1.Pcr
-	(*TpmEvidence)(nil),           // 22: carthago.v1.TpmEvidence
-	(*DriverList)(nil),            // 23: carthago.v1.DriverList
-	(*Prove)(nil),                 // 24: carthago.v1.Prove
-	(*Session)(nil),               // 25: carthago.v1.Session
-	(*Finding)(nil),               // 26: carthago.v1.Finding
-	(*SchedSummary)(nil),          // 27: carthago.v1.SchedSummary
-	(*TimeSample)(nil),            // 28: carthago.v1.TimeSample
-	(*InputStats)(nil),            // 29: carthago.v1.InputStats
-	(*JobCoverage)(nil),           // 30: carthago.v1.JobCoverage
-	(*Heartbeat)(nil),             // 31: carthago.v1.Heartbeat
-	(*HeartbeatAck)(nil),          // 32: carthago.v1.HeartbeatAck
-	(*Kicked)(nil),                // 33: carthago.v1.Kicked
-	(*Error)(nil),                 // 34: carthago.v1.Error
-	(*EnforcementNoticeBody)(nil), // 35: carthago.v1.EnforcementNoticeBody
-	(*EnforcementNotice)(nil),     // 36: carthago.v1.EnforcementNotice
-	(*BanRefusalBody)(nil),        // 37: carthago.v1.BanRefusalBody
-	(*BanRefusal)(nil),            // 38: carthago.v1.BanRefusal
-	(*ClientMsg)(nil),             // 39: carthago.v1.ClientMsg
-	(*ServerMsg)(nil),             // 40: carthago.v1.ServerMsg
+	(SelfCheckKind)(0),            // 3: carthago.v1.SelfCheckKind
+	(ObservedFlags)(0),            // 4: carthago.v1.ObservedFlags
+	(HolderFlags)(0),              // 5: carthago.v1.HolderFlags
+	(CodeChangeKind)(0),           // 6: carthago.v1.CodeChangeKind
+	(ModuleSignature)(0),          // 7: carthago.v1.ModuleSignature
+	(UnbackedFlags)(0),            // 8: carthago.v1.UnbackedFlags
+	(DebugSignal)(0),              // 9: carthago.v1.DebugSignal
+	(ModulePathClass)(0),          // 10: carthago.v1.ModulePathClass
+	(WatchedApi)(0),               // 11: carthago.v1.WatchedApi
+	(ScanFail)(0),                 // 12: carthago.v1.ScanFail
+	(ScannerState)(0),             // 13: carthago.v1.ScannerState
+	(ScanChallengeKind)(0),        // 14: carthago.v1.ScanChallengeKind
+	(ScanAnswerStatus)(0),         // 15: carthago.v1.ScanAnswerStatus
+	(EnforcementCategory)(0),      // 16: carthago.v1.EnforcementCategory
+	(EnforcementSeverity)(0),      // 17: carthago.v1.EnforcementSeverity
+	(*DeviceKey)(nil),             // 18: carthago.v1.DeviceKey
+	(*TpmEnrollment)(nil),         // 19: carthago.v1.TpmEnrollment
+	(*EnvReport)(nil),             // 20: carthago.v1.EnvReport
+	(*Hello)(nil),                 // 21: carthago.v1.Hello
+	(*EkChallenge)(nil),           // 22: carthago.v1.EkChallenge
+	(*AttestRequest)(nil),         // 23: carthago.v1.AttestRequest
+	(*ChallengeBody)(nil),         // 24: carthago.v1.ChallengeBody
+	(*Challenge)(nil),             // 25: carthago.v1.Challenge
+	(*Pcr)(nil),                   // 26: carthago.v1.Pcr
+	(*TpmEvidence)(nil),           // 27: carthago.v1.TpmEvidence
+	(*DriverList)(nil),            // 28: carthago.v1.DriverList
+	(*Prove)(nil),                 // 29: carthago.v1.Prove
+	(*Session)(nil),               // 30: carthago.v1.Session
+	(*Finding)(nil),               // 31: carthago.v1.Finding
+	(*SchedSummary)(nil),          // 32: carthago.v1.SchedSummary
+	(*TimeSample)(nil),            // 33: carthago.v1.TimeSample
+	(*InputStats)(nil),            // 34: carthago.v1.InputStats
+	(*JobCoverage)(nil),           // 35: carthago.v1.JobCoverage
+	(*ScannerStatus)(nil),         // 36: carthago.v1.ScannerStatus
+	(*ScanChallenge)(nil),         // 37: carthago.v1.ScanChallenge
+	(*ScanAnswer)(nil),            // 38: carthago.v1.ScanAnswer
+	(*Heartbeat)(nil),             // 39: carthago.v1.Heartbeat
+	(*HeartbeatAck)(nil),          // 40: carthago.v1.HeartbeatAck
+	(*Kicked)(nil),                // 41: carthago.v1.Kicked
+	(*Error)(nil),                 // 42: carthago.v1.Error
+	(*EnforcementNoticeBody)(nil), // 43: carthago.v1.EnforcementNoticeBody
+	(*EnforcementNotice)(nil),     // 44: carthago.v1.EnforcementNotice
+	(*BanRefusalBody)(nil),        // 45: carthago.v1.BanRefusalBody
+	(*BanRefusal)(nil),            // 46: carthago.v1.BanRefusal
+	(*ClientMsg)(nil),             // 47: carthago.v1.ClientMsg
+	(*ServerMsg)(nil),             // 48: carthago.v1.ServerMsg
 }
 var file_carthago_v1_handshake_proto_depIdxs = []int32{
 	0,  // 0: carthago.v1.DeviceKey.alg:type_name -> carthago.v1.DeviceKeyAlg
-	13, // 1: carthago.v1.Hello.device_key:type_name -> carthago.v1.DeviceKey
-	15, // 2: carthago.v1.Hello.env:type_name -> carthago.v1.EnvReport
-	14, // 3: carthago.v1.Hello.tpm_enrollment:type_name -> carthago.v1.TpmEnrollment
-	17, // 4: carthago.v1.AttestRequest.ek_challenge:type_name -> carthago.v1.EkChallenge
-	18, // 5: carthago.v1.ChallengeBody.attest:type_name -> carthago.v1.AttestRequest
-	21, // 6: carthago.v1.TpmEvidence.pcrs:type_name -> carthago.v1.Pcr
+	18, // 1: carthago.v1.Hello.device_key:type_name -> carthago.v1.DeviceKey
+	20, // 2: carthago.v1.Hello.env:type_name -> carthago.v1.EnvReport
+	19, // 3: carthago.v1.Hello.tpm_enrollment:type_name -> carthago.v1.TpmEnrollment
+	22, // 4: carthago.v1.AttestRequest.ek_challenge:type_name -> carthago.v1.EkChallenge
+	23, // 5: carthago.v1.ChallengeBody.attest:type_name -> carthago.v1.AttestRequest
+	26, // 6: carthago.v1.TpmEvidence.pcrs:type_name -> carthago.v1.Pcr
 	1,  // 7: carthago.v1.DriverList.unavailable:type_name -> carthago.v1.DriverListUnavailable
-	22, // 8: carthago.v1.Prove.attestation:type_name -> carthago.v1.TpmEvidence
-	23, // 9: carthago.v1.Prove.driver_list:type_name -> carthago.v1.DriverList
-	27, // 10: carthago.v1.Heartbeat.sched:type_name -> carthago.v1.SchedSummary
-	26, // 11: carthago.v1.Heartbeat.findings:type_name -> carthago.v1.Finding
-	28, // 12: carthago.v1.Heartbeat.time:type_name -> carthago.v1.TimeSample
-	29, // 13: carthago.v1.Heartbeat.input:type_name -> carthago.v1.InputStats
-	30, // 14: carthago.v1.Heartbeat.coverage:type_name -> carthago.v1.JobCoverage
-	24, // 15: carthago.v1.ClientMsg.prove:type_name -> carthago.v1.Prove
-	31, // 16: carthago.v1.ClientMsg.heartbeat:type_name -> carthago.v1.Heartbeat
-	25, // 17: carthago.v1.ServerMsg.session:type_name -> carthago.v1.Session
-	32, // 18: carthago.v1.ServerMsg.heartbeat_ack:type_name -> carthago.v1.HeartbeatAck
-	33, // 19: carthago.v1.ServerMsg.kicked:type_name -> carthago.v1.Kicked
-	34, // 20: carthago.v1.ServerMsg.error:type_name -> carthago.v1.Error
-	36, // 21: carthago.v1.ServerMsg.enforcement_notice:type_name -> carthago.v1.EnforcementNotice
-	38, // 22: carthago.v1.ServerMsg.banned:type_name -> carthago.v1.BanRefusal
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	27, // 8: carthago.v1.Prove.attestation:type_name -> carthago.v1.TpmEvidence
+	28, // 9: carthago.v1.Prove.driver_list:type_name -> carthago.v1.DriverList
+	32, // 10: carthago.v1.Heartbeat.sched:type_name -> carthago.v1.SchedSummary
+	31, // 11: carthago.v1.Heartbeat.findings:type_name -> carthago.v1.Finding
+	33, // 12: carthago.v1.Heartbeat.time:type_name -> carthago.v1.TimeSample
+	34, // 13: carthago.v1.Heartbeat.input:type_name -> carthago.v1.InputStats
+	35, // 14: carthago.v1.Heartbeat.coverage:type_name -> carthago.v1.JobCoverage
+	36, // 15: carthago.v1.Heartbeat.scanner:type_name -> carthago.v1.ScannerStatus
+	38, // 16: carthago.v1.Heartbeat.answers:type_name -> carthago.v1.ScanAnswer
+	37, // 17: carthago.v1.HeartbeatAck.challenge:type_name -> carthago.v1.ScanChallenge
+	29, // 18: carthago.v1.ClientMsg.prove:type_name -> carthago.v1.Prove
+	39, // 19: carthago.v1.ClientMsg.heartbeat:type_name -> carthago.v1.Heartbeat
+	30, // 20: carthago.v1.ServerMsg.session:type_name -> carthago.v1.Session
+	40, // 21: carthago.v1.ServerMsg.heartbeat_ack:type_name -> carthago.v1.HeartbeatAck
+	41, // 22: carthago.v1.ServerMsg.kicked:type_name -> carthago.v1.Kicked
+	42, // 23: carthago.v1.ServerMsg.error:type_name -> carthago.v1.Error
+	44, // 24: carthago.v1.ServerMsg.enforcement_notice:type_name -> carthago.v1.EnforcementNotice
+	46, // 25: carthago.v1.ServerMsg.banned:type_name -> carthago.v1.BanRefusal
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_carthago_v1_handshake_proto_init() }
@@ -3508,11 +4196,11 @@ func file_carthago_v1_handshake_proto_init() {
 	if File_carthago_v1_handshake_proto != nil {
 		return
 	}
-	file_carthago_v1_handshake_proto_msgTypes[26].OneofWrappers = []any{
+	file_carthago_v1_handshake_proto_msgTypes[29].OneofWrappers = []any{
 		(*ClientMsg_Prove)(nil),
 		(*ClientMsg_Heartbeat)(nil),
 	}
-	file_carthago_v1_handshake_proto_msgTypes[27].OneofWrappers = []any{
+	file_carthago_v1_handshake_proto_msgTypes[30].OneofWrappers = []any{
 		(*ServerMsg_Session)(nil),
 		(*ServerMsg_HeartbeatAck)(nil),
 		(*ServerMsg_Kicked)(nil),
@@ -3525,8 +4213,8 @@ func file_carthago_v1_handshake_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carthago_v1_handshake_proto_rawDesc), len(file_carthago_v1_handshake_proto_rawDesc)),
-			NumEnums:      13,
-			NumMessages:   28,
+			NumEnums:      18,
+			NumMessages:   31,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

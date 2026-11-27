@@ -48,6 +48,8 @@ pub struct Established {
     pub ws: WebSocket<Stream>,
     pub chan: Channel,
     pub session: pb::Session,
+    /// The gateway's timestamp on the Session message: the first heartbeat echoes it.
+    pub server_ts_ms: u64,
     pub heartbeat_interval: Duration,
     pub heartbeat_timeout: Duration,
     /// Timings for the log: handshake total and the TPM evidence part.
@@ -233,11 +235,14 @@ pub fn handshake(
     )?;
 
     let reply = read_binary(&mut ws)?;
-    match open_server_msg(&mut chan, &reply)?.body {
+    let reply = open_server_msg(&mut chan, &reply)?;
+    let server_ts_ms = reply.server_ts_ms;
+    match reply.body {
         Some(pb::server_msg::Body::Session(session)) => Ok(Established {
             ws,
             chan,
             session,
+            server_ts_ms,
             heartbeat_interval: Duration::from_millis(body.heartbeat_interval_ms.max(500) as u64),
             heartbeat_timeout: Duration::from_millis(body.heartbeat_timeout_ms as u64),
             handshake_ms: t0.elapsed().as_millis(),

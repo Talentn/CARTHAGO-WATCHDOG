@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use carthago_proto::v1::{FindingCode, HolderFlags};
-use carthago_sched::{Ctx, Job, JobBudget, Step};
+use carthago_sched::{Ctx, FailReason, Job, JobBudget, Step};
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessHandleInformation};
 use windows_sys::Win32::Foundation::{DuplicateHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{
@@ -288,6 +288,11 @@ impl Job for ExternalHandles {
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         self.drain(ctx);
         if self.process_type.is_none() || self.game_pid == 0 {
+            if self.process_type.is_none() {
+                // The handle table of this process could not be read, so handles of other
+                // processes cannot be told apart either: the job sees nothing here.
+                ctx.fail(FailReason::Unavailable);
+            }
             // Where other processes cannot be listed at all, there is nothing to record.
             if let Some(w) = self
                 .watch

@@ -152,6 +152,14 @@ struct Inner {
     ban: Mutex<Option<BanRefusal>>,
     /// Findings produced outside the scheduler (mitigation outcome), sent with the next heartbeat.
     startup_findings: Mutex<Vec<pb::Finding>>,
+    /// Heartbeat numbering, the echoed server timestamp and the open scan challenges.
+    link: Mutex<carthago_scan::link::Link>,
+    /// The scan scheduler could not be started: the gateway is told, so that the session
+    /// is not taken for one that was scanned and found clean.
+    scanner_unavailable: AtomicBool,
+    /// Which SDK build this is (carthago_scan::selfcheck::code_id); empty when the SDK's
+    /// file could not be read.
+    sdk_code_id: Mutex<Vec<u8>>,
     #[cfg(windows)]
     input: Mutex<Option<carthago_scan::input::InputMonitor>>,
 }
@@ -215,6 +223,9 @@ impl Runtime {
             notices: Mutex::new(VecDeque::new()),
             ban: Mutex::new(None),
             startup_findings: Mutex::new(Vec::new()),
+            link: Mutex::new(Default::default()),
+            scanner_unavailable: AtomicBool::new(false),
+            sdk_code_id: Mutex::new(Vec::new()),
             #[cfg(windows)]
             input: Mutex::new(None),
         });
@@ -447,12 +458,30 @@ fn sdk_thread(inner: Arc<Inner>, rx: Receiver<Cmd>) {
         Some(custom) => custom(),
         None => carthago_scan::phase1_jobs(Arc::new(carthago_scan::detect_dirs())),
     };
-    match Scheduler::start(sched_config(), jobs) {
+    // The worker itself answers the gateway's checks of the SDK's code, so a worker that
+    // does not run cannot answer them.
+    #[cfg(windows)]
+    let responder: Option<Box<dyn carthago_sched::Responder>> =
+        Some(Box::new(carthago_scan::jobs::SelfResponder::new()));
+    #[cfg(not(windows))]
+    let responder: Option<Box<dyn carthago_sched::Responder>> = None;
+    match Scheduler::start_with(sched_config(), jobs, responder) {
         Ok(s) => {
             s.set_activity(Activity::from_u8(inner.activity.load(Relaxed)));
             *lock(&inner.sched) = Some(s);
         }
-        Err(e) => inner.log(LOG_ERROR, &format!("scheduler start failed: {e}")),
+        Err(e) => {
+            inner.scanner_unavailable.store(true, Relaxed);
+            inner.log(LOG_ERROR, &format!("scheduler start failed: {e}"));
+        }
+    }
+    #[cfg(windows)]
+    match carthago_scan::jobs::own_code_id() {
+        Some(id) => *lock(&inner.sdk_code_id) = id.to_vec(),
+        None => inner.log(
+            LOG_WARN,
+            "the SDK's own file could not be read: the gateway cannot check this build's code",
+        ),
     }
     #[cfg(windows)]
     start_input_monitor(&inner);
@@ -534,6 +563,18 @@ fn heartbeat(inner: &Inner) -> pb::Heartbeat {
         }),
         ..Default::default()
     };
+    let mut link = lock(&inner.link);
+    (hb.seq, hb.echo_server_ts_ms) = link.next_heartbeat();
+    let mut scanner = pb::ScannerStatus {
+        state: if inner.scanner_unavailable.load(Relaxed) {
+            pb::ScannerState::Unavailable
+        } else {
+            pb::ScannerState::Running
+        } as u32,
+        answers_challenges: true,
+        sdk_code_id: lock(&inner.sdk_code_id).clone(),
+        ..Default::default()
+    };
     hb.findings.append(&mut lock(&inner.startup_findings));
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut input_cpu_ns = 0;
@@ -581,10 +622,53 @@ fn heartbeat(inner: &Inner) -> pb::Heartbeat {
                 runs_completed: j.runs_completed,
                 overruns: j.overruns,
                 quarantined: j.quarantined,
+                runs_failed: j.runs_failed,
+                last_fail: j.last_fail,
+                unavailable: j.unavailable,
+                runs_aborted: j.runs_aborted_budget,
+                panics: j.panics,
+            })
+            .collect();
+        scanner.worker_ticks = st.worker_ticks;
+        scanner.jobs = st.jobs.len() as u32;
+        // Read from this thread, not the worker's: a suspended worker cannot say so itself.
+        #[cfg(windows)]
+        if let Some(h) = s.worker_handle() {
+            scanner.worker_suspended = carthago_scan::win::suspend_count(h as _).unwrap_or(0);
+        }
+        hb.answers = link
+            .answers(s.take_answers())
+            .into_iter()
+            .map(|a| pb::ScanAnswer {
+                id: a.id,
+                status: a.status,
+                digest: a.digest,
+                runs_completed: a.runs_completed,
+                worker_ticks: a.worker_ticks,
             })
             .collect();
     }
+    hb.scanner = Some(scanner);
     hb
+}
+
+/// Hands a scan challenge from the gateway to the scan worker. Without a worker nothing
+/// answers, and the gateway records the challenge as missed.
+fn take_challenge(inner: &Inner, c: pb::ScanChallenge) {
+    let wire = carthago_scan::link::WireChallenge {
+        id: c.id,
+        kind: c.kind,
+        nonce: c.nonce,
+        job: c.job,
+        rva: c.rva,
+        length: c.length,
+    };
+    let Some(c) = lock(&inner.link).challenge(wire) else {
+        return;
+    };
+    if let Some(s) = lock(&inner.sched).as_ref() {
+        s.challenge(c);
+    }
 }
 
 /// Tells the game its session was ended. The callback is called without the lock held, so
@@ -651,6 +735,11 @@ fn run_session(
         .collect();
     inner.trust_level.store(est.session.trust_level, Relaxed);
     inner.attest_flags.store(est.session.attest_flags, Relaxed);
+    lock(&inner.link).begin(est.server_ts_ms);
+    // Answers the worker made for an earlier session belong to nobody now.
+    if let Some(s) = lock(&inner.sched).as_ref() {
+        s.take_answers();
+    }
     inner.set_state(State::Active);
     inner.log(LOG_INFO, &format!(
         "session established in {} ms (TPM evidence {} ms): trust_level {} attest_flags {:#x} [{}]; heartbeat every ~{:?}, deadline {:?}",
@@ -701,33 +790,39 @@ fn run_session(
         }
         match est.ws.read() {
             Ok(WsMessage::Binary(b)) => match session::open_server_msg(&mut est.chan, &b) {
-                Ok(m) => match m.body {
-                    Some(pb::server_msg::Body::HeartbeatAck(ack)) => {
-                        inner.heartbeats_acked.fetch_add(1, Relaxed);
-                        *lock(&inner.last_ack) = Some(Instant::now());
-                        if !ack.renewed_token.is_empty() {
-                            *lock(&inner.token) = ack.renewed_token;
-                            inner.log(LOG_INFO, "session token renewed");
+                Ok(m) => {
+                    lock(&inner.link).server_msg(m.server_ts_ms);
+                    match m.body {
+                        Some(pb::server_msg::Body::HeartbeatAck(ack)) => {
+                            inner.heartbeats_acked.fetch_add(1, Relaxed);
+                            *lock(&inner.last_ack) = Some(Instant::now());
+                            if !ack.renewed_token.is_empty() {
+                                *lock(&inner.token) = ack.renewed_token;
+                                inner.log(LOG_INFO, "session token renewed");
+                            }
+                            if let Some(c) = ack.challenge {
+                                take_challenge(inner, c);
+                            }
                         }
-                    }
-                    Some(pb::server_msg::Body::Kicked(k)) => {
-                        inner.set_state(State::Kicked);
-                        inner.log(
+                        Some(pb::server_msg::Body::Kicked(k)) => {
+                            inner.set_state(State::Kicked);
+                            inner.log(
+                                LOG_WARN,
+                                &format!("gateway ended the session: {}", k.reason),
+                            );
+                            notify_kick(inner, &k.reason);
+                            return;
+                        }
+                        Some(pb::server_msg::Body::EnforcementNotice(n)) => {
+                            accept_notice(inner, &n, est.chan.session_id())
+                        }
+                        Some(pb::server_msg::Body::Error(e)) => inner.log(
                             LOG_WARN,
-                            &format!("gateway ended the session: {}", k.reason),
-                        );
-                        notify_kick(inner, &k.reason);
-                        return;
+                            &format!("gateway error {}: {}", e.code, e.message),
+                        ),
+                        _ => {}
                     }
-                    Some(pb::server_msg::Body::EnforcementNotice(n)) => {
-                        accept_notice(inner, &n, est.chan.session_id())
-                    }
-                    Some(pb::server_msg::Body::Error(e)) => inner.log(
-                        LOG_WARN,
-                        &format!("gateway error {}: {}", e.code, e.message),
-                    ),
-                    _ => {}
-                },
+                }
                 Err(e) => {
                     inner.log(LOG_ERROR, &format!("bad frame from gateway: {e}"));
                     inner.set_state(State::Disconnected);

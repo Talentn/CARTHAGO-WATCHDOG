@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use carthago_proto::v1::FindingCode;
-use carthago_sched::{Ctx, Job, JobBudget, Step};
+use carthago_sched::{Ctx, FailReason, Job, JobBudget, Step};
 use windows_sys::Win32::System::Memory::MEM_IMAGE;
 
 use crate::paths::{base_name, Dirs};
@@ -64,6 +64,12 @@ impl Job for ModuleInventory {
             if c.sha256.is_some() {
                 ctx.report_file(FindingCode::ModuleFile as u32, c.base, 0, &c.name, c.sha256);
             }
+        }
+        if self.mods.is_empty() {
+            // A process has at least its own program in the loader's list: an empty list
+            // is a list that could not be read, and a pass that saw nothing.
+            ctx.fail(FailReason::Read);
+            return Step::Done;
         }
         for _ in 0..8 {
             let Some(&base) = self.mods.get(self.idx) else {

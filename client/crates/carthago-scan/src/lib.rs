@@ -8,9 +8,11 @@
 
 pub mod drivers;
 pub mod hook;
+pub mod link;
 pub mod paths;
 pub mod pe;
 pub mod seen;
+pub mod selfcheck;
 pub mod signature;
 pub mod time;
 pub mod watch;
@@ -41,6 +43,7 @@ pub fn phase1_jobs(dirs: Arc<Dirs>) -> Vec<Box<dyn carthago_sched::Job>> {
         Box::new(jobs::OverlayWindows::new()),
         Box::new(jobs::DebuggerSignals::new()),
         Box::new(jobs::VulnerableDrivers::new()),
+        Box::new(jobs::SelfCheck::new()),
     ]
 }
 

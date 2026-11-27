@@ -272,6 +272,9 @@ version = "0.0.1"
 dependencies = [
  "carthago-proto",
  "carthago-sched",
+ "hex",
+ "hmac",
+ "serde_json",
  "sha2",
  "windows-link",
  "windows-sys 0.61.2",

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use carthago_proto::v1::{FindingCode, UnbackedFlags};
-use carthago_sched::{Ctx, Job, JobBudget, Step};
+use carthago_sched::{Ctx, FailReason, Job, JobBudget, Step};
 use windows_sys::Win32::System::Memory::{
     MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE,
 };
@@ -156,6 +156,10 @@ impl Job for MemoryWalk {
     fn step(&mut self, ctx: &Ctx<'_>) -> Step {
         for _ in 0..64 {
             let Some(m) = win::query(self.addr) else {
+                if self.addr == 0 {
+                    // Not even the first region could be queried: nothing was walked.
+                    ctx.fail(FailReason::Read);
+                }
                 self.flush_pending(ctx);
                 return Step::Done;
             };

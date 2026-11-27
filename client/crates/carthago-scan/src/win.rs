@@ -293,6 +293,24 @@ pub fn open_module_file(base: usize) -> Option<File> {
         .or_else(|| module_path(base).and_then(|p| File::open(&p)))
 }
 
+/// The suspend count of a thread of this process, by a handle that allows querying it
+/// (the handle a thread was started with does). `None` when Windows does not say: the
+/// information class is there since Windows 8.1.
+pub fn suspend_count(thread: *mut c_void) -> Option<u32> {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationThread, ThreadSuspendCount};
+    let mut n = 0u32;
+    let status = unsafe {
+        NtQueryInformationThread(
+            thread as HANDLE,
+            ThreadSuspendCount,
+            (&mut n as *mut u32).cast(),
+            size_of::<u32>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (status >= 0).then_some(n)
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }

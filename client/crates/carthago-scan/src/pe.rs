@@ -383,6 +383,46 @@ impl<R: Reader> DiskImage<R> {
         }
         true
     }
+
+    /// The reverse of [`Self::expected`]. `buf` holds what is in memory at `rva` of this
+    /// image loaded at `actual_base`; every DIR64 relocation that overlaps it is taken out
+    /// again, so an untouched image gives the file's bytes whatever its base. `mem` reads
+    /// the loaded image by RVA, for a relocated value that lies partly outside `buf`.
+    /// Needs [`Self::load_relocs`].
+    pub fn unrelocate(
+        &self,
+        rva: u32,
+        buf: &mut [u8],
+        actual_base: u64,
+        mem: &dyn Fn(u32, &mut [u8]) -> bool,
+    ) -> bool {
+        let delta = actual_base.wrapping_sub(self.h.image_base);
+        if delta == 0 {
+            return true;
+        }
+        if !self.relocs_ok {
+            return false;
+        }
+        let (start, end) = (rva as u64, rva as u64 + buf.len() as u64);
+        let first = self.relocs.partition_point(|&r| (r as u64) + 8 <= start);
+        for &r in &self.relocs[first..] {
+            if r as u64 >= end {
+                break;
+            }
+            let mut v = [0u8; 8];
+            if !mem(r, &mut v) {
+                return false;
+            }
+            let plain = u64::from_le_bytes(v).wrapping_sub(delta).to_le_bytes();
+            for (i, b) in plain.iter().enumerate() {
+                let at = r as u64 + i as u64;
+                if at >= start && at < end {
+                    buf[(at - start) as usize] = *b;
+                }
+            }
+        }
+        true
+    }
 }
 
 /// Largest executable section walked page by page (the graphics runtime DLLs this is used
