@@ -80,8 +80,11 @@ EnforcementNotice { body = EnforcementNoticeBody{ notice_id, session_id, tenant_
 `nonce = u32be(direction) || u64be(seq)`, where direction is 0 for client to server and 1 for server
 to client. `AAD = "carthago/v1/aead" || session_id(16) || 0x03 || u64be(seq)`. The receiver
 accepts only `seq == expected` (it starts at 0 and increments by 1), so replays, gaps and
-reordering all fail. The plaintext `ClientMsg`/`ServerMsg` repeats `seq`, `session_id` and a
-timestamp, and the gateway checks that they match.
+reordering all fail. The plaintext `ClientMsg`/`ServerMsg` repeats `seq` and `session_id`,
+and each side checks that they match the frame. It also carries the sender's timestamp
+(`client_ts_ms`, `server_ts_ms`). The gateway does not check the client's timestamp: a
+client's wall clock proves nothing. Freshness is established the other way round, by the
+heartbeat echoing the gateway's own timestamp (see "Heartbeat continuity and freshness").
 
 ## Attestation in the handshake
 
@@ -130,7 +133,13 @@ holds (bits 0-11). Bit 13 caps the level at 1 whatever else is set. A software k
 `/v1/gs` WebSocket, authenticated with `Authorization: Bearer <tenant server key>`. It carries
 `GsClientMsg{Watch|Unwatch}` and `GsServerMsg{Kick|WatchAck}`, one protobuf message per binary
 frame. The gateway pushes `Kick` when a watched session misses its heartbeat deadline, breaks
-the protocol, or (with `-auto-kick`) produces critical integrity evidence.
+the protocol, or (with `-auto-kick`, off by default) produces critical integrity evidence.
+`-auto-kick` acts on a single finding reported by the client; a kick ends the session and
+is not a ban.
+
+A game server that admits a player on a session token should check that the token was
+issued to the account it has authenticated on that connection
+(`Verifier::verify_for_player` in `carthago-server`). A token is valid whoever presents it.
 
 ## Heartbeat telemetry (Phase 1)
 
@@ -149,7 +158,71 @@ A `Heartbeat` carries, besides the scheduler summary:
   server compares their rates with each other and with its own clock.
 - `input`: cumulative low-level mouse hook counters (events, `LLMHF_INJECTED`,
   `LLMHF_LOWER_IL_INJECTED`, focused time).
-- `coverage`: completed passes per scan job, so the server can tell a client that never scans.
+- `coverage`: per scan job, passes that ran to their end and observed (`runs_completed`),
+  passes that ran and could not observe (`runs_failed`, with the reason of the latest in
+  `last_fail`, a `ScanFail`), whether the job cannot work on this system (`unavailable`),
+  passes cut off by the CPU budget and panics. A pass that could not observe is not
+  coverage.
+
+### Heartbeat continuity and freshness
+
+- `seq` numbers the heartbeats of one session from 1. The frame sequence already rules out
+  replay and reordering on the wire; this number shows a heartbeat the client made and
+  never sent, and one that is sent twice.
+- `echo_server_ts_ms` is the `server_ts_ms` of the latest server message the client had
+  read. The gateway accepts it when it lies between the first and the latest timestamp it
+  sent in this session and is at most three heartbeat intervals plus 10 s old.
+- A client that sends neither (an SDK from before these fields) is not held to them.
+
+A gap, a repeat or a stale heartbeat is recorded as evidence of class `health`
+(`telemetry_gap`, `telemetry_replay`, `telemetry_stale`): it lowers the session's coverage
+and never counts toward a ban. The clock samples and counters of a repeated or stale
+heartbeat are not used.
+
+### Scanner state
+
+`scanner` (`ScannerStatus`) says whether the scan scheduler started (`state`), carries a
+counter the scan worker advances at least every 50 ms (`worker_ticks`), the number of jobs
+(`jobs`), the suspend count of the worker thread as the SDK's session thread read it
+(`worker_suspended`), whether the client answers scan challenges, and which SDK build it
+is (`sdk_code_id`). A heartbeat without it comes from an older client; the gateway shows
+that session's coverage as unknown, not as clean. `SCANNER_STATE_UNAVAILABLE` is missing
+coverage and is never evidence against the player.
+
+### Scan challenges
+
+A `HeartbeatAck` may carry one `ScanChallenge`; the answers travel in `Heartbeat.answers`.
+A challenge is data: an id, a kind, a 32-byte nonce, a deadline and what to look at. The
+client never executes anything the gateway sends, answers the kinds it knows and says
+`UNSUPPORTED` to the rest. The gateway asks only clients whose `scanner.answers_challenges`
+is set, by default once a minute (`-scan-challenge-every`), with at most two open at a time.
+
+| Kind | Asked for | Answer |
+| --- | --- | --- |
+| `RUN_JOB` | bring the named scan job's next pass forward | `runs_completed` after a pass begun after the challenge, and `digest = HMAC-SHA-256(nonce, "carthago/v1/run-job" ‖ u64le(id) ‖ u32le(len(job)) ‖ job ‖ u64le(runs_completed))` |
+| `SELF_CODE` | bytes `rva .. rva+length` of the SDK's own module, inside one executable section, `length` 1 to 65536 | `digest = HMAC-SHA-256(nonce, "carthago/v1/self-code" ‖ u32le(rva) ‖ u32le(length) ‖ bytes)` |
+
+For `SELF_CODE` the bytes are the loaded code as the file holds it: base relocations taken
+out again and the import address table zeroed, so the answer is the same at every load
+address and the gateway can compute it from the file. The gateway asks it only when the
+studio registered the build the client names (`carthago-gateway sdk add -tenant ID -file
+PATH -name NAME`). The build id is `SHA-256("carthago/v1/sdk-code" ‖ for each executable
+section in table order: u32le(rva) ‖ u32le(length) ‖ bytes)`, with the same canonical bytes.
+
+The gateway judges an answer as expected, late (after the deadline plus one heartbeat
+interval), missed (none by the deadline plus three intervals), wrong (the digest, or a
+pass count that did not advance or disagrees with the heartbeat's `coverage`) or declined.
+Deadlines: 30 s or two heartbeat intervals for `SELF_CODE`, 2 min or four intervals for
+`RUN_JOB`, whichever is longer.
+
+What a challenge proves is limited. It shows that something holding the session keys could
+produce the answer in time. A cheat with the privilege of the game can do that, from an
+untouched copy of the SDK's code or by leaving the worker running. Every outcome is
+evidence of class `health` (`scan_challenge_late`, `_missed`, `_mismatch`, `_declined`,
+`sdk_unknown_build`, and `sdk_self_check` for `FINDING_CODE_SELF_CHECK`): shown as lower
+scan coverage, never counted toward a ban. Golden vector: `proto/testvectors/selfcheck.json`
+(a synthetic image, its build id and the expected answers), checked by the Go and the Rust
+test suites.
 
 ## Limits
 
@@ -160,8 +233,9 @@ The gateway refuses what exceeds these; the SDKs stay well inside them.
 - Hello: `player_id_hash` is 1-128 bytes of printable ASCII without spaces; `sdk_version`,
   `build_id` and the environment strings are at most 128 bytes; at most 8 EK certificates
   and 16 chain certificates of at most 16 KiB each.
-- Heartbeat: at most 128 findings with a `detail` of at most 64 bytes, and 64 coverage
-  entries. A session that sends more is ended.
+- Heartbeat: at most 128 findings with a `detail` of at most 64 bytes, 64 coverage
+  entries, and 16 scan answers with a digest of at most 64 bytes; `sdk_code_id` is empty or
+  32 bytes. A session that sends more is ended.
 - Gameplay batch: `tick_rate` at most 1000; slots 0-255; `session_id` and `player_hash` at
   most 128 bytes; yaw and pitch tracks of equal length. A batch that breaks these is
   refused in its `IngestAck` and does not advance the match.

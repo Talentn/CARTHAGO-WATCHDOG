@@ -185,9 +185,16 @@ admin can do it in the dashboard), and `add-admin ... -password-stdin` for scrip
 installs. How access is protected, and what is not covered yet:
 [`docs/dashboard-security.md`](docs/dashboard-security.md).
 
+To let the gateway check a client's own SDK code, register the SDK file a studio ships:
+`carthago-gateway sdk add -tenant ID -file carthago_sentinel.dll -name "1.4.2"` (also `sdk list`
+and `sdk remove`). With no build registered the code challenges are not asked and nothing
+is flagged.
+
 Useful flags: `-tenant id=server-key` and `-dashboard-key id=demo-key` (both repeatable; the
 dashboard key is the demo login described above),
-`-store memory`, `-auto-kick` (critical integrity evidence only), `-client-notices` (tell a
+`-store memory`, `-auto-kick` (critical integrity evidence only),
+`-scan-challenge-every 1m` (how often a client is asked to prove its scanner runs; 0 never),
+`-client-notices` (tell a
 client when its session is flagged, see [Enforcement notice](#enforcement-notice); off by
 default), `-client-notices-strict` (also send the notices that are held back because an
 honest, modified game build produces the same evidence),
@@ -424,7 +431,7 @@ channel open:
 
 ```rust
 let verifier = Verifier::new(PublicKeys::load("public-keys.json")?.token_keys, "your-studio").with_min_trust(2);
-let claims = verifier.verify(&token)?;                 // no network round-trip
+let claims = verifier.verify_for_player(&token, &account_hash)?; // offline; refuses a token issued to another account
 let pins = carthago_net::parse_pins(GATEWAY_TLS_PINS)?;  // tls_spki_sha256 from public-keys.json
 let (kicks, events) = KickListener::start("wss://gateway.example.com/v1/gs", SERVER_KEY, &pins);
 kicks.watch(&claims.session_id);                       // events yields GsEvent::Kick { session_id, reason, .. }
@@ -557,6 +564,20 @@ observer that can be lied to, never as an authority.
 - Verdicts, thresholds and allowlists live only on the server.
 - Kicks are carried out by the game server, never by the client.
 - Losing contact is itself a signal: a missed heartbeat deadline kicks the session.
+- The session channel proves which session a heartbeat belongs to and that it arrived once
+  and in order. It does not prove that what the heartbeat says is what happened on the PC.
+  The trust model is written out in
+  [`docs/SECURITY-ARCHITECTURE.md`](docs/SECURITY-ARCHITECTURE.md), and the open findings
+  in [`docs/SECURITY-AUDIT.md`](docs/SECURITY-AUDIT.md).
+
+**Scanner coverage.** The client reports whether its scanner runs and what each scan job
+could and could not look at, numbers its heartbeats, and echoes the gateway's clock. The
+gateway also sends scan challenges: run this scan now, or answer with a keyed digest of
+this range of the SDK's own code, each bound to a fresh nonce and a deadline. A session's
+page shows the resulting coverage (full, degraded, none, unknown). All of it raises the
+cost of switching the scanner off and makes it visible; a cheat running with the game's
+privilege can still defeat it. A scanner that cannot run is missing coverage, not proof of
+cheating, and none of these signals counts toward a ban.
 
 **Identity.**
 - Each install holds a device key: TPM-resident where possible, software otherwise.
@@ -573,7 +594,8 @@ observer that can be lied to, never as an authority.
 
 **Sessions.**
 - Session tokens are PASETO v4 (Ed25519), short-lived and renewed through heartbeats.
-- Game servers verify tokens offline against published key IDs.
+- Game servers verify tokens offline against published key IDs, and check that the token
+  was issued to the account they authenticated (`verify_for_player`).
 - All client↔gateway traffic after the handshake is AEAD-sealed with direction-separated
   keys and strict sequence numbers, so a replayed or reordered frame is a protocol violation
   and kicks the session.

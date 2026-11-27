@@ -138,6 +138,24 @@ only when it is something to learn from: an automatic ban on corroborated eviden
 automatic ban a reviewer has confirmed, or a person's ban where the evidence was strong.
 An unreviewed ban on one observation labels nothing. See `docs/learning-from-bans.md`.
 
+## Scanner health and telemetry
+
+Whether the client's scanner runs, whether its heartbeats are complete and fresh, whether
+it answers the gateway's scan challenges and what the SDK reports about its own code are
+all evidence of class `health` at tier advisory: `scanner_unavailable`, `scanner_stalled`,
+`scanner_suspended`, `scan_job_unavailable`, `scan_job_failing`, `scan_coverage`,
+`scan_quarantined`, `coverage_regressed`, `telemetry_gap`, `telemetry_replay`,
+`telemetry_stale`, `telemetry_dropped`, `clock_restarted`, `scan_challenge_late`,
+`scan_challenge_missed`, `scan_challenge_mismatch`, `scan_challenge_declined`,
+`sdk_self_check`, `sdk_unknown_build`, `evidence_flood`.
+
+They set the session's scan coverage (full, degraded, none, unknown) on its page. They add
+nothing to a player's risk, are never read by the ban policy in any amount, raise no
+notice to the player and never kick. A scanner that cannot run is missing coverage, not
+proof of cheating; a wrong answer to a challenge is a reason for a reviewer to look, not a
+verdict. See [`SECURITY-ARCHITECTURE.md`](SECURITY-ARCHITECTURE.md) for what these checks
+can and cannot establish.
+
 ## Limits
 
 - The tiers describe how much independent evidence there is, not a measured false-positive
