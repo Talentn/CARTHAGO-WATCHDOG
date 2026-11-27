@@ -92,7 +92,7 @@ func TestTwoFactor(t *testing.T) {
 	if _, err := f.srv.box.open(u.TOTPSecret, totpSealName("demo", u.ID+1)); err == nil {
 		t.Error("stored secret opens for another account")
 	}
-	if n, _ := f.srv.au.CountRecoveryCodes(ctx, u.ID); n != recoveryCodes {
+	if n, _ := f.srv.au.CountRecoveryCodes(ctx, u.TenantID, u.ID); n != recoveryCodes {
 		t.Errorf("%d recovery codes stored", n)
 	}
 	if body := f.get(c, "/account").Body.String(); !strings.Contains(body, `<span class="mark mark-on">On</span>`) || !strings.Contains(body, "10 recovery codes left") || strings.Contains(body, codes[0]) {
@@ -209,7 +209,7 @@ func TestTwoFactor(t *testing.T) {
 	if w.Code != 200 || len(fresh) != recoveryCodes || fresh[0][1] == codes[1] {
 		t.Fatalf("new recovery codes: %d, %d codes", w.Code, len(fresh))
 	}
-	if used, _ := f.srv.au.UseRecoveryCode(ctx, u.ID, f.srv.box.recoveryHash(u.ID, codes[1])); used {
+	if used, _ := f.srv.au.UseRecoveryCode(ctx, u.TenantID, u.ID, f.srv.box.recoveryHash(u.ID, codes[1])); used {
 		t.Error("an old recovery code works after new ones were made")
 	}
 	f.now = f.now.Add(totpPeriod * time.Second)
@@ -222,7 +222,7 @@ func TestTwoFactor(t *testing.T) {
 	if u := f.user(t, "demo", "ala"); u.TOTPSecret != nil {
 		t.Error("secret left after turning two-factor off")
 	}
-	if n, _ := f.srv.au.CountRecoveryCodes(ctx, u.ID); n != 0 {
+	if n, _ := f.srv.au.CountRecoveryCodes(ctx, u.TenantID, u.ID); n != 0 {
 		t.Errorf("%d recovery codes left after turning two-factor off", n)
 	}
 	if f.alive(other) || f.alive(c) || !f.alive(nc) {
@@ -751,7 +751,7 @@ func TestLimiter(t *testing.T) {
 	if l.blocked("10.0.0.1", a, now.Add(acctForget+time.Second)) || l.failed("10.0.0.9", a, now.Add(acctForget+2*time.Second)) != 0 {
 		t.Error("an account's failures were not forgotten after the quiet time")
 	}
-	l.succeeded(a)
+	l.succeeded("10.0.0.1", a, now)
 	if len(l.acct) != 0 {
 		t.Error("success left the account's count")
 	}

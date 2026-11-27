@@ -21,6 +21,7 @@
       <p><span class="mark mark-watch">Demo login</span></p>
       <p class="hint">For testing on this PC only. It signs in with the shared studio key and stops working for a studio once that studio has its first admin account</p>
       <form method="post" action="/login" class="stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
         <label>Studio<input name="tenant" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
         <label>Dashboard key<input name="key" type="password" autocomplete="off" required></label>
         <button type="submit" class="secondary tall">Sign in with the studio key</button>

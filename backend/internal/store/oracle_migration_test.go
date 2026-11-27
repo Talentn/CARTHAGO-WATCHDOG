@@ -44,6 +44,15 @@ func oracleSQL(t *testing.T) string {
 	return ""
 }
 
+// allNumbered is every numbered migration this gateway knows, as schemaState reports them.
+func allNumbered() string {
+	var ns []string
+	for _, m := range migrations.SQLiteNumbered {
+		ns = append(ns, fmt.Sprint(m.Number))
+	}
+	return strings.Join(ns, ",")
+}
+
 func schemaState(t *testing.T, path string) (version int, numbers string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path)
@@ -120,8 +129,8 @@ func TestUpgradeFromEachBranch(t *testing.T) {
 					t.Fatalf("open %d: %d dashboard users", i+1, n)
 				}
 				s.Close()
-				if v, nums := schemaState(t, path); v != 5 || nums != "20,21,22,23,24,25,26,27,28,29,30,31,32,33,34" {
-					t.Fatalf("open %d: user_version %d, numbered migrations %s; want 5 and 20,21,22,23,24,25,26,27,28,29,30,31,32,33,34", i+1, v, nums)
+				if v, nums := schemaState(t, path); v != 5 || nums != allNumbered() {
+					t.Fatalf("open %d: user_version %d, numbered migrations %s; want 5 and %s", i+1, v, nums, allNumbered())
 				}
 			}
 		})
@@ -153,7 +162,7 @@ func TestUnknownPositionIsStillRefused(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "newer than this gateway") {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if v, nums := schemaState(t, path); v != 6 || nums != "20,21,22,23,24,25,26,27,28,29,30,31,32,33,34" {
+	if v, nums := schemaState(t, path); v != 6 || nums != allNumbered() {
 		t.Fatalf("the refused database was changed: user_version %d, numbered %s", v, nums)
 	}
 }

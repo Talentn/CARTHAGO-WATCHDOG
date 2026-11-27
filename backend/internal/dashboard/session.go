@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -42,6 +43,20 @@ type AuthConfig struct {
 	// only.
 	Executable string
 	DataDir    string
+	// ReauthWindow is how long after proving the password (at sign-in, or when asked
+	// again) a session may change things without being asked again (default 15 min).
+	ReauthWindow time.Duration
+	// MaxSessions is how many browsers one account may be signed in on at a time; one
+	// more sign-in ends the session that was idle longest (default 5).
+	MaxSessions int
+	// AuditJournalDir, when set, is a directory outside the database where every audit
+	// entry is also written, one JSON line each, in a file per month. The check on the
+	// audit page compares the database with it. Put it on other storage than the
+	// database, or have it collected from there, for the comparison to mean most.
+	AuditJournalDir string
+	// AuditRetention, when above zero, moves audit entries older than this out of the
+	// database once they are in the journal (which it therefore needs). Zero keeps all.
+	AuditRetention time.Duration
 }
 
 const (
@@ -52,8 +67,10 @@ const (
 	// plant one.
 	hostPrefix = "__Host-"
 
-	defaultSessionTTL = 12 * time.Hour
-	defaultIdleTTL    = 30 * time.Minute
+	defaultSessionTTL   = 12 * time.Hour
+	defaultIdleTTL      = 30 * time.Minute
+	defaultReauthWindow = 15 * time.Minute
+	defaultMaxSessions  = 5
 	// A sign-in that still waits for its two-factor code, or for enrolment, is short.
 	codeSessionTTL  = 5 * time.Minute
 	enrolSessionTTL = 15 * time.Minute
@@ -69,6 +86,15 @@ type authState struct {
 	box        *secretBox
 	sessionTTL time.Duration
 	idleTTL    time.Duration
+	// reauthWindow and maxSessions: see AuthConfig.
+	reauthWindow time.Duration
+	maxSessions  int
+	// journal is the copy of the audit log outside the database (nil when none is kept),
+	// and retention how long entries stay in the database.
+	journal    *auditJournal
+	seal       func(string) string
+	sealing    bool
+	retention  time.Duration
 	proxies    []netip.Prefix
 	dataDir    string
 	executable string
@@ -92,11 +118,25 @@ func (s *Server) initAuth(st Store) error {
 	s.au = au
 	s.argon = defaultArgon
 	s.hashing = make(chan struct{}, 4)
-	return s.ConfigureAuth(AuthConfig{})
+	return s.configureAuth(AuthConfig{})
 }
+
+// ErrNoAllowedHosts: the dashboard is to be served off loopback without the host names
+// it answers to (Config.AllowedHosts).
+var ErrNoAllowedHosts = errors.New("dashboard: serving off loopback needs the host names the dashboard is opened under")
 
 // ConfigureAuth sets how people sign in. Call it before Handler.
 func (s *Server) ConfigureAuth(c AuthConfig) error {
+	// Off loopback the dashboard has to know its own name: requests under another Host
+	// are refused, and the links it hands out (and the address passkeys are bound to)
+	// cannot be pointed elsewhere by whoever sends the request.
+	if !c.Loopback && len(s.hosts) == 0 {
+		return ErrNoAllowedHosts
+	}
+	return s.configureAuth(c)
+}
+
+func (s *Server) configureAuth(c AuthConfig) error {
 	key := c.SecretKey
 	if len(key) == 0 {
 		key = make([]byte, 32)
@@ -116,6 +156,46 @@ func (s *Server) ConfigureAuth(c AuthConfig) error {
 	}
 	if s.idleTTL <= 0 {
 		s.idleTTL = defaultIdleTTL
+	}
+	// Sign-in limits are kept in the store, so a restart does not lift a lock.
+	if rows, err := s.au.LoginLimits(context.Background(), s.now()); err != nil {
+		s.log.Warn("dashboard sign-in limits not read", "err", err)
+	} else {
+		s.lim.load(rows)
+	}
+	s.lim.save = func(l store.LoginLimit) {
+		if err := s.au.PutLoginLimit(context.Background(), l); err != nil {
+			s.log.Warn("dashboard sign-in limit not stored", "err", err)
+		}
+	}
+	s.lim.drop = func(kind, key string) {
+		if err := s.au.DeleteLoginLimit(context.Background(), kind, key); err != nil {
+			s.log.Warn("dashboard sign-in limit not removed", "err", err)
+		}
+	}
+	s.reauthWindow, s.maxSessions = c.ReauthWindow, c.MaxSessions
+	if s.reauthWindow <= 0 {
+		s.reauthWindow = defaultReauthWindow
+	}
+	if s.maxSessions <= 0 {
+		s.maxSessions = defaultMaxSessions
+	}
+	// Audit entries are sealed with a key derived from the dashboard key, which is not in
+	// the database.
+	// Without a key that outlives this process a seal could not be checked after a
+	// restart, so there is none.
+	var seal func(string) string
+	if len(c.SecretKey) > 0 {
+		seal = store.AuditSealFromKey(c.SecretKey)
+	}
+	s.au.SetAuditSeal(seal)
+	s.seal, s.sealing = seal, seal != nil
+	s.journal, s.retention = nil, c.AuditRetention
+	if c.AuditJournalDir != "" {
+		s.journal = newAuditJournal(c.AuditJournalDir, seal)
+	}
+	if s.retention > 0 && s.journal == nil {
+		return errors.New("dashboard: audit retention needs an audit journal, so that nothing is removed without a copy")
 	}
 	return nil
 }
@@ -171,8 +251,20 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, tenant str
 	}
 	row := &store.DashSession{IDHash: hashToken(token), TenantID: tenant, UserID: userID, Kind: kind, CreatedAt: now, LastSeenAt: now,
 		ExpiresAt: now.Add(ttl), IP: s.clientAddr(r), UserAgent: cleanLine(r.UserAgent(), 200)}
+	if kind == store.DashSessionFull {
+		// A sign-in has just proved the password and the second factor. A session that is
+		// only given a new id (after a password change, say) keeps the time of its last
+		// proof: the step that led here may have asked for less than a sign-in does.
+		row.ReauthAt = now
+		if st := stateOf(r); st != nil && st.sess != nil && st.sess.Kind == store.DashSessionFull {
+			row.ReauthAt = st.sess.ReauthAt
+		}
+	}
 	if err := s.au.PutDashSession(ctx, row); err != nil {
 		return "", err
+	}
+	if kind == store.DashSessionFull && userID != 0 {
+		s.capSessions(r, tenant, userID, row.IDHash)
 	}
 	http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: token, Path: "/", Expires: row.ExpiresAt,
 		HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteStrictMode})
@@ -188,7 +280,37 @@ func (s *Server) clearSession(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteStrictMode})
 }
 
-// prune drops expired sessions from the store now and then.
+// capSessions keeps an account to maxSessions signed-in browsers: when a sign-in goes over,
+// the sessions that were idle longest end. Someone who has the password therefore cannot
+// pile up sessions without the owner's own being pushed out, which the owner notices.
+func (s *Server) capSessions(r *http.Request, tenant string, userID int64, keep string) {
+	ctx, now := r.Context(), s.now()
+	rows, err := s.au.ListDashSessions(ctx, tenant, userID, now)
+	if err != nil {
+		s.log.Warn("dashboard session cap", "err", err)
+		return
+	}
+	n := 0
+	for _, x := range rows { // most recently active first
+		if x.Kind != store.DashSessionFull || now.Sub(x.LastSeenAt) > s.idleTTL {
+			continue
+		}
+		if n++; n <= s.maxSessions || x.IDHash == keep {
+			continue
+		}
+		if err := s.au.DeleteDashSession(ctx, x.IDHash); err != nil {
+			s.log.Warn("dashboard session cap", "err", err)
+			continue
+		}
+		name := ""
+		if u, err := s.au.GetDashUser(ctx, tenant, userID); err == nil {
+			name = u.Name
+		}
+		s.auditAs(r, tenant, userID, name, "session.evict", name, "signed out "+browserName(x.UserAgent)+" at "+x.IP+": more than "+plural(s.maxSessions, "browser", "browsers")+" signed in")
+	}
+}
+
+// prune drops expired and idle sessions from the store now and then.
 func (s *Server) prune(r *http.Request) {
 	now := s.now()
 	s.mu.Lock()
@@ -198,7 +320,7 @@ func (s *Server) prune(r *http.Request) {
 	}
 	s.mu.Unlock()
 	if due {
-		if err := s.au.PruneDashSessions(r.Context(), now); err != nil {
+		if err := s.au.PruneDashSessions(r.Context(), now, now.Add(-s.idleTTL)); err != nil {
 			s.log.Warn("dashboard session prune", "err", err)
 		}
 	}
@@ -249,7 +371,16 @@ func (s *Server) resolve(r *http.Request) (*reqState, bool) {
 				s.log.Error("dashboard tenant settings", "err", err)
 				return nil, false
 			}
-			st.mustEnrol = set.RequireTOTP
+			if set.RequireTOTP {
+				// A passkey is a second factor too, and meets the studio's rule.
+				keys, err := s.au.ListPasskeys(ctx, u.TenantID, u.ID)
+				if err != nil {
+					s.log.Error("dashboard passkeys", "err", err)
+					return nil, false
+				}
+				st.viewer.TwoFactor = len(keys) > 0
+				st.mustEnrol = len(keys) == 0
+			}
 		}
 	}
 	if now.Sub(row.LastSeenAt) >= lastSeenStep {
@@ -310,6 +441,12 @@ func (s *Server) preOK(r *http.Request) bool {
 		return false
 	}
 	return tokenMatches(csrfFor(c.Value), r.PostFormValue("csrf"))
+}
+
+// saysSameOrigin: the browser itself states that the request comes from this origin (or
+// from no page at all). Unlike sameOrigin, a request that says nothing does not pass.
+func saysSameOrigin(r *http.Request) bool {
+	return (r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Origin") != "") && sameOrigin(r)
 }
 
 // sameOrigin rejects cross-site form posts. SameSite=Strict already keeps the cookie off

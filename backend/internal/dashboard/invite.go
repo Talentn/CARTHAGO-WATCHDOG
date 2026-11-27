@@ -111,7 +111,11 @@ func (s *Server) inviteAccept(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		s.lim.succeeded(accountKey(inv.TenantID, inv.Name))
+		// Any other reset link still open for this account is void now.
+		if _, err := s.au.RevokeDashResets(ctx, inv.TenantID, inv.UserID); err != nil {
+			s.log.Warn("dashboard reset links", "err", err)
+		}
+		s.lim.succeeded(s.clientAddr(r), accountKey(inv.TenantID, inv.Name), s.now())
 		s.auditAs(r, inv.TenantID, inv.UserID, inv.Name, "password.reset", inv.Name, "new password set through a reset link from "+inv.CreatedBy)
 		http.Redirect(w, r, "/login?ok=password", http.StatusSeeOther)
 		return

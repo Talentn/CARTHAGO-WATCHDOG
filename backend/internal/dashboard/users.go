@@ -18,8 +18,10 @@ const (
 type usersData struct {
 	Notice, Error string
 	Users         []store.DashUser
-	Invites       []store.DashInvite
-	Required      bool
+	// Passkeys is how many passkeys each account has, by user id.
+	Passkeys map[int64]int
+	Invites  []store.DashInvite
+	Required bool
 	// Self is the viewer's own account id, marked in the list.
 	Self int64
 	// Name and Role refill the invite form after a refused attempt.
@@ -41,6 +43,10 @@ func (s *Server) renderUsers(w http.ResponseWriter, r *http.Request, status int,
 	ctx, v := r.Context(), stateOf(r).viewer
 	var err error
 	if d.Users, err = s.au.ListDashUsers(ctx, v.Tenant); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Passkeys, err = s.au.PasskeyCounts(ctx, v.Tenant); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -186,6 +192,14 @@ func (s *Server) requireTwoFactor(w http.ResponseWriter, r *http.Request, v View
 	ctx := r.Context()
 	on := r.PostFormValue("require") == "1"
 	if on && !v.TwoFactor {
+		if keys, err := s.au.ListPasskeys(ctx, v.Tenant, v.UserID); err != nil {
+			s.fail(w, err)
+			return
+		} else if len(keys) > 0 {
+			v.TwoFactor = true
+		}
+	}
+	if on && !v.TwoFactor {
 		// Otherwise the admin would lock the studio into a rule they have not tried themselves.
 		s.renderUsers(w, r, http.StatusConflict, usersData{Error: "Set up two-factor sign-in on your own account first, under Account"})
 		return
@@ -208,6 +222,7 @@ type userData struct {
 	U             *store.DashUser
 	Self          bool
 	Sessions      int
+	Passkeys      int
 	Roles         []Role
 }
 
@@ -238,8 +253,13 @@ func (s *Server) renderUser(w http.ResponseWriter, r *http.Request, status int, 
 			n++
 		}
 	}
+	keys, err := s.au.ListPasskeys(r.Context(), v.Tenant, u.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	s.render(w, status, "user", page{Title: "User " + u.Name, Nav: "users", Tenant: v.Tenant,
-		Data: userData{Notice: notice, Error: errMsg, U: u, Self: u.ID == v.UserID, Sessions: n, Roles: []Role{RoleReadOnly, RoleReviewer, RoleAdmin}}})
+		Data: userData{Notice: notice, Error: errMsg, U: u, Self: u.ID == v.UserID, Sessions: n, Passkeys: len(keys), Roles: []Role{RoleReadOnly, RoleReviewer, RoleAdmin}}})
 }
 
 func (s *Server) user(w http.ResponseWriter, r *http.Request, v Viewer) {
@@ -317,12 +337,15 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request, v Viewer) {
 			if err := s.au.UpdateDashUser(ctx, u.TenantID, u.ID, store.DashUserChange{TOTPSecret: &none}); err != nil {
 				return err
 			}
-			if err := s.au.SetRecoveryCodes(ctx, u.ID, nil); err != nil {
+			if err := s.au.SetRecoveryCodes(ctx, u.TenantID, u.ID, nil); err != nil {
+				return err
+			}
+			if _, err := s.au.DeletePasskeys(ctx, u.TenantID, u.ID); err != nil {
 				return err
 			}
 			return signOut()
 		}); err == nil {
-			s.Audit(r, "totp.reset", u.Name, "two-factor sign-in and recovery codes removed by an admin")
+			s.Audit(r, "totp.reset", u.Name, "two-factor sign-in, recovery codes and passkeys removed by an admin")
 			back += "?ok=twofactor"
 		}
 	case "reset-password":
@@ -333,8 +356,20 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request, v Viewer) {
 		}
 		inv := &store.DashInvite{TokenHash: hashToken(token), TenantID: u.TenantID, Kind: store.InviteReset, Name: u.Name, Role: u.Role, UserID: u.ID,
 			CreatedBy: v.Name, CreatedAt: s.now(), ExpiresAt: s.now().Add(resetTTL)}
-		if err = s.asAdmin(ctx, v, func() error { return s.au.CreateDashInvite(ctx, inv) }); err == nil {
-			s.Audit(r, "user.reset_link", u.Name, "password reset link made, valid until "+inv.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
+		// A new link replaces the ones made before: only the newest works.
+		replaced := 0
+		if err = s.asAdmin(ctx, v, func() error {
+			var err error
+			if replaced, err = s.au.RevokeDashResets(ctx, u.TenantID, u.ID); err != nil {
+				return err
+			}
+			return s.au.CreateDashInvite(ctx, inv)
+		}); err == nil {
+			detail := "password reset link made, valid until " + inv.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")
+			if replaced > 0 {
+				detail += "; " + plural(replaced, "earlier link", "earlier links") + " no longer work"
+			}
+			s.Audit(r, "user.reset_link", u.Name, detail)
 			s.render(w, http.StatusOK, "link", page{Title: "Password reset link", Nav: "users", Tenant: v.Tenant,
 				Data: linkData{Reset: true, Name: u.Name, Role: roleOf(u.Role), Link: s.baseURL(r) + "/invite/" + token, Expires: inv.ExpiresAt}})
 			return

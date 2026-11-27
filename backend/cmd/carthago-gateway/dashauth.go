@@ -27,6 +27,10 @@ type dashAuthOptions struct {
 	sessionTTL      time.Duration
 	idleTimeout     time.Duration
 	trustedProxies  string
+	reauthWindow    time.Duration
+	maxSessions     int
+	auditJournal    string
+	auditRetention  time.Duration
 	// dataDir and memory are copied from -data and -store once the flags are parsed.
 	dataDir string
 	memory  bool
@@ -42,7 +46,24 @@ func dashAuthFlagSet(fs *flag.FlagSet) *dashAuthOptions {
 	fs.DurationVar(&o.sessionTTL, "dashboard-session-ttl", 12*time.Hour, "a dashboard sign-in ends this long after it started, whatever happens")
 	fs.DurationVar(&o.idleTimeout, "dashboard-idle-timeout", 30*time.Minute, "a dashboard sign-in ends after this long without a request")
 	fs.StringVar(&o.trustedProxies, "dashboard-trusted-proxy", "", "comma-separated addresses or CIDR ranges of reverse proxies whose X-Forwarded-For header names the real client (for sign-in limits and the audit log)")
+	fs.DurationVar(&o.reauthWindow, "dashboard-reauth-window", 15*time.Minute, "a dashboard user who changes something is asked for the password again when it was last given longer ago than this")
+	fs.IntVar(&o.maxSessions, "dashboard-max-sessions", 5, "browsers one dashboard account can be signed in on at a time; one more sign-in ends the one that was idle longest")
+	fs.StringVar(&o.auditJournal, "dashboard-audit-journal", "", "directory for the copy of the dashboard audit log kept outside the database (default: audit-journal in the data directory; \"off\" keeps none)")
+	fs.DurationVar(&o.auditRetention, "dashboard-audit-retention", 0, "move dashboard audit entries older than this out of the database once they are in the audit journal, e.g. 8760h for a year (0 keeps them all)")
 	return o
+}
+
+// journalDir is where the audit journal goes; empty when none is kept.
+func (o *dashAuthOptions) journalDir() string {
+	switch {
+	case o.auditJournal == "off":
+		return ""
+	case o.auditJournal != "":
+		return o.auditJournal
+	case o.memory || o.dataDir == "":
+		return ""
+	}
+	return filepath.Join(o.dataDir, auditJournalDir)
 }
 
 // tls reports whether the dashboard serves HTTPS itself.
@@ -78,10 +99,13 @@ func parseProxies(s string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-const dashboardKeyFile = "dashboard-secret.key"
+const (
+	dashboardKeyFile = store.DashboardKeyFile
+	auditJournalDir  = "audit-journal"
+)
 
-// loadOrCreateDashboardKey reads the key that seals two-factor secrets and keys the
-// recovery-code hashes, creating it on first use. It lives in the data directory, next to
+// loadOrCreateDashboardKey reads the key that seals two-factor secrets and audit entries
+// and keys the recovery-code hashes, creating it on first use. It lives in the data directory, next to
 // the database it protects and with the gateway's other keys. Losing it means every user
 // has to enrol their authenticator app again.
 func loadOrCreateDashboardKey(dir string) ([]byte, error) {
@@ -119,7 +143,8 @@ func (o *dashAuthOptions) configure(d *dashboard.Server, addr string) error {
 	if err != nil {
 		return err
 	}
-	c := dashboard.AuthConfig{Loopback: gateway.IsLoopbackListen(addr), SessionTTL: o.sessionTTL, IdleTimeout: o.idleTimeout, TrustedProxies: proxies}
+	c := dashboard.AuthConfig{Loopback: gateway.IsLoopbackListen(addr), SessionTTL: o.sessionTTL, IdleTimeout: o.idleTimeout, TrustedProxies: proxies,
+		ReauthWindow: o.reauthWindow, MaxSessions: o.maxSessions, AuditJournalDir: o.journalDir(), AuditRetention: o.auditRetention}
 	if !o.memory && o.dataDir != "" {
 		if c.SecretKey, err = loadOrCreateDashboardKey(o.dataDir); err != nil {
 			return err
@@ -132,7 +157,12 @@ func (o *dashAuthOptions) configure(d *dashboard.Server, addr string) error {
 			c.Executable = exe
 		}
 	}
-	return d.ConfigureAuth(c)
+	if err := d.ConfigureAuth(c); errors.Is(err, dashboard.ErrNoAllowedHosts) {
+		return fmt.Errorf("refusing to serve the dashboard on %s without -dashboard-host: name the host the dashboard is opened under (e.g. -dashboard-host watchdog.studio.example), so that requests under any other name are refused and its links cannot be pointed elsewhere", addr)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 const dashboardUserUsage = `Manage dashboard accounts on the gateway PC.
@@ -251,6 +281,114 @@ func dashboardUserCommand(args []string, stdin io.Reader, stdout, stderr io.Writ
 			}
 			fmt.Fprintf(stdout, "%-32s  %-9s  %-10s  %-8s  %s\n", u.Name, u.Role, twoFactor, status, last)
 		}
+	}
+	return 0
+}
+
+const dashboardAuditUsage = `Check the dashboard audit log on the gateway PC.
+
+  carthago-gateway dashboard-audit verify        -tenant ID [-data DIR] [-journal DIR]
+  carthago-gateway dashboard-audit verify-export -file FILE [-data DIR]
+
+verify checks that no entry of the studio's audit log was changed or removed: every entry
+fits the one before it and carries the seal made with the dashboard key, and the database
+still says what the audit journal recorded. -journal names the journal directory when it
+is not audit-journal in the data directory; "off" skips the comparison.
+verify-export checks a file downloaded from the audit page the same way.
+Both end with status 0 when nothing is wrong and 1 otherwise. The gateway can stay running.
+`
+
+// dashboardAuditCommand runs "carthago-gateway dashboard-audit ...".
+func dashboardAuditCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(stderr, dashboardAuditUsage)
+		return 2
+	}
+	cmd := args[0]
+	fs := flag.NewFlagSet("dashboard-audit "+cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	tenant := fs.String("tenant", "", "tenant id of the studio")
+	journal := fs.String("journal", "", "the audit journal directory (default: audit-journal in the data directory; \"off\" skips it)")
+	file := fs.String("file", "", "verify-export: the downloaded file")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	fail := func(err error) int {
+		fmt.Fprintln(stderr, "carthago-gateway dashboard-audit:", err)
+		return 1
+	}
+	if fs.NArg() > 0 {
+		return fail(fmt.Errorf("unexpected argument %q", fs.Arg(0)))
+	}
+	key, err := store.ReadDashboardKey(*dataDir)
+	if err != nil {
+		return fail(err)
+	}
+	var seal func(string) string
+	if key != nil {
+		seal = store.AuditSealFromKey(key)
+	}
+	switch cmd {
+	case "verify":
+		if *tenant == "" {
+			return fail(errors.New("-tenant is required"))
+		}
+		dbPath := filepath.Join(*dataDir, "gateway.db")
+		if _, err := os.Stat(dbPath); err != nil {
+			return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
+		}
+		st, err := store.OpenSQLite(dbPath)
+		if err != nil {
+			return fail(err)
+		}
+		defer st.Close()
+		dir := *journal
+		switch dir {
+		case "off":
+			dir = ""
+		case "":
+			dir = filepath.Join(*dataDir, auditJournalDir)
+			if _, err := os.Stat(dir); err != nil {
+				dir = ""
+			}
+		}
+		rep, err := dashboard.CheckAudit(context.Background(), st, seal, dir, *tenant, time.Now())
+		if err != nil {
+			return fail(err)
+		}
+		if !rep.OK() {
+			fmt.Fprintln(stdout, "FAILED:", rep.Fault())
+			return 1
+		}
+		fmt.Fprintln(stdout, "OK:", rep.Summary())
+		if seal == nil {
+			fmt.Fprintf(stdout, "No dashboard key in %s, so the entries carry no seal to check.\n", *dataDir)
+		}
+		if dir == "" {
+			fmt.Fprintln(stdout, "No audit journal was compared.")
+		}
+	case "verify-export":
+		if *file == "" {
+			return fail(errors.New("-file is required"))
+		}
+		f, err := os.Open(*file)
+		if err != nil {
+			return fail(err)
+		}
+		defer f.Close()
+		n, err := dashboard.CheckAuditExport(f, seal)
+		if err != nil {
+			fmt.Fprintln(stdout, "FAILED:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "OK: %d entries, unchanged and complete.\n", n)
+		if seal == nil {
+			fmt.Fprintf(stdout, "No dashboard key in %s, so the seals were not checked.\n", *dataDir)
+		}
+	default:
+		fmt.Fprint(stderr, dashboardAuditUsage)
+		return 2
 	}
 	return 0
 }

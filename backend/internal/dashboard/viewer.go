@@ -61,7 +61,8 @@ type Viewer struct {
 	// Demo: signed in with the shared studio key (loopback only, while the studio has no
 	// accounts), not as a person.
 	Demo bool
-	// TwoFactor: the account has an authenticator app enrolled.
+	// TwoFactor: the account has an authenticator app enrolled, or, in a studio that
+	// requires a second factor, a passkey.
 	TwoFactor bool
 }
 
@@ -179,6 +180,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, st *reqState, min
 			s.Audit(r, "access.denied", r.URL.Path, "needs the "+strings.ToLower(min.Label())+" role")
 		}
 		s.render(rw, http.StatusForbidden, "denied", page{Title: "Not allowed", Tenant: st.viewer.Tenant, Data: min.Label()})
+		return
+	}
+	// A request that changes something needs a recent proof of the password, unless its
+	// route is on the short list of those that ask for it themselves or only take access
+	// away. A route added later is therefore covered without doing anything.
+	if unsafe && !noReauth[r.Pattern] && !s.fresh(st) && !s.confirmInline(rw, r, st) {
 		return
 	}
 	h(rw, r, st.viewer)

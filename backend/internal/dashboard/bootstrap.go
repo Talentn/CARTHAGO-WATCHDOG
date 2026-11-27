@@ -119,6 +119,10 @@ func (b Bootstrap) ResetPassword(ctx context.Context, tenant, name string) (toke
 	now := b.now()
 	inv := &store.DashInvite{TokenHash: hashToken(token), TenantID: u.TenantID, Kind: store.InviteReset, Name: u.Name, Role: u.Role, UserID: u.ID,
 		CreatedBy: bootstrapActor, CreatedAt: now, ExpiresAt: now.Add(BootstrapLinkTTL)}
+	// A new link replaces the ones made before: only the newest works.
+	if _, err := b.Store.RevokeDashResets(ctx, u.TenantID, u.ID); err != nil {
+		return "", time.Time{}, err
+	}
 	if err := b.Store.CreateDashInvite(ctx, inv); err != nil {
 		return "", time.Time{}, err
 	}
@@ -136,13 +140,16 @@ func (b Bootstrap) ResetTwoFactor(ctx context.Context, tenant, name string) erro
 	if err := b.Store.UpdateDashUser(ctx, u.TenantID, u.ID, store.DashUserChange{TOTPSecret: &none}); err != nil {
 		return err
 	}
-	if err := b.Store.SetRecoveryCodes(ctx, u.ID, nil); err != nil {
+	if err := b.Store.SetRecoveryCodes(ctx, u.TenantID, u.ID, nil); err != nil {
+		return err
+	}
+	if _, err := b.Store.DeletePasskeys(ctx, u.TenantID, u.ID); err != nil {
 		return err
 	}
 	if _, err := b.Store.DeleteDashSessions(ctx, u.TenantID, u.ID, ""); err != nil {
 		return err
 	}
-	return b.audit(ctx, u.TenantID, "totp.reset", u.Name, "two-factor sign-in and recovery codes removed from the gateway command line")
+	return b.audit(ctx, u.TenantID, "totp.reset", u.Name, "two-factor sign-in, recovery codes and passkeys removed from the gateway command line")
 }
 
 // AccountLine is one account as the command line lists it.
@@ -159,9 +166,13 @@ func (b Bootstrap) List(ctx context.Context, tenant string) ([]AccountLine, erro
 	if err != nil {
 		return nil, err
 	}
+	keys, err := b.Store.PasskeyCounts(ctx, strings.TrimSpace(tenant))
+	if err != nil {
+		return nil, err
+	}
 	out := make([]AccountLine, len(users))
 	for i, u := range users {
-		out[i] = AccountLine{Name: u.Name, Role: roleOf(u.Role).Label(), TwoFactor: len(u.TOTPSecret) > 0, Disabled: u.Disabled, LastLogin: u.LastLoginAt}
+		out[i] = AccountLine{Name: u.Name, Role: roleOf(u.Role).Label(), TwoFactor: len(u.TOTPSecret) > 0 || keys[u.ID] > 0, Disabled: u.Disabled, LastLogin: u.LastLoginAt}
 	}
 	return out, nil
 }

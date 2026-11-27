@@ -82,6 +82,8 @@ func TestAuditLog(t *testing.T) {
 
 	// Append-only: the dashboard has no route that edits or removes an entry, and the
 	// store has no method for it. (The SQLite triggers are tested in the store package.)
+	// PruneAudit is retention: it only takes entries that are already in the journal
+	// outside the database, and leaves a sealed record of where the log now starts.
 	for _, m := range []string{"POST", "PUT", "PATCH", "DELETE"} {
 		for _, p := range []string{"/audit", "/audit/1", "/audit/clear"} {
 			w := f.do(m, p, admin, url.Values{"csrf": {csrfFor(admin.Value)}}, sameOriginHdr)
@@ -97,7 +99,7 @@ func TestAuditLog(t *testing.T) {
 			auditMethods = append(auditMethods, au.Method(i).Name)
 		}
 	}
-	if got := strings.Join(auditMethods, " "); got != "AppendAudit ListAudit VerifyAudit" {
+	if got := strings.Join(auditMethods, " "); got != "AppendAudit AuditAfter ListAudit PruneAudit SetAuditSeal VerifyAudit" {
 		t.Errorf("audit methods of the store: %s", got)
 	}
 	if len(f.auditLog(t, "demo")) < n+auditPageSize {
@@ -194,6 +196,35 @@ func TestAccountsOnSQLite(t *testing.T) {
 	if w := f2.post(cookieNamed(w, cookieName), "/login/code", "code", codes[3]); w.Code != http.StatusSeeOther {
 		t.Errorf("recovery code after restart: %d", w.Code)
 	}
+	// Someone with the database file edits the log behind the dashboard's back: the
+	// triggers refuse, and with the triggers removed the check finds the entry.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var id int64
+	if err := db.QueryRow(`SELECT id FROM dashboard_audit WHERE tenant_id = 'demo' AND action = 'user.invite' ORDER BY id LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = ?`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Errorf("update of an audit entry: %v", err)
+	}
+	if _, err := db.Exec(`DELETE FROM dashboard_audit WHERE id = ?`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
+		t.Errorf("delete of an audit entry: %v", err)
+	}
+	if body := f2.get(c, "/audit?check=1").Body.String(); !strings.Contains(body, "entries checked") {
+		t.Error("the log does not check out before tampering")
+	}
+	if _, err := db.Exec(`DROP TRIGGER dashboard_audit_no_update`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if body := f2.get(c, "/audit?check=1").Body.String(); !strings.Contains(body, fmt.Sprintf("Entry #%d does not fit", id)) {
+		t.Errorf("the check did not find the edited entry #%d", id)
+	}
 	st2.Close()
 
 	// Restart with another key (the key file was lost): passwords still work, the
@@ -218,34 +249,10 @@ func TestAccountsOnSQLite(t *testing.T) {
 	f3.srv.lim = limiter{}
 	admin = f3.signIn(t, "demo", "ala", goodPW)
 
-	// Someone with the database file edits the log behind the dashboard's back: the
-	// triggers refuse, and with the triggers removed the check finds the entry.
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var id int64
-	if err := db.QueryRow(`SELECT id FROM dashboard_audit WHERE tenant_id = 'demo' AND action = 'user.invite' ORDER BY id LIMIT 1`).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = ?`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
-		t.Errorf("update of an audit entry: %v", err)
-	}
-	if _, err := db.Exec(`DELETE FROM dashboard_audit WHERE id = ?`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
-		t.Errorf("delete of an audit entry: %v", err)
-	}
-	if body := f3.get(admin, "/audit?check=1").Body.String(); !strings.Contains(body, "entries checked") {
-		t.Error("the log does not check out before tampering")
-	}
-	if _, err := db.Exec(`DROP TRIGGER dashboard_audit_no_update`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = ?`, id); err != nil {
-		t.Fatal(err)
-	}
-	if body := f3.get(admin, "/audit?check=1").Body.String(); !strings.Contains(body, fmt.Sprintf("Entry #%d does not fit", id)) {
-		t.Errorf("the check did not find the edited entry #%d", id)
+	// The seals of the entries written under the lost key cannot be checked any more,
+	// and the check says so instead of passing them.
+	if body := f3.get(admin, "/audit?check=1").Body.String(); !strings.Contains(body, "does not carry this gateway&#39;s seal") {
+		t.Error("with another key the check still vouches for the old entries")
 	}
 	st3.Close()
 }
@@ -259,8 +266,8 @@ func (f *fixture) login2(t *testing.T, tenant, key string) int {
 var postForm = regexp.MustCompile(`(?s)<form method="post"[^>]*>.*?</form>`)
 
 func TestCSRFOnEveryForm(t *testing.T) {
-	// Every form that changes something carries the token, in every template. The demo key
-	// form is the one exception: the test scripts post to it with curl.
+	// Every form that changes something carries the token, in every template, the demo
+	// key form included.
 	files, err := filepath.Glob("templates/*.html")
 	if err != nil || len(files) < 15 {
 		t.Fatalf("templates: %d %v", len(files), err)
@@ -279,8 +286,8 @@ func TestCSRFOnEveryForm(t *testing.T) {
 		for _, form := range posts {
 			forms++
 			demoKey := strings.Contains(form, `name="key"`)
-			if has := strings.Contains(form, `<input type="hidden" name="csrf" value="{{`); has == demoKey {
-				t.Errorf("%s: form has token=%v, is the demo key form=%v: %s", file, has, demoKey, strings.SplitN(form, ">", 2)[0])
+			if !strings.Contains(form, `<input type="hidden" name="csrf" value="{{`) {
+				t.Errorf("%s: form without a token: %s", file, strings.SplitN(form, ">", 2)[0])
 			}
 			if demoKey && file != filepath.Join("templates", "login.html") {
 				t.Errorf("%s: a key form outside the sign-in page", file)
@@ -473,8 +480,25 @@ func TestDemoLogin(t *testing.T) {
 	if body := f.get(nil, "/login").Body.String(); !strings.Contains(body, demoBlock) || !strings.Contains(body, `name="key"`) {
 		t.Fatal("the sign-in page on loopback does not offer the demo login")
 	}
-	// The scripts' way in: a bare form post, no token, no browser headers.
-	w := f.do("POST", "/login", nil, url.Values{"tenant": {"demo"}, "key": {"demo-key"}}, nil)
+	// A post that says nothing about where it comes from and carries no token is refused:
+	// that is what a page on another site could send from an old browser.
+	demoForm := url.Values{"tenant": {"demo"}, "key": {"demo-key"}}
+	if w := f.do("POST", "/login", nil, demoForm, nil); w.Code != http.StatusForbidden || cookieNamed(w, cookieName) != nil {
+		t.Fatalf("demo login without a token or an origin: %d", w.Code)
+	}
+	if w := f.do("POST", "/login", nil, demoForm, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {
+		t.Fatalf("demo login from another site: %d", w.Code)
+	}
+	if w := f.do("POST", "/login", nil, url.Values{"tenant": {"demo"}, "key": {"demo-key"}, "csrf": {"made-up"}}, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("demo login with a made-up token: %d", w.Code)
+	}
+	// The page's own form carries the token, also in a browser that sends no origin.
+	pre, tok := f.pre(t)
+	if w := f.do("POST", "/login", pre, url.Values{"tenant": {"demo"}, "key": {"demo-key"}, "csrf": {tok}}, nil); w.Code != http.StatusSeeOther || cookieNamed(w, cookieName) == nil {
+		t.Fatalf("demo login with the form's token: %d", w.Code)
+	}
+	// The scripts' way in: no token, but the request says it is same-origin.
+	w := f.do("POST", "/login", nil, demoForm, map[string]string{"Sec-Fetch-Site": "same-origin"})
 	c := cookieNamed(w, cookieName)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || c == nil {
 		t.Fatalf("demo login: %d", w.Code)
@@ -550,7 +574,11 @@ func TestDemoLogin(t *testing.T) {
 	} {
 		g := local
 		hdr := change(&g)
-		if w := g.do("POST", "/login", nil, url.Values{"tenant": {"demo"}, "key": {"demo-key"}}, hdr); w.Code != http.StatusUnauthorized || cookieNamed(w, cookieName) != nil {
+		postHdr := map[string]string{"Sec-Fetch-Site": "same-origin"}
+		for k, v := range hdr {
+			postHdr[k] = v
+		}
+		if w := g.do("POST", "/login", nil, url.Values{"tenant": {"demo"}, "key": {"demo-key"}}, postHdr); w.Code != http.StatusUnauthorized || cookieNamed(w, cookieName) != nil {
 			t.Errorf("demo login %s: %d", name, w.Code)
 		}
 		if body := g.do("GET", "/login", nil, nil, hdr).Body.String(); strings.Contains(body, "Demo login") || strings.Contains(body, `name="key"`) {
@@ -608,7 +636,7 @@ func TestDemoLogin(t *testing.T) {
 	// A dashboard that does not listen on loopback has no demo login at all, whatever
 	// address the request appears to come from.
 	h2 := newFixture(t)
-	if err := h2.srv.ConfigureAuth(AuthConfig{Loopback: false}); err != nil {
+	if err := h2.srv.configureAuth(AuthConfig{Loopback: false}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h2.login2(t, "demo", "demo-key"); got != http.StatusUnauthorized {
@@ -654,7 +682,7 @@ func TestClientAddress(t *testing.T) {
 	if got := f.srv.clientAddr(req("203.0.113.9:1000", "10.9.9.9")); got != "203.0.113.9" {
 		t.Errorf("no proxies configured: %s", got)
 	}
-	if err := f.srv.ConfigureAuth(AuthConfig{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("::1/128")}}); err != nil {
+	if err := f.srv.configureAuth(AuthConfig{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("::1/128")}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {

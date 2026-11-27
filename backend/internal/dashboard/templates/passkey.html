@@ -1,0 +1,18 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="head"><h1>Add a passkey</h1></div>
+<section class="card narrow">
+  {{with $d.Error}}<p class="alert">{{.}}</p>{{end}}
+  <p class="note">A passkey is kept by this device, a phone or a security key. After your password, signing in asks for it instead of a code, and it answers only to this address, so a look-alike site gets nothing.</p>
+  <form method="post" action="/account/passkeys" class="stack form" data-passkey="create" data-passkey-options="{{$d.Options}}" data-passkey-only>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="passkey" data-passkey-answer>
+    <label>Name for this passkey<input name="name" value="{{$d.Name}}" maxlength="40" placeholder="Work laptop" autocomplete="off" required autofocus data-passkey-needs></label>
+    <button type="button" class="primary" data-passkey-button hidden>Add passkey</button>
+    <p class="hint" data-passkey-note hidden></p>
+    <noscript><p class="hint">A passkey needs JavaScript, which this browser has turned off</p></noscript>
+  </form>
+  <p class="foot-note"><a href="/account">Back to your account</a></p>
+</section>
+<script src="/static/passkey.js" defer></script>
+{{end}}

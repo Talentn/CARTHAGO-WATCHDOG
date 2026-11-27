@@ -104,17 +104,17 @@ func TestDashUsers(t *testing.T) {
 				step int64
 				want bool
 			}{{100, true}, {100, false}, {99, false}, {101, true}} {
-				if ok, err := st.AdvanceTOTPStep(ctx, sam.ID, c.step); err != nil || ok != c.want {
+				if ok, err := st.AdvanceTOTPStep(ctx, "t1", sam.ID, c.step); err != nil || ok != c.want {
 					t.Errorf("step %d: %v %v, want %v", c.step, ok, err, c.want)
 				}
 			}
 			// Saving a login time cannot reopen a used code; a new secret starts again.
 			st.UpdateDashUser(ctx, "t1", sam.ID, DashUserChange{LastLoginAt: &later})
-			if ok, _ := st.AdvanceTOTPStep(ctx, sam.ID, 101); ok {
+			if ok, _ := st.AdvanceTOTPStep(ctx, "t1", sam.ID, 101); ok {
 				t.Error("an update reset the used time step")
 			}
 			st.UpdateDashUser(ctx, "t1", sam.ID, DashUserChange{TOTPSecret: &secret})
-			if ok, _ := st.AdvanceTOTPStep(ctx, sam.ID, 50); !ok {
+			if ok, _ := st.AdvanceTOTPStep(ctx, "t1", sam.ID, 50); !ok {
 				t.Error("a new secret kept the old secret's used time step")
 			}
 			var none []byte
@@ -123,27 +123,27 @@ func TestDashUsers(t *testing.T) {
 				t.Errorf("removed secret reads back as %v", u.TOTPSecret)
 			}
 
-			if err := st.SetRecoveryCodes(ctx, sam.ID, []string{"h1", "h2", "h3"}); err != nil {
+			if err := st.SetRecoveryCodes(ctx, sam.TenantID, sam.ID, []string{"h1", "h2", "h3"}); err != nil {
 				t.Fatal(err)
 			}
-			if ok, _ := st.UseRecoveryCode(ctx, ala.ID, "h1"); ok {
+			if ok, _ := st.UseRecoveryCode(ctx, ala.TenantID, ala.ID, "h1"); ok {
 				t.Error("another user's recovery code accepted")
 			}
-			if ok, _ := st.UseRecoveryCode(ctx, sam.ID, "h1"); !ok {
+			if ok, _ := st.UseRecoveryCode(ctx, sam.TenantID, sam.ID, "h1"); !ok {
 				t.Error("recovery code refused")
 			}
-			if ok, _ := st.UseRecoveryCode(ctx, sam.ID, "h1"); ok {
+			if ok, _ := st.UseRecoveryCode(ctx, sam.TenantID, sam.ID, "h1"); ok {
 				t.Error("recovery code accepted twice")
 			}
-			if n, _ := st.CountRecoveryCodes(ctx, sam.ID); n != 2 {
+			if n, _ := st.CountRecoveryCodes(ctx, sam.TenantID, sam.ID); n != 2 {
 				t.Errorf("%d codes left, want 2", n)
 			}
-			st.SetRecoveryCodes(ctx, sam.ID, []string{"n1"})
-			if ok, _ := st.UseRecoveryCode(ctx, sam.ID, "h2"); ok {
+			st.SetRecoveryCodes(ctx, sam.TenantID, sam.ID, []string{"n1"})
+			if ok, _ := st.UseRecoveryCode(ctx, sam.TenantID, sam.ID, "h2"); ok {
 				t.Error("a code from the replaced set still works")
 			}
-			st.SetRecoveryCodes(ctx, sam.ID, nil)
-			if n, _ := st.CountRecoveryCodes(ctx, sam.ID); n != 0 {
+			st.SetRecoveryCodes(ctx, sam.TenantID, sam.ID, nil)
+			if n, _ := st.CountRecoveryCodes(ctx, sam.TenantID, sam.ID); n != 0 {
 				t.Errorf("%d codes after clearing", n)
 			}
 		})
@@ -236,7 +236,7 @@ func TestDashSessions(t *testing.T) {
 			if err != nil || len(list) != 2 || list[0].IDHash != "s2" || !list[0].LastSeenAt.Equal(authNow.Add(10*time.Minute)) {
 				t.Fatalf("list (expired one left out, latest first): %+v %v", list, err)
 			}
-			if err := st.PruneDashSessions(ctx, authNow.Add(5*time.Minute)); err != nil {
+			if err := st.PruneDashSessions(ctx, authNow.Add(5*time.Minute), authNow.Add(-time.Hour)); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := st.GetDashSession(ctx, "old"); !errors.Is(err, ErrNotFound) {
@@ -317,11 +317,17 @@ func TestAuditLog(t *testing.T) {
 			if other, _ := st.ListAudit(ctx, "t2", AuditFilter{}); len(other) != 1 || other[0].PrevHash != "" {
 				t.Fatalf("t2 has its own chain: %+v", other)
 			}
-			if n, broken, err := st.VerifyAudit(ctx, "t1"); err != nil || n != 3 || broken != 0 {
-				t.Fatalf("verify: %d %d %v", n, broken, err)
+			if c, err := st.VerifyAudit(ctx, "t1"); err != nil || c.Entries != 3 || c.BrokenID != 0 || c.Problem != "" {
+				t.Fatalf("verify: %+v %v", c, err)
 			}
-			if n, broken, _ := st.VerifyAudit(ctx, "nobody"); n != 0 || broken != 0 {
-				t.Fatalf("empty log: %d %d", n, broken)
+			if c, _ := st.VerifyAudit(ctx, "nobody"); c.Entries != 0 || c.BrokenID != 0 {
+				t.Fatalf("empty log: %+v", c)
+			}
+			if rows, err := st.AuditAfter(ctx, "t1", first.ID, 10); err != nil || len(rows) != 2 || rows[0].ID != second.ID || rows[1].ID != third.ID || rows[1].Hash != third.Hash {
+				t.Fatalf("entries after the first, oldest first: %+v %v", rows, err)
+			}
+			if rows, _ := st.AuditAfter(ctx, "t1", 0, 1); len(rows) != 1 || rows[0].ID != first.ID {
+				t.Fatalf("limit: %+v", rows)
 			}
 		})
 	}
@@ -356,21 +362,21 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 	if _, err := st.db.Exec(`DELETE FROM dashboard_audit`); err == nil {
 		t.Fatal("the whole log was deleted")
 	}
-	if n, broken, _ := st.VerifyAudit(ctx, "t1"); n != 4 || broken != 0 {
-		t.Fatalf("log changed: %d %d", n, broken)
+	if c, _ := st.VerifyAudit(ctx, "t1"); c.Entries != 4 || c.BrokenID != 0 {
+		t.Fatalf("log changed: %+v", c)
 	}
 	// Someone with the database file drops the trigger and rewrites history.
 	if _, err := st.db.Exec(`DROP TRIGGER dashboard_audit_no_update; UPDATE dashboard_audit SET action = 'nothing.happened' WHERE id = ?`, ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	if _, broken, _ := st.VerifyAudit(ctx, "t1"); broken != ids[1] {
-		t.Fatalf("edited entry: verify reports %d, want %d", broken, ids[1])
+	if c, _ := st.VerifyAudit(ctx, "t1"); c.BrokenID != ids[1] || c.Problem != AuditBrokenChain {
+		t.Fatalf("edited entry: verify reports %+v, want %d", c, ids[1])
 	}
 	if _, err := st.db.Exec(`DROP TRIGGER dashboard_audit_no_delete; DELETE FROM dashboard_audit WHERE id = ?`, ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	if _, broken, _ := st.VerifyAudit(ctx, "t1"); broken != ids[2] {
-		t.Fatalf("removed entry: verify reports %d, want the entry after the gap (%d)", broken, ids[2])
+	if c, _ := st.VerifyAudit(ctx, "t1"); c.BrokenID != ids[2] {
+		t.Fatalf("removed entry: verify reports %+v, want the entry after the gap (%d)", c, ids[2])
 	}
 }
 
@@ -409,8 +415,8 @@ func TestAuditLogConcurrentWriters(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, broken, err := a.VerifyAudit(ctx, "t1"); err != nil || n != 40 || broken != 0 {
-		t.Fatalf("verify after concurrent writes: %d %d %v", n, broken, err)
+	if c, err := a.VerifyAudit(ctx, "t1"); err != nil || c.Entries != 40 || c.BrokenID != 0 {
+		t.Fatalf("verify after concurrent writes: %+v %v", c, err)
 	}
 }
 

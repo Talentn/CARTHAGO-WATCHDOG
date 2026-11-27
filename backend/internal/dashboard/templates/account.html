@@ -27,7 +27,7 @@
   </form>
 </section>
 <section class="card">
-  <div class="card-head"><h2>Two-factor sign-in</h2>{{if .TOTPSecret}}<span class="mark mark-on">On</span>{{else}}<span class="mark mark-clear">Off</span>{{end}}</div>
+  <div class="card-head"><h2>Two-factor sign-in</h2>{{if or .TOTPSecret $d.Passkeys}}<span class="mark mark-on">On</span>{{else}}<span class="mark mark-clear">Off</span>{{end}}</div>
   {{if .TOTPSecret}}
   <p class="note">Signing in takes your password and a code from your authenticator app. {{count $d.Recovery "recovery code" "recovery codes"}} left{{if $d.Required}}. Your studio requires two-factor sign-in, so it cannot be turned off{{end}}</p>
   <div class="rows">
@@ -55,12 +55,39 @@
     </div>
     {{end}}
   </div>
+  {{else if $d.Passkeys}}
+  <p class="note">Signing in takes your password and a passkey. An authenticator app can be added as a second way in, for when no passkey is at hand.</p>
+  <p><a href="/account/two-factor/setup">Set up an authenticator app</a></p>
   {{else}}
   <p class="note">Signing in takes only your password. With two-factor sign-in it also takes a code from an authenticator app on your phone, so a stolen password alone is not enough.</p>
   <p><a href="/account/two-factor/setup">Set up two-factor sign-in</a></p>
   {{end}}
 </section>
 </div>
+<section class="card">
+  <div class="card-head"><h2>Passkeys</h2>{{if $d.Passkeys}}<span class="mark mark-on">{{len $d.Passkeys}}</span>{{else}}<span class="mark mark-clear">None</span>{{end}}</div>
+  {{if $d.Passkeys}}
+  <table>
+    <thead><tr><th>Name</th><th>Made for</th><th>Added</th><th>Last used</th><th></th></tr></thead>
+    <tbody>
+    {{range $d.Passkeys}}
+    <tr>
+      <td>{{.Name}}</td>
+      <td class="mono">{{.RPID}}</td>
+      <td class="when" title="{{when .CreatedAt}}">{{ago .CreatedAt}}</td>
+      <td class="when">{{if gt .LastUsedAt.Unix 0}}<span title="{{when .LastUsedAt}}">{{ago .LastUsedAt}}</span>{{else}}<span class="muted">never</span>{{end}}</td>
+      <td class="act"><form method="post" action="/account/passkeys/remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="link">Remove</button></form></td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="note foot-note">Signing in takes your password and one of these passkeys{{if .TOTPSecret}}, or a code from your authenticator app{{end}}. {{if $d.PasskeysHere}}<a href="/account/passkeys/new">Add a passkey</a>{{else}}Adding one needs the dashboard opened over HTTPS under a host name{{end}}</p>
+  {{else}}
+  <p class="note">A passkey is kept by your device, a phone or a security key. After your password, signing in asks for it instead of a code, and it answers only to this dashboard's address, so a look-alike site gets nothing.</p>
+  {{if $d.PasskeysHere}}<p><a href="/account/passkeys/new">Add a passkey</a></p>
+  {{else}}<p class="hint">Passkeys need the dashboard opened over HTTPS under a host name, not an IP address</p>{{end}}
+  {{end}}
+</section>
 <section class="card">
   <div class="card-head"><h2>Signed-in browsers</h2>
     <form method="post" action="/logout/everywhere"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="link">Sign out everywhere</button></form>
@@ -79,7 +106,7 @@
     {{end}}
     </tbody>
   </table>
-  <p class="note foot-note">A session ends after {{$.Data.IdleText}} without activity and at the latest {{$.Data.TTLText}} after signing in.</p>
+  <p class="note foot-note">A session ends after {{$.Data.IdleText}} without activity and at the latest {{$.Data.TTLText}} after signing in. Changing something asks for your password again when you last gave it more than {{$.Data.ReauthText}} ago.</p>
 </section>
 {{else}}
 <section class="card narrow">

@@ -11,7 +11,7 @@
     <tr>
       <td><a class="mono" href="/users/{{.ID}}">{{.Name}}</a>{{if eq .ID $d.Self}} <span class="tag">you</span>{{end}}</td>
       <td>{{roleLabel .Role}}</td>
-      <td>{{if .TOTPSecret}}<span class="mark mark-on">On</span>{{else}}<span class="mark mark-clear">Off</span>{{end}}</td>
+      <td>{{if or .TOTPSecret (index $d.Passkeys .ID)}}<span class="mark mark-on">On</span>{{else}}<span class="mark mark-clear">Off</span>{{end}}</td>
       <td>{{if .Disabled}}<span class="mark mark-clear">Disabled</span>{{else}}<span class="mark mark-on">Active</span>{{end}}</td>
       <td class="when" title="{{when .LastLoginAt}}">{{if gt .LastLoginAt.Unix 0}}<span class="mono">{{.LastLoginAt.UTC.Format "2006-01-02 15:04"}}</span> {{end}}<span class="muted">{{ago .LastLoginAt}}</span></td>
       <td class="when" title="{{when .CreatedAt}}"><span class="mono">{{.CreatedAt.UTC.Format "2006-01-02"}}</span> <span class="muted">by {{.CreatedBy}}</span></td>

@@ -109,6 +109,14 @@ func newSecretBox(key []byte) (*secretBox, error) {
 	return &secretBox{aead: aead, codeKey: derive("carthago dashboard recovery codes v1")}, nil
 }
 
+// userHandle is the opaque id a passkey stores for an account. It says nothing about the
+// account to whoever reads the authenticator.
+func (b *secretBox) userHandle(tenant string, userID int64) []byte {
+	m := hmac.New(sha256.New, b.codeKey)
+	m.Write([]byte("passkey user\x00" + tenant + "\x00" + strconv.FormatInt(userID, 10)))
+	return m.Sum(nil)
+}
+
 // seal encrypts plain; what names the row it belongs to, so a sealed value moved to another
 // user or field does not open.
 func (b *secretBox) seal(plain []byte, what string) ([]byte, error) {

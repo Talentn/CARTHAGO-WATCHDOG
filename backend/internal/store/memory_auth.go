@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"sort"
 	"time"
@@ -13,11 +14,17 @@ type memAuth struct {
 	sessions map[string]DashSession
 	settings map[string]TenantSettings
 	audit    []AuditEntry
+	auditSeq int64
+	floors   map[string]AuditFloor
+	seal     func(string) string
+	passkeys []Passkey
+	passSeq  int64
+	limits   map[[2]string]LoginLimit
 }
 
 func (m *Memory) au() *memAuth {
 	if m.auth == nil {
-		m.auth = &memAuth{codes: map[int64]map[string]bool{}, invites: map[string]DashInvite{}, sessions: map[string]DashSession{}, settings: map[string]TenantSettings{}}
+		m.auth = &memAuth{codes: map[int64]map[string]bool{}, invites: map[string]DashInvite{}, sessions: map[string]DashSession{}, settings: map[string]TenantSettings{}, floors: map[string]AuditFloor{}}
 	}
 	return m.auth
 }
@@ -127,20 +134,23 @@ func (m *Memory) UpdateDashUser(_ context.Context, tenant string, id int64, ch D
 	return nil
 }
 
-func (m *Memory) AdvanceTOTPStep(_ context.Context, userID, step int64) (bool, error) {
+func (m *Memory) AdvanceTOTPStep(_ context.Context, tenant string, userID, step int64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	a := m.au()
-	if userID < 1 || userID > int64(len(a.users)) || a.users[userID-1].TOTPLastStep >= step {
+	u := m.au().user(tenant, userID)
+	if u == nil || u.TOTPLastStep >= step {
 		return false, nil
 	}
-	a.users[userID-1].TOTPLastStep = step
+	u.TOTPLastStep = step
 	return true, nil
 }
 
-func (m *Memory) SetRecoveryCodes(_ context.Context, userID int64, hashes []string) error {
+func (m *Memory) SetRecoveryCodes(_ context.Context, tenant string, userID int64, hashes []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.au().user(tenant, userID) == nil {
+		return ErrNotFound
+	}
 	set := map[string]bool{}
 	for _, h := range hashes {
 		set[h] = true
@@ -149,21 +159,111 @@ func (m *Memory) SetRecoveryCodes(_ context.Context, userID int64, hashes []stri
 	return nil
 }
 
-func (m *Memory) UseRecoveryCode(_ context.Context, userID int64, hash string) (bool, error) {
+func (m *Memory) UseRecoveryCode(_ context.Context, tenant string, userID int64, hash string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	set := m.au().codes[userID]
-	if !set[hash] {
+	if m.auth.user(tenant, userID) == nil || !set[hash] {
 		return false, nil
 	}
 	delete(set, hash)
 	return true, nil
 }
 
-func (m *Memory) CountRecoveryCodes(_ context.Context, userID int64) (int, error) {
+func (m *Memory) CountRecoveryCodes(_ context.Context, tenant string, userID int64) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.au().codes[userID]), nil
+	if m.au().user(tenant, userID) == nil {
+		return 0, nil
+	}
+	return len(m.auth.codes[userID]), nil
+}
+
+func (m *Memory) AddPasskey(_ context.Context, p *Passkey) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.au()
+	if a.user(p.TenantID, p.UserID) == nil {
+		return ErrNotFound
+	}
+	for i := range a.passkeys {
+		if bytes.Equal(a.passkeys[i].CredentialID, p.CredentialID) {
+			return ErrConflict
+		}
+	}
+	a.passSeq++
+	p.ID = a.passSeq
+	c := *p
+	c.CredentialID, c.PublicKey = bytes.Clone(p.CredentialID), bytes.Clone(p.PublicKey)
+	a.passkeys = append(a.passkeys, c)
+	return nil
+}
+
+func (m *Memory) ListPasskeys(_ context.Context, tenant string, userID int64) ([]Passkey, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Passkey
+	for _, p := range m.au().passkeys {
+		if p.TenantID == tenant && p.UserID == userID {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) PasskeyCounts(_ context.Context, tenant string) (map[int64]int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[int64]int{}
+	for _, p := range m.au().passkeys {
+		if p.TenantID == tenant {
+			out[p.UserID]++
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) UsePasskey(_ context.Context, tenant string, userID, id int64, signCount uint32, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.au()
+	for i := range a.passkeys {
+		if p := &a.passkeys[i]; p.ID == id && p.TenantID == tenant && p.UserID == userID {
+			p.SignCount, p.LastUsedAt = signCount, at
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (m *Memory) deletePasskeys(tenant string, userID, id int64) int {
+	a := m.au()
+	kept := a.passkeys[:0]
+	n := 0
+	for _, p := range a.passkeys {
+		if p.TenantID == tenant && p.UserID == userID && (id == 0 || p.ID == id) {
+			n++
+			continue
+		}
+		kept = append(kept, p)
+	}
+	a.passkeys = kept
+	return n
+}
+
+func (m *Memory) DeletePasskey(_ context.Context, tenant string, userID, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id <= 0 || m.deletePasskeys(tenant, userID, id) == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *Memory) DeletePasskeys(_ context.Context, tenant string, userID int64) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.deletePasskeys(tenant, userID, 0), nil
 }
 
 func (m *Memory) CreateDashInvite(_ context.Context, v *DashInvite) error {
@@ -222,6 +322,19 @@ func (m *Memory) RevokeDashInvite(_ context.Context, tenant, tokenHash string) e
 	}
 	delete(m.auth.invites, tokenHash)
 	return nil
+}
+
+func (m *Memory) RevokeDashResets(_ context.Context, tenant string, userID int64) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for k, v := range m.au().invites {
+		if v.TenantID == tenant && v.Kind == InviteReset && v.UserID == userID && v.UsedAt.IsZero() {
+			delete(m.auth.invites, k)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (m *Memory) PutDashSession(_ context.Context, x *DashSession) error {
@@ -289,15 +402,47 @@ func (m *Memory) ListDashSessions(_ context.Context, tenant string, userID int64
 	return out, nil
 }
 
-func (m *Memory) PruneDashSessions(_ context.Context, now time.Time) error {
+func (m *Memory) PruneDashSessions(_ context.Context, now, idleBefore time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for k, x := range m.au().sessions {
-		if !x.ExpiresAt.After(now) {
+		if !x.ExpiresAt.After(now) || x.LastSeenAt.Before(idleBefore) {
 			delete(m.auth.sessions, k)
 		}
 	}
 	return nil
+}
+
+func (m *Memory) ConfirmDashSession(_ context.Context, idHash string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if x, ok := m.au().sessions[idHash]; ok {
+		x.ReauthAt = at
+		m.auth.sessions[idHash] = x
+	}
+	return nil
+}
+
+func (m *Memory) SetDashChallenge(_ context.Context, idHash, challenge string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if x, ok := m.au().sessions[idHash]; ok {
+		x.Challenge = challenge
+		m.auth.sessions[idHash] = x
+	}
+	return nil
+}
+
+func (m *Memory) TakeDashChallenge(_ context.Context, idHash, challenge string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	x, ok := m.au().sessions[idHash]
+	if !ok || challenge == "" || x.Challenge != challenge {
+		return false, nil
+	}
+	x.Challenge = ""
+	m.auth.sessions[idHash] = x
+	return true, nil
 }
 
 func (m *Memory) GetTenantSettings(_ context.Context, tenant string) (TenantSettings, error) {
@@ -313,11 +458,17 @@ func (m *Memory) PutTenantSettings(_ context.Context, tenant string, t TenantSet
 	return nil
 }
 
+func (m *Memory) SetAuditSeal(seal func(hash string) string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.au().seal = seal
+}
+
 func (m *Memory) AppendAudit(_ context.Context, e *AuditEntry) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	a := m.au()
-	prev := ""
+	prev := a.floors[e.TenantID].Hash
 	for i := len(a.audit) - 1; i >= 0; i-- {
 		if a.audit[i].TenantID == e.TenantID {
 			prev = a.audit[i].Hash
@@ -325,8 +476,12 @@ func (m *Memory) AppendAudit(_ context.Context, e *AuditEntry) error {
 		}
 	}
 	e.At = fromMS(ms(e.At))
-	e.ID = int64(len(a.audit) + 1)
-	e.PrevHash, e.Hash = prev, auditHash(prev, e)
+	a.auditSeq++
+	e.ID = a.auditSeq
+	e.PrevHash, e.Hash, e.Seal = prev, auditHash(prev, e), ""
+	if a.seal != nil {
+		e.Seal = a.seal(e.Hash)
+	}
 	a.audit = append(a.audit, *e)
 	return nil
 }
@@ -347,20 +502,100 @@ func (m *Memory) ListAudit(_ context.Context, tenant string, f AuditFilter) ([]A
 	return out, nil
 }
 
-func (m *Memory) VerifyAudit(_ context.Context, tenant string) (int, int64, error) {
+func (m *Memory) AuditAfter(_ context.Context, tenant string, afterID int64, limit int) ([]AuditEntry, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n, prev := 0, ""
-	for i := range m.au().audit {
-		e := &m.auth.audit[i]
-		if e.TenantID != tenant {
+	limit = limitOr(limit, 100)
+	var out []AuditEntry
+	for _, e := range m.au().audit {
+		if e.TenantID == tenant && e.ID > afterID && len(out) < limit {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) VerifyAudit(_ context.Context, tenant string) (AuditCheck, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, i := m.au(), 0
+	return checkAudit(tenant, a.floors[tenant], a.seal, func() (*AuditEntry, error) {
+		for ; i < len(a.audit); i++ {
+			if a.audit[i].TenantID == tenant {
+				i++
+				return &a.audit[i-1], nil
+			}
+		}
+		return nil, nil
+	})
+}
+
+func (m *Memory) PruneAudit(_ context.Context, tenant string, before time.Time, maxID int64, at time.Time) (int, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.au()
+	var through int64
+	var hash string
+	for _, e := range a.audit {
+		if e.TenantID == tenant && e.At.Before(before) && e.ID <= maxID {
+			through, hash = e.ID, e.Hash
+		}
+	}
+	if through == 0 {
+		return 0, 0, nil
+	}
+	f := AuditFloor{ThroughID: through, Hash: hash, PrunedAt: at}
+	if a.seal != nil {
+		f.Seal = a.seal(floorSealInput(tenant, through, hash))
+	}
+	a.floors[tenant] = f
+	kept := make([]AuditEntry, 0, len(a.audit))
+	n := 0
+	for _, e := range a.audit {
+		if e.TenantID == tenant && e.ID <= through {
+			n++
 			continue
 		}
-		n++
-		if e.PrevHash != prev || e.Hash != auditHash(prev, e) {
-			return n, e.ID, nil
-		}
-		prev = e.Hash
+		kept = append(kept, e)
 	}
-	return n, 0, nil
+	a.audit = kept
+	return n, through, nil
+}
+
+func (m *Memory) PutLoginLimit(_ context.Context, l LoginLimit) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.au()
+	if a.limits == nil {
+		a.limits = map[[2]string]LoginLimit{}
+	}
+	a.limits[[2]string{l.Kind, l.Key}] = l
+	return nil
+}
+
+func (m *Memory) DeleteLoginLimit(_ context.Context, kind, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.au().limits, [2]string{kind, key})
+	return nil
+}
+
+func (m *Memory) LoginLimits(_ context.Context, now time.Time) ([]LoginLimit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []LoginLimit
+	for k, l := range m.au().limits {
+		if !l.Expires.After(now) {
+			delete(m.auth.limits, k)
+			continue
+		}
+		out = append(out, l)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out, nil
 }
