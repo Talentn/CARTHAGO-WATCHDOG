@@ -188,7 +188,8 @@ func (m *Memory) ListEvidence(_ context.Context, tenant string, f EvidenceFilter
 		e := evs[i]
 		if e.TenantID != tenant || e.Severity < f.MinSeverity ||
 			(f.PlayerHash != "" && e.PlayerHash != f.PlayerHash) || (f.SessionID != "" && e.SessionID != f.SessionID) ||
-			(f.MatchID != "" && e.MatchID != f.MatchID) || e.Tier < f.MinTier || (!f.ActiveAt.IsZero() && e.Expired(f.ActiveAt)) {
+			(f.MatchID != "" && e.MatchID != f.MatchID) || e.Tier < f.MinTier || (!f.ActiveAt.IsZero() && e.Expired(f.ActiveAt)) ||
+			(f.Class != "" && e.Class != f.Class) {
 			continue
 		}
 		out = append(out, e)

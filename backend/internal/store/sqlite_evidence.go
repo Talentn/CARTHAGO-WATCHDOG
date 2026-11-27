@@ -120,11 +120,11 @@ var riskCase = func() string {
 }()
 
 // riskRows is each player's risk for tenant ?1 at time ?2 (see RiskWeight): what was
-// observed counts once, at its highest, and expired rows, bots, advice and the scanner's
-// health count for nothing.
+// observed counts once, at its highest, and expired rows, bots, advice, the scanner's
+// health and flag-only rows count for nothing.
 var riskRows = `SELECT player_hash, SUM(w) AS risk FROM (
 		SELECT player_hash, MAX(score * ` + riskCase + `) AS w FROM evidence
-		WHERE tenant_id = ?1 AND severity > 0 AND NOT bot AND class NOT IN ('` + ClassAdvisory + `', '` + ClassHealth + `') AND (expires_ms = 0 OR expires_ms > ?2)
+		WHERE tenant_id = ?1 AND severity > 0 AND NOT bot AND class NOT IN ('` + ClassAdvisory + `', '` + ClassHealth + `', '` + ClassTrial + `') AND (expires_ms = 0 OR expires_ms > ?2)
 		GROUP BY player_hash, CASE WHEN fingerprint = '' THEN 'row ' || id ELSE fingerprint END)
 	GROUP BY player_hash`
 
@@ -222,6 +222,10 @@ func (s *SQLite) ListEvidence(ctx context.Context, tenant string, f EvidenceFilt
 	if !f.ActiveAt.IsZero() {
 		q += ` AND (expires_ms = 0 OR expires_ms > ?)`
 		args = append(args, ms(f.ActiveAt))
+	}
+	if f.Class != "" {
+		q += ` AND class = ?`
+		args = append(args, f.Class)
 	}
 	q += ` ORDER BY observed_ms DESC, id DESC LIMIT ?`
 	args = append(args, limitOr(f.Limit, 100))

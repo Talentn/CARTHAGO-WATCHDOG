@@ -45,3 +45,27 @@ func TestStampFollowsTheTable(t *testing.T) {
 		t.Fatalf("fingerprints: %q %q %q", a.Fingerprint, b.Fingerprint, c.Fingerprint)
 	}
 }
+
+// A flag-only row keeps what its rule found and loses everything that acts on a row.
+func TestTrialRow(t *testing.T) {
+	at := time.UnixMilli(1_800_000_000_000).UTC()
+	for _, raw := range []string{"", `{"slot":3,"batch_seq":9}`, "not json"} {
+		e := store.Evidence{Rule: "foreign_module", Severity: int(analyzer.SeverityHigh), Score: 0.9, Integrity: true, Summary: "an unsigned DLL", Raw: raw, ObservedAt: at}
+		Stamp(&e, analyzer.TierStrong, store.ObserverClient, 2, "wall.dll|ab12", "k")
+		fingerprint, mechanism := e.Fingerprint, e.Mechanism
+		Trial(&e, "the rule is on trial")
+		why, sev, ok := TrialOf(&e)
+		if !ok || why != "the rule is on trial" || sev != "high" {
+			t.Errorf("raw %q: read back %q %q %v", raw, why, sev, ok)
+		}
+		if e.Tier != int(analyzer.TierAdvisory) || e.Class != string(analyzer.ClassTrial) || e.Severity != 0 || e.Integrity || e.CountsTowardRisk() ||
+			e.Fingerprint != fingerprint || e.Mechanism != mechanism || e.Score != 0.9 || !e.ExpiresAt.Equal(at.Add(30*24*time.Hour)) {
+			t.Errorf("raw %q: %+v", raw, e)
+		}
+	}
+	plain := store.Evidence{Rule: "foreign_module", ObservedAt: at}
+	Stamp(&plain, analyzer.TierStrong, store.ObserverClient, 2, "x", "k")
+	if _, _, ok := TrialOf(&plain); ok {
+		t.Error("a row that counts reads as flag-only")
+	}
+}

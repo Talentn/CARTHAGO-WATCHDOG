@@ -54,14 +54,18 @@ func (e *Evidence) Expired(now time.Time) bool {
 	return !e.ExpiresAt.IsZero() && !e.ExpiresAt.After(now)
 }
 
-// CountsTowardRisk: the row is of a class that adds to a player's risk. Advice and the
-// scanner's health do not (analyzer.Class.Risk).
-func (e *Evidence) CountsTowardRisk() bool { return e.Class != ClassAdvisory && e.Class != ClassHealth }
+// CountsTowardRisk: the row is of a class that adds to a player's risk. Advice, the
+// scanner's health and flag-only evidence do not (analyzer.Class.Risk).
+func (e *Evidence) CountsTowardRisk() bool {
+	return e.Class != ClassAdvisory && e.Class != ClassHealth && e.Class != ClassTrial
+}
 
-// The two classes that add nothing to risk, as analyzer names them.
+// The classes that add nothing to risk, as analyzer names them. A row of ClassTrial is
+// flag-only: its rule is on trial, or is not validated for this kind of player.
 const (
 	ClassAdvisory = "advisory"
 	ClassHealth   = "health"
+	ClassTrial    = "trial"
 )
 
 // DefaultEvidenceLifetime is how long a row counts when its writer set no end.
@@ -147,7 +151,9 @@ type EvidenceFilter struct {
 	// expired at that time.
 	MinTier  int
 	ActiveAt time.Time
-	Limit    int
+	// Class, when set, keeps only rows of that class (ClassTrial lists the flag-only rows).
+	Class string
+	Limit int
 }
 
 type SessionFilter struct {
@@ -200,7 +206,7 @@ type EvidenceStore interface {
 // Info evidence (allowlisted overlays) adds nothing. A player's risk is the sum over what
 // was observed, not over rows: rows with the same Fingerprint count once, at their highest,
 // so the same finding in ten sessions is not ten times the risk. Expired rows, rows about
-// bots, advice and the scanner's health add nothing.
+// bots, advice, the scanner's health and flag-only rows add nothing.
 var RiskWeight = [5]float64{0, 1, 3, 6, 10}
 
 // FlaggedRisk is the risk at which a player is listed as flagged: one confident medium, or any

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -150,9 +151,12 @@ type Pipeline struct {
 	dropped atomic.Uint64
 
 	// worker-owned
-	clients       map[string]*clientState
-	matches       map[[2]string]*matchState
-	openMatches   map[string]int // per tenant
+	clients     map[string]*clientState
+	matches     map[[2]string]*matchState
+	openMatches map[string]int // per tenant
+	// baselines are the tenants' cross-match baselines for the gameplay rules
+	// (analyzer.Baseline): in memory, bounded, and empty after a restart.
+	baselines     map[string]*analyzer.Baseline
 	droppedLogged uint64
 	maps          map[mapKey]*knowledge.Map
 	// replays is where match recordings go; nil when the store does not keep them.
@@ -275,6 +279,9 @@ func (t *linkTotals) add(hb *pb.Heartbeat, link analyzer.Link) {
 type matchState struct {
 	m        *analyzer.Match
 	reported map[string]bool // slot|rule
+	// trialed are the slot|rule pairs recorded flag-only. They are kept apart from
+	// reported, which is what a notice may rest on.
+	trialed  map[string]bool
 	sessions map[uint32]store.Session
 	lastSeen time.Time
 	v2       *v2State
@@ -498,8 +505,11 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 		} else {
 			cs.seen[key] = true
 		}
+		e = p.cfg.Rules.Mark(e)
 		cat, sev, send, held := clientNotice(e, f, p.cfg.NoticesOptIn)
 		switch {
+		case e.Trial != "":
+			// Flag-only: recorded, and nothing else follows from it.
 		case send && quiet:
 		case send:
 			notices = append(notices, notice{cat, sev, len(evs)})
@@ -518,6 +528,9 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			about = f.Detail + "|" + hex.EncodeToString(f.FileSha256)
 		}
 		provenance.Stamp(&row, e.Tier(), observer, int(sess.TrustLevel), about, key)
+		if e.Trial != "" {
+			provenance.Trial(&row, e.Trial)
+		}
 		evs = append(evs, row)
 	}
 
@@ -632,6 +645,10 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 				continue
 			}
 			fresh = append(fresh, e)
+			if e.Class == store.ClassTrial {
+				p.log.Info("flag-only detection", "session", sess.SessionID, "player", sess.PlayerHash, "rule", e.Rule, "summary", e.Summary)
+				continue
+			}
 			strong = strong || e.Tier >= int(analyzer.TierStrong)
 			p.log.Info("detection", "session", sess.SessionID, "player", sess.PlayerHash, "rule", e.Rule, "severity", analyzer.Severity(e.Severity).String(),
 				"tier", analyzer.Tier(e.Tier).String(), "summary", e.Summary)
@@ -694,6 +711,9 @@ func (p *Pipeline) maybeKick(sessionID string, evs []store.Evidence) {
 		return
 	}
 	for _, e := range evs {
+		if e.Class == store.ClassTrial {
+			continue
+		}
 		if e.Integrity && analyzer.Severity(e.Severity) >= p.cfg.AutoKickSeverity {
 			p.kick.Kick(sessionID, "integrity_violation: "+e.Rule)
 			return
@@ -745,7 +765,8 @@ func (p *Pipeline) gameplay(tenant string, b *pb.GameplayBatch, at time.Time) (b
 		return false, "", err
 	}
 	if ms == nil {
-		ms = &matchState{m: analyzer.NewMatch(p.cfg.Rules), reported: map[string]bool{}, sessions: map[uint32]store.Session{}}
+		ms = &matchState{m: analyzer.NewMatch(p.cfg.Rules), reported: map[string]bool{}, trialed: map[string]bool{}, sessions: map[uint32]store.Session{}}
+		ms.m.Baseline = p.baseline(tenant)
 		p.matches[key] = ms
 		p.openMatches[tenant]++
 	}
@@ -767,13 +788,21 @@ func (p *Pipeline) gameplay(tenant string, b *pb.GameplayBatch, at time.Time) (b
 	p.behaviour(tenant, b.MatchId, ms, b, b.MatchOver, at)
 
 	var evs []store.Evidence
+	// why[i] is set for a row that is flag-only.
+	var why []string
 	for slot, list := range ms.m.Evaluate() {
 		for _, e := range list {
+			e = p.cfg.Rules.Mark(e)
 			k := fmt.Sprintf("%d|%s", slot, e.Rule)
-			if ms.reported[k] {
+			if ms.reported[k] || ms.trialed[k] {
 				continue
 			}
-			ms.reported[k] = true
+			if e.Trial != "" {
+				ms.trialed[k] = true
+			} else {
+				ms.reported[k] = true
+			}
+			why = append(why, e.Trial)
 			player := ms.m.Players[slot]
 			ev := store.Evidence{
 				TenantID: tenant, PlayerHash: player.PlayerHash, MatchID: b.MatchId, Source: store.SourceGameplay,
@@ -794,7 +823,10 @@ func (p *Pipeline) gameplay(tenant string, b *pb.GameplayBatch, at time.Time) (b
 		}
 	}
 	warning, leak := p.v2(ctx, tenant, ms, b, at)
-	evs = append(evs, leak...)
+	for _, e := range leak {
+		evs, why = append(evs, e), append(why, p.cfg.Rules.Mark(analyzer.Evidence{Rule: e.Rule}).Trial)
+	}
+	counted := 0
 	for i := range evs {
 		// One observation per rule and match: the next match is a new one. What a game
 		// server reports about play is never above suspicious.
@@ -804,22 +836,60 @@ func (p *Pipeline) gameplay(tenant string, b *pb.GameplayBatch, at time.Time) (b
 			trust = int(s.TrustLevel)
 		}
 		provenance.Stamp(e, analyzer.TierSuspicious, store.ObserverGameServer, trust, b.MatchId, "")
+		if why[i] != "" {
+			provenance.Trial(e, why[i])
+		} else {
+			counted++
+		}
 	}
 	if len(evs) > 0 {
 		if err := p.st.AddEvidence(ctx, evs); err != nil {
 			return true, warning, err
 		}
 		for _, e := range evs {
-			p.log.Info("detection", "match", b.MatchId, "player", e.PlayerHash, "rule", e.Rule, "severity", analyzer.Severity(e.Severity).String(), "summary", e.Summary)
+			word := "detection"
+			if e.Class == store.ClassTrial {
+				word = "flag-only detection"
+			}
+			p.log.Info(word, "match", b.MatchId, "player", e.PlayerHash, "rule", e.Rule, "severity", analyzer.Severity(e.Severity).String(), "summary", e.Summary)
 		}
-		p.notifyGameplay(ms)
+		if counted > 0 {
+			p.notifyGameplay(ms)
+		}
 	}
 	if b.MatchOver {
+		// The match's people go into the tenant's baseline, except those this match has
+		// evidence about: what is suspect must not become what is ordinary.
+		ms.m.Contribute(func(slot uint32) bool {
+			prefix := fmt.Sprintf("%d|", slot)
+			for _, set := range []map[string]bool{ms.reported, ms.trialed} {
+				for k := range set {
+					if strings.HasPrefix(k, prefix) {
+						return true
+					}
+				}
+			}
+			return false
+		})
 		p.saveReplay(tenant, b.MatchId, ms, at)
 		p.matchFinished(key, ms, at)
 		p.closeMatch(key)
 	}
 	return true, warning, nil
+}
+
+// baseline is the tenant's cross-match baseline, made on first use. The number of tenants
+// with one is bounded by the tenants allowed to send gameplay.
+func (p *Pipeline) baseline(tenant string) *analyzer.Baseline {
+	if p.baselines == nil {
+		p.baselines = map[string]*analyzer.Baseline{}
+	}
+	b := p.baselines[tenant]
+	if b == nil {
+		b = analyzer.NewBaseline()
+		p.baselines[tenant] = b
+	}
+	return b
 }
 
 func (p *Pipeline) closeMatch(key [2]string) {

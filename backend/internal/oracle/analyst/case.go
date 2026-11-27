@@ -111,7 +111,7 @@ const (
 // ruleFamily is the closed list of rule names a case may carry. A rule that is not here
 // is shown as "other": a name the gateway does not know is not passed on.
 var ruleFamily = map[string]string{
-	"angle_snap": FamilyAim, "headshot_rate": FamilyAim, "time_to_damage": FamilyAim,
+	"angle_snap": FamilyAim, "headshot_rate": FamilyAim, "time_to_damage": FamilyAim, "time_to_damage_baseline": FamilyAim,
 	"information_leak": FamilyInformation, "decoy_reaction": FamilyInformation,
 	"macro_interval": FamilyInput, "injected_input": FamilyInput,
 	"command_rate": FamilySpeedTime, "time_source_divergence": FamilySpeedTime, "clock_drift": FamilySpeedTime,

@@ -86,6 +86,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "cheats" {
 		os.Exit(cheatsCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "trial" {
+		os.Exit(trialCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "dashboard-user" {
 		os.Exit(dashboardUserCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -131,6 +134,7 @@ func main() {
 	testNotice := flag.Duration("test-notice-after", 0, "development: send every session a notice of category test this long after its client connected (0 = never)")
 	oracleCfg := oracleFlagSet(flag.CommandLine)
 	ops := opsFlagSet(flag.CommandLine)
+	trialCfg := trialFlagSet(flag.CommandLine)
 	flag.Parse()
 	if len(tenants) == 0 {
 		tenants["demo"] = demoServerKey
@@ -222,6 +226,13 @@ func main() {
 	pcfg := pipeline.Config{QueueSize: *ops.analysisQueue, AutoKick: *autoKick, Notices: *clientNotices, NoticesOptIn: *clientNoticesStrict, MapPinsRequired: *mapPinsRequired, Observer: orc.observer}
 	pcfg.Rules = analyzer.Defaults()
 	pcfg.Rules.AllowRendererLibrary = *allowRendererLibrary
+	if pcfg.Rules.Trial, err = trialRules(*trialCfg.trial, *trialCfg.promote); err != nil {
+		log.Error("trial rules", "err", err)
+		os.Exit(2)
+	}
+	for r := range pcfg.Rules.Trial {
+		log.Info("rule on trial: its evidence is recorded flag-only and counts for nothing", "rule", r)
+	}
 	if *mapPins != "" {
 		if pcfg.MapPins, err = loadMapPins(*mapPins); err != nil {
 			log.Error("map-pins", "err", err)

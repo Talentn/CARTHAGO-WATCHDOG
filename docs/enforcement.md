@@ -35,6 +35,13 @@ ban. The decision reads the class from the rules' table, not from the stored row
 that claims a tier or a class its rule does not have counts for nothing, and a rule that
 nobody listed in the table can never count.
 
+**Flag-only rules.** A rule can run on trial (`-trial-rules`, and by default every rule
+that is new): its evidence is stored with the class `trial` at tier advisory and severity
+info, with what it would have been kept beside it. Such a row adds nothing to risk, raises
+no notice, kicks nobody and is not read by the ban policy, whatever its rule is.
+`carthago-gateway trial report` lists what the rules on trial would have done. See
+[`detection-validation.md`](detection-validation.md).
+
 **What an unavailable scanner means.** The scanner's health (a stalled worker, a
 quarantined job, missing coverage) is of the class `health`: advice, with a lifetime of
 seven days, adding nothing to risk. A scanner that cannot run is not evidence that its
