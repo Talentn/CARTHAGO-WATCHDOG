@@ -22,7 +22,7 @@
 //! the game, so the scheduler (and the gateway session) can be up before the game is.
 
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use carthago_proto::v1::{
@@ -314,15 +314,18 @@ impl TargetCell {
     }
 
     pub fn set(&self, t: Arc<Target>) {
-        *self.0.lock().unwrap() = Some(t);
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(t);
     }
 
     pub fn clear(&self) {
-        *self.0.lock().unwrap() = None;
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     pub fn get(&self) -> Option<Arc<Target>> {
-        self.0.lock().unwrap().clone()
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn live(&self) -> Option<Arc<Target>> {
@@ -412,7 +415,7 @@ impl Watch {
     /// picture.
     pub(crate) fn target(&self) -> Option<Arc<Target>> {
         let t = self.cell.live()?;
-        let mut w = self.inner.lock().unwrap();
+        let mut w = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if w.pid != t.pid() {
             w.pid = t.pid();
             w.baseline = Some(Baseline::new(self.settle, Instant::now()));
@@ -424,21 +427,21 @@ impl Watch {
 
     /// True once the picture of process `pid` is taken.
     pub(crate) fn settled(&self, pid: u32) -> bool {
-        let w = self.inner.lock().unwrap();
+        let w = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         w.pid == pid && w.baseline.as_ref().is_some_and(Baseline::settled)
     }
 
     fn secs(&self) -> u32 {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .baseline
             .as_ref()
             .map_or(0, |b| b.secs_since_start(Instant::now()))
     }
 
     fn pass(&self, new_modules: bool) {
-        let mut w = self.inner.lock().unwrap();
+        let mut w = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let engine = w.modules.iter().any(|m| self.engine.contains(&m.name));
         w.passes = w.passes.saturating_add(1);
         if let Some(b) = w.baseline.as_mut() {
@@ -449,18 +452,27 @@ impl Watch {
     /// Called by the companion's own loop, not by a scan job: takes the picture by the
     /// clock when the module scan has not come to it (see [`Baseline::expire`]).
     pub fn tick(&self) {
-        if let Some(b) = self.inner.lock().unwrap().baseline.as_mut() {
+        if let Some(b) = self
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .baseline
+            .as_mut()
+        {
             b.expire(Instant::now());
         }
     }
 
     fn module_passes(&self) -> u32 {
-        self.inner.lock().unwrap().passes
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .passes
     }
 
     /// The engine modules that the module scan has listed so far, for the companion's log.
     pub fn engine_listed(&self) -> Vec<String> {
-        let w = self.inner.lock().unwrap();
+        let w = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         self.engine
             .iter()
             .filter(|e| w.modules.iter().any(|m| &m.name == *e))
@@ -471,7 +483,14 @@ impl Watch {
     /// FIRST_START for something that counts as known only because this run is the first
     /// recorded start.
     fn first_start(&self, flags: u64) -> u64 {
-        if flags & observed::KNOWN_START != 0 && self.inner.lock().unwrap().profile.learning() {
+        if flags & observed::KNOWN_START != 0
+            && self
+                .inner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .profile
+                .learning()
+        {
             flags | observed::FIRST_START
         } else {
             flags
@@ -481,20 +500,24 @@ impl Watch {
     fn has_module(&self, base: usize) -> bool {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .modules
             .iter()
             .any(|m| m.base == base)
     }
 
     fn add_module(&self, m: Module) {
-        self.inner.lock().unwrap().modules.push(m);
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .modules
+            .push(m);
     }
 
     fn module(&self, base: usize) -> Option<Module> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .modules
             .iter()
             .find(|m| m.base == base)
@@ -505,7 +528,7 @@ impl Watch {
         if let Some(m) = self
             .inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .modules
             .iter_mut()
             .find(|m| m.base == base)
@@ -518,7 +541,7 @@ impl Watch {
     fn module_at(&self, addr: usize) -> Option<Module> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .modules
             .iter()
             .find(|m| addr >= m.base && addr - m.base < m.size.max(1))
@@ -528,7 +551,7 @@ impl Watch {
     fn code_modules(&self) -> Vec<Module> {
         self.inner
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .modules
             .iter()
             .filter(|m| self.code.contains(&m.name))
@@ -537,32 +560,53 @@ impl Watch {
     }
 
     fn addons_loaded(&self) -> bool {
-        self.inner.lock().unwrap().modules.iter().any(|m| m.addon)
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .modules
+            .iter()
+            .any(|m| m.addon)
     }
 
     fn known_at_start(&self, key: &str) -> bool {
-        self.inner.lock().unwrap().profile.known_at_start(key)
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .profile
+            .known_at_start(key)
     }
 
     fn file(&self, path: &str, digest: &str) -> FileState {
-        self.inner.lock().unwrap().profile.file(path, digest)
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .profile
+            .file(path, digest)
     }
 
     /// A job made its first whole pass after the picture was taken: what that pass and the
     /// ones before it showed is the start, for things whose keys begin with `kind`.
     pub(crate) fn whole(&self, kind: &str) {
-        self.inner.lock().unwrap().profile.whole(kind);
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .profile
+            .whole(kind);
     }
 
     /// What the record of the first start still lacks: "mapped" (code mapped by hand) and
     /// "holder" (other programs holding the game open) are looked at some seconds after the
     /// picture is taken.
     pub fn unrecorded(&self) -> Vec<&'static str> {
-        self.inner.lock().unwrap().profile.unrecorded()
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .profile
+            .unrecorded()
     }
 
     pub fn status(&self) -> WatchStatus {
-        let w = self.inner.lock().unwrap();
+        let w = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         WatchStatus {
             settled_after: w.baseline.as_ref().and_then(Baseline::settled_after),
             modules: w.modules.len(),
@@ -575,7 +619,7 @@ impl Watch {
     /// written before the picture is taken: a game that was closed while starting has not
     /// shown what a start looks like.
     pub fn save_profile(&self) -> Option<String> {
-        let mut w = self.inner.lock().unwrap();
+        let mut w = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if !w.baseline.as_ref().is_some_and(Baseline::settled) {
             return None;
         }
@@ -1434,4 +1478,39 @@ pub fn jobs(watch: Arc<Watch>, dirs: Arc<Dirs>) -> Vec<Box<dyn Job>> {
         Box::new(crate::jobs::OverlayWindows::for_target(cell)),
         Box::new(crate::jobs::VulnerableDrivers::new()),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scan job that panics while it holds the picture's lock is quarantined by the
+    /// scheduler; the other jobs and the companion's own thread share the lock and go on.
+    #[test]
+    fn a_poisoned_lock_does_not_stop_the_other_jobs() {
+        let cell = TargetCell::new();
+        let watch = Watch::new(
+            cell.clone(),
+            WatchConfig {
+                engine_modules: Vec::new(),
+                code_modules: Vec::new(),
+                settle: Settle::default(),
+                profile: StartProfile::none(),
+            },
+        );
+        let (c, w) = (cell.clone(), watch.clone());
+        let _ = std::thread::spawn(move || {
+            let _cell = c.0.lock().unwrap();
+            let _inner = w.inner.lock().unwrap();
+            panic!("synthetic panic while holding the watch's locks");
+        })
+        .join();
+        assert!(cell.0.is_poisoned() && watch.inner.is_poisoned());
+        assert!(cell.get().is_none());
+        cell.clear();
+        assert!(watch.target().is_none());
+        assert_eq!(watch.status().modules, 0);
+        let _ = watch.unrecorded();
+        assert!(watch.save_profile().is_none());
+    }
 }
