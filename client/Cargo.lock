@@ -308,6 +308,7 @@ dependencies = [
  "carthago-crypto",
  "carthago-net",
  "carthago-proto",
+ "carthago-testgw",
  "hex",
  "prost",
  "serde",

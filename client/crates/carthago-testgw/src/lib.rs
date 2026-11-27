@@ -5,6 +5,10 @@
 //! gateway is the product, and `tools/carthago-sdk-check.sh` runs the same client code
 //! against it.
 
+mod gs;
+
+pub use gs::{TestGsGateway, SERVER_KEY};
+
 use std::io::ErrorKind;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -127,15 +131,7 @@ impl TestGateway {
 
     /// What the real gateway writes as `public-keys.json`.
     pub fn public_keys_json(&self) -> String {
-        let id = self.identity();
-        let tk = SigningKey::from_bytes(&TOKEN_SEED).verifying_key();
-        format!(
-            r#"{{"server_identity":{{"kid":"{}","public_key":"{}"}},"token_keys":[{{"kid":"{}","public_key":"{}"}}]}}"#,
-            carthago_crypto::key_id(&id),
-            hex::encode(id.as_bytes()),
-            carthago_crypto::key_id(&tk),
-            hex::encode(tk.as_bytes())
-        )
+        public_keys_json()
     }
 
     /// Sessions get this trust level and these flags from now on.
@@ -204,6 +200,47 @@ impl Drop for TestGateway {
             let _ = t.join();
         }
     }
+}
+
+/// A session token as this gateway signs it, for a test that needs one without a client:
+/// valid from `now_unix + iat_offset_secs` for 15 minutes.
+pub fn mint_token(
+    tenant: &str,
+    player: &str,
+    session_id_hex: &str,
+    level: u32,
+    flags: u64,
+    iat_offset_secs: i64,
+) -> String {
+    let now = (now_ms() / 1000) as i64 + iat_offset_secs;
+    sign_token(
+        &SigningKey::from_bytes(&TOKEN_SEED),
+        &Claims {
+            iss: TOKEN_ISSUER.into(),
+            tenant: tenant.into(),
+            player_hash: player.into(),
+            device_id: "00".repeat(16),
+            session_id: session_id_hex.into(),
+            iat: format_rfc3339(now),
+            exp: format_rfc3339(now + TOKEN_TTL_SECS),
+            trust_level: level,
+            attest_flags: flags,
+            attested_at: String::new(),
+        },
+    )
+}
+
+/// What the real gateway writes as `public-keys.json`, for the keys of this crate.
+pub fn public_keys_json() -> String {
+    let id = SigningKey::from_bytes(&IDENTITY_SEED).verifying_key();
+    let tk = SigningKey::from_bytes(&TOKEN_SEED).verifying_key();
+    format!(
+        r#"{{"server_identity":{{"kid":"{}","public_key":"{}"}},"token_keys":[{{"kid":"{}","public_key":"{}"}}]}}"#,
+        carthago_crypto::key_id(&id),
+        hex::encode(id.as_bytes()),
+        carthago_crypto::key_id(&tk),
+        hex::encode(tk.as_bytes())
+    )
 }
 
 fn token(

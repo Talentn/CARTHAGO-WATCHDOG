@@ -16,3 +16,6 @@ carthago-proto = { version = "0.0.1", path = "../carthago-proto" }
 thiserror = "2.0.21"
 tungstenite = "0.30.0"
 
+
+[dev-dependencies]
+carthago-testgw = { path = "../carthago-testgw" }
