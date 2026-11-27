@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"carthago/backend/internal/bans"
 	"carthago/backend/internal/store"
 )
 
@@ -166,6 +167,11 @@ func (s *Server) shadowBanNow(w http.ResponseWriter, r *http.Request, v Viewer) 
 	if b == nil {
 		s.fail(w, err)
 		return
+	}
+	// A reviewer who ends the wait has looked and decided: that confirms the ban, which
+	// keeps the end it has.
+	if _, cerr := s.bans.Confirm(r.Context(), v.Tenant, b.ID, bans.Request{By: bannedBy(v), Admin: v.Admin()}); cerr != nil {
+		s.log.Warn("dashboard shadow pool: confirm", "ref", b.Ref, "err", cerr)
 	}
 	s.Audit(r, "shadow.ban_now", "ban "+b.Ref, poolDetail(b, with, "", err))
 	s.log.Info("dashboard shadow pool: ban now", "tenant", v.Tenant, "ref", b.Ref, "with", len(with), "by", v.Name, "remote", s.clientAddr(r))

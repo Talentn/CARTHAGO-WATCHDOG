@@ -148,16 +148,20 @@
 <section class="card" id="ban">
   <div class="card-head"><h2>Ban</h2><span class="muted">account and device key · <a href="/bans">all bans</a></span></div>
   {{if .Saved}}<p class="saved">Ban saved</p>{{end}}
+  {{if .Refused}}<p class="warn">{{.Refused}}</p>{{end}}
   {{with .Standing}}
   <dl class="kv okv">
     <dt>State</dt><dd>{{if $.Shadow}}<a class="mark ban-pending" href="/shadow#pool">Shadow pool</a> <span class="muted">still playing and told nothing; the ban takes effect {{when .EffectiveAt}}</span>{{else if $.Pending}}<span class="mark ban-pending">Pending</span> <span class="muted">takes effect {{when .EffectiveAt}}</span>{{else}}<span class="mark ban-active">Banned</span>{{end}} <span class="mono">{{.Ref}}</span></dd>
     <dt>By</dt><dd>{{.BannedBy}} <span class="muted">· {{when .BannedAt}}</span></dd>
     {{if .Rule}}<dt>Rule</dt><dd class="mono">{{.Rule}}</dd>{{end}}
     {{if .Reason}}<dt>Reason</dt><dd>{{.Reason}}</dd>{{end}}
+    <dt>Ends</dt><dd>{{if .Temporary}}{{when .ExpiresAt}}{{else}}no end{{end}}{{if $.Unconfirmed}} <span class="muted">· made by the gateway, not yet confirmed by a reviewer</span>{{else if .ConfirmedBy}} <span class="muted">· confirmed by {{.ConfirmedBy}}</span>{{end}}</dd>
+    {{if .OverrideReason}}<dt>Admin override</dt><dd>{{.OverrideReason}}</dd>{{end}}
   </dl>
   {{else}}
   <p class="empty">Not banned</p>
   {{end}}
+  <p class="note">Evidence on record for this player that can carry a ban: <b>{{.Evidence}}</b>{{if .Counted}} ({{.Counted}} strong, from {{.Mechanisms}} independent {{if eq .Mechanisms 1}}mechanism{{else}}mechanisms{{end}}){{end}}. Statistical, behavioural and advisory flags are not part of it.</p>
   {{if .CanBan}}{{if or (not .Standing) .Pending}}
   <form method="post" action="/sessions/{{path $id}}/ban" class="labelform">
     <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -167,12 +171,21 @@
         {{range .Types}}<option value="{{.}}">{{cheatName .}}</option>{{end}}
       </select>
     </label>
+    <label>Lasts
+      <select name="duration">
+        <option value="1d">1 day</option><option value="7d" selected>7 days</option><option value="30d">30 days</option><option value="90d">90 days</option>
+        <option value="permanent">No end{{if not .Strong}} (needs strong evidence){{end}}</option>
+      </select>
+    </label>
     <label class="grow">Reason <small class="muted">for your studio only, 280 characters</small>
       <input type="text" name="reason" maxlength="280" autocomplete="off">
     </label>
+    {{if and .CanOverride (not .Strong)}}<label class="grow">Override reason <small class="muted">admin only: bans without an end although the evidence is not strong; recorded in the audit log</small>
+      <input type="text" name="override" maxlength="280" autocomplete="off">
+    </label>{{end}}
     <button type="submit" class="primary">Ban player</button>
   </form>
-  <p class="note">Bans this player's account and the device key of this session at once, and ends their session if one is running. The player is told only that they are banned.</p>
+  <p class="note">Bans this player's account and the device key of this session at once, and ends their session if one is running. The player is told only that they are banned. A ban without an end needs strong evidence on record; without it, choose an end{{if .CanOverride}} or give an override reason{{end}}.</p>
   {{end}}{{else}}<p class="note">Banning a player needs the reviewer role.</p>{{end}}
 </section>
 {{end}}

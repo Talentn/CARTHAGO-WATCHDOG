@@ -60,7 +60,7 @@ func run(listen, dash string, matches int, exit, admin bool, out io.Writer) int 
 		return fail(err)
 	}
 	defer gw.Close()
-	fmt.Fprintf(out, "Gateway %s and dashboard %s started for studio %q; client notices on, automatic bans on.\n", gw.API, gw.Dashboard, localgw.Tenant)
+	fmt.Fprintf(out, "Gateway %s and dashboard %s started for studio %q; client notices on; the ban policy is switched on for this demo\n(enforce on one strong finding, bans of 7 days). A gateway starts with the policy off and bans nobody by itself.\n", gw.API, gw.Dashboard, localgw.Tenant)
 
 	s := &story{ctx: ctx, out: out, gw: gw, history: history, pcs: map[string]pc{}}
 	passed, total := s.play()

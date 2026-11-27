@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"carthago/backend/internal/bans"
+	"carthago/backend/internal/bans/banstest"
 	"carthago/backend/internal/store"
 )
 
@@ -25,6 +26,9 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, st: store.NewMemory(), now: time.UnixMilli(1_700_000_000_000).UTC()}
 	f.bans = bans.New(f.st, log)
 	f.bans.Now = func() time.Time { return f.now }
+	if err := f.bans.SetPolicy(banstest.EnforceOnStrong()); err != nil {
+		t.Fatal(err)
+	}
 	l := NewLabeler(f.st, log)
 	l.Now = func() time.Time { return f.now }
 	f.bans.AddHook(l)
@@ -72,8 +76,10 @@ func TestBanLabelsFollowTheBan(t *testing.T) {
 	if err := f.st.SetSessionLabel(ctx, &store.SessionLabel{TenantID: "demo", SessionID: "reviewed", PlayerHash: "max", Label: store.LabelCleared, Reviewer: "rev", LabelledAt: f.now}, store.LabelSet, ""); err != nil {
 		t.Fatal(err)
 	}
-	f.bans.Automatic(now, "known_cheat", "known cheat file loaded")
-	b, err := f.st.StandingBan(ctx, "demo", "max", "")
+	// A known cheat file and rewritten code: two mechanisms, which is what an automatic
+	// ban has to rest on before anything is learned from it without a person.
+	banstest.Found(t, f.st, f.bans, now, "known_cheat", "code_changed")
+	b, err := f.st.StandingBan(ctx, "demo", "max", "", f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +174,7 @@ func TestProposals(t *testing.T) {
 		t.Fatalf("nobody is banned: %+v", p)
 	}
 	for _, p := range []string{"max", "nia"} {
-		f.bans.Automatic(store.Session{SessionID: "s-" + p, TenantID: "demo", PlayerHash: p}, "known_cheat", "test")
+		banstest.Found(t, f.st, f.bans, store.Session{SessionID: "s-" + p, TenantID: "demo", PlayerHash: p}, "known_cheat")
 	}
 	p := list()
 	if len(p.List) != 1 || p.Compared != 1 {
@@ -196,7 +202,7 @@ func TestProposals(t *testing.T) {
 	}
 	// With nia's ban lifted the game's file is still everybody's, and wall.dll, were it
 	// not known by now, would have an account that is not banned.
-	b, _ := f.st.StandingBan(ctx, "demo", "nia", "")
+	b, _ := f.st.StandingBan(ctx, "demo", "nia", "", f.now)
 	f.bans.Lift(ctx, "demo", b.ID, "ada", "")
 	known, _ := f.st.ListKnownCheats(ctx, "demo")
 	f.st.RemoveKnownCheat(ctx, "demo", known[0].ID)
@@ -225,7 +231,7 @@ func TestShadowPoolCollects(t *testing.T) {
 	f.module("max-caught", "max", "wall.dll", wall, unsigned)
 	f.module("zed-1", "zed", "client.dll", strings.Repeat("c3", 32), unsigned)
 
-	f.bans.Automatic(caught, "renderer_replaced", "an unsigned renderer")
+	banstest.Found(t, f.st, f.bans, caught, "renderer_replaced", "code_changed")
 	entry, err := f.bans.Pooled(ctx, "demo", "max")
 	if err != nil || entry == nil {
 		t.Fatalf("not in the pool: %v", err)
@@ -296,5 +302,46 @@ func TestShadowPoolCollects(t *testing.T) {
 	history, _ := f.st.ListLabelAudit(ctx, "demo", "max-caught", 0)
 	if len(history) != 2 {
 		t.Fatalf("label history: %+v", history)
+	}
+}
+
+// A ban the gateway made by itself on one strong observation teaches nothing until a
+// reviewer has confirmed it: one wrong finding cannot write "confirmed cheating" into the
+// training data. A reviewer's ban on judgement alone labels nothing either.
+func TestUnreviewedBanOnOneObservationLabelsNothing(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.session("before", "max", 24*time.Hour)
+	now := f.session("now", "max", time.Minute)
+	out := banstest.Found(t, f.st, f.bans, now, "renderer_replaced")
+	if out.Ban == nil || !out.Ban.Automatic() || out.Ban.Tier != 2 {
+		t.Fatalf("the ban: %+v", out.Ban)
+	}
+	if f.label("now") != nil || f.label("before") != nil {
+		t.Fatal("an unreviewed ban on one observation labelled sessions as confirmed cheating")
+	}
+	if _, err := f.bans.Confirm(ctx, "demo", out.Ban.ID, bans.Request{By: "rev"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"now", "before"} {
+		if l := f.label(id); l == nil || l.Label != store.LabelConfirmedCheat || l.Source != store.LabelSourceBan || l.BanRef != out.Ban.Ref {
+			t.Fatalf("session %s after the reviewer confirmed the ban: %+v", id, l)
+		}
+	}
+	// Lifting it takes the labels away again.
+	if _, _, err := f.bans.Lift(ctx, "demo", out.Ban.ID, "rev", "a false alarm after all"); err != nil {
+		t.Fatal(err)
+	}
+	if f.label("now") != nil || f.label("before") != nil {
+		t.Fatal("the labels outlived the ban")
+	}
+
+	// A person's ban of a player with nothing strong on record.
+	zed := f.session("zed-1", "zed", time.Minute)
+	if _, _, err := f.bans.Ban(ctx, bans.Request{Session: zed, By: "rev", Reason: "a feeling", Rule: "aimbot"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.label("zed-1") != nil {
+		t.Fatal("a ban on a reviewer's judgement alone labelled the session")
 	}
 }

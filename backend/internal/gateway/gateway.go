@@ -56,6 +56,9 @@ type Config struct {
 	// Bans, when set, is asked at every handshake whether the account or the device key is
 	// banned (internal/bans). Nil: nobody is refused for a ban.
 	Bans BanChecker
+	// Appeals, when set, serves /v1/appeals: the studio's backend files a banned player's
+	// appeal and asks what became of it. A reviewer decides it on the dashboard.
+	Appeals Appeals
 	// Pool, when set, is the shadow pool (internal/bans): it is told about every session
 	// that starts, and /v1/shadow tells the tenant's matchmaking who is in it.
 	Pool ShadowPool
@@ -196,6 +199,10 @@ func (g *Gateway) Handler() http.Handler {
 	}
 	if g.cfg.Reports != nil {
 		mux.HandleFunc("POST /v1/reports", g.handleReport)
+	}
+	if g.cfg.Appeals != nil {
+		mux.HandleFunc("POST /v1/appeals", g.handleAppeal)
+		mux.HandleFunc("GET /v1/appeals", g.handleAppealState)
 	}
 	if g.cfg.Maps != nil {
 		mux.HandleFunc("POST /v1/maps", g.handleMapPut)

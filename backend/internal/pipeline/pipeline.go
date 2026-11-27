@@ -23,7 +23,9 @@ import (
 
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/analyzer"
+	"carthago/backend/internal/bans"
 	"carthago/backend/internal/knowledge"
+	"carthago/backend/internal/provenance"
 	"carthago/backend/internal/store"
 	"carthago/backend/internal/toxicity"
 )
@@ -210,19 +212,22 @@ func New(cfg Config, st store.EvidenceStore, sessions SessionLookup, kick Kicker
 // SetNotifier sets who delivers client notices. Call it before the first heartbeat.
 func (p *Pipeline) SetNotifier(n Notifier) { p.notify = n }
 
-// Banner bans a session's player (bans.Service.Automatic).
+// Banner is the ban service (bans.Service): Consider puts a player's evidence before the
+// operator's ban policy, and Would says whether that would make a ban now.
 type Banner interface {
-	Automatic(sess store.Session, rule, summary string)
+	Consider(ctx context.Context, sess store.Session, extra ...bans.Signal) (bans.Outcome, error)
+	Would(sess store.Session) bool
 }
 
-// SetBanner turns automatic bans on: client evidence of the certain tier
-// (analyzer.Evidence.Certain) bans the session's account and device key. Evidence of the
-// suspicious tier, and all gameplay evidence, never does. Call it before any traffic.
+// SetBanner makes the pipeline put a player's evidence before the ban policy whenever a
+// session produces new strong client evidence (analyzer.Evidence.Strong). What happens
+// then is the policy's to say, and by default it is nothing. Evidence below strong, and
+// all gameplay evidence, is never put before it. Call it before any traffic.
 func (p *Pipeline) SetBanner(b Banner) { p.ban = b }
 
 // Pool says whether a session's player must be told nothing about what was found
-// (bans.Service.Silent): the player is in the studio's shadow pool, or certain evidence is
-// about to put the player there.
+// (bans.Service.Silent): the player is in the studio's shadow pool, or a ban is about to
+// put the player there.
 type Pool interface {
 	Silent(sess store.Session, certain bool) bool
 }
@@ -231,10 +236,10 @@ type Pool interface {
 // before any traffic.
 func (p *Pipeline) SetPool(pool Pool) { p.pool = pool }
 
-// silent: no notice goes to this session and nothing ends it. certain: this heartbeat
-// carries evidence that bans by itself.
-func (p *Pipeline) silent(sess store.Session, certain bool) bool {
-	return p.pool != nil && p.pool.Silent(sess, certain && p.ban != nil)
+// silent: no notice goes to this session and nothing ends it. banning: the ban policy is
+// about to ban the session's player on what this heartbeat added.
+func (p *Pipeline) silent(sess store.Session, banning bool) bool {
+	return p.pool != nil && p.pool.Silent(sess, banning)
 }
 
 // CheatLookup finds a file hash on a studio's list of known cheat files
@@ -364,11 +369,9 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 	type notice struct {
 		cat pb.EnforcementCategory
 		sev pb.EnforcementSeverity
+		row int // the evidence row that raised it, an index into evs
 	}
 	var notices []notice
-	// The evidence of this heartbeat that bans by itself: a known cheat file if there is
-	// one, because it names the cheat, otherwise the first.
-	var certain *analyzer.Evidence
 	// quiet: the evidence being added raises no notice of its own.
 	quiet := false
 	add := func(key string, e analyzer.Evidence, raw string, f *pb.Finding) {
@@ -386,22 +389,27 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 		} else {
 			cs.seen[key] = true
 		}
-		if e.Certain() && (certain == nil || e.Rule == analyzer.RuleKnownCheat && certain.Rule != analyzer.RuleKnownCheat) {
-			certain = &e
-		}
 		cat, sev, send, held := clientNotice(e, f, p.cfg.NoticesOptIn)
 		switch {
 		case send && quiet:
 		case send:
-			notices = append(notices, notice{cat, sev})
+			notices = append(notices, notice{cat, sev, len(evs)})
 			p.log.Info("notice raised by", "session", sess.SessionID, "rule", e.Rule, "category", noticeCategoryName(cat), "summary", e.Summary)
 		case held != "" && p.cfg.Notices:
 			p.log.Info("notice withheld", "session", sess.SessionID, "rule", e.Rule, "category", noticeCategoryName(cat), "why", held, "summary", e.Summary)
 		}
-		evs = append(evs, store.Evidence{
+		row := store.Evidence{
 			TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, SessionID: sess.SessionID, Source: store.SourceClient,
 			Rule: e.Rule, Severity: int(e.Severity), Score: e.Score, Integrity: e.Integrity, Summary: e.Summary, Raw: raw, ObservedAt: at,
-		})
+		}
+		// What the finding is about, without the address it was seen at: a module or a
+		// program by name and file hash is the same thing in the player's next session.
+		about := ""
+		if f != nil {
+			about = f.Detail + "|" + hex.EncodeToString(f.FileSha256)
+		}
+		provenance.Stamp(&row, e.Tier(), store.ObserverClient, int(sess.TrustLevel), about, key)
+		evs = append(evs, row)
 	}
 
 	for _, f := range hb.Findings {
@@ -469,17 +477,40 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 		add("h|"+e.Rule, e, "", nil)
 	}
 
+	// strong: this heartbeat added strong evidence that is on record now. Only then is
+	// the player's evidence put before the ban policy.
+	strong := false
 	if len(evs) > 0 {
 		if err := p.st.AddEvidence(ctx, evs); err != nil {
 			p.log.Warn("persist evidence", "session", sess.SessionID, "err", err)
+			evs = nil
 		}
+		// A finding the store already holds for this session (the gateway was restarted, or
+		// this session's state was dropped while it was idle) is the same finding: its row
+		// counts one more occurrence and nothing else follows from it again.
+		said := notices[:0]
+		for _, n := range notices {
+			if n.row >= len(evs) || evs[n.row].Occurrences <= 1 {
+				said = append(said, n)
+			}
+		}
+		notices = said
+		fresh := evs[:0]
 		for _, e := range evs {
-			p.log.Info("detection", "session", sess.SessionID, "player", sess.PlayerHash, "rule", e.Rule, "severity", analyzer.Severity(e.Severity).String(), "summary", e.Summary)
+			if e.Occurrences > 1 {
+				continue
+			}
+			fresh = append(fresh, e)
+			strong = strong || e.Tier >= int(analyzer.TierStrong)
+			p.log.Info("detection", "session", sess.SessionID, "player", sess.PlayerHash, "rule", e.Rule, "severity", analyzer.Severity(e.Severity).String(),
+				"tier", analyzer.Tier(e.Tier).String(), "summary", e.Summary)
 		}
+		evs = fresh
 	}
+	banning := strong && p.ban != nil && p.ban.Would(sess)
 	// A player in the shadow pool, or on the way into it, is sent what a player with
 	// nothing found is sent.
-	silent := (len(evs) > 0 || len(notices) > 0) && p.silent(sess, certain != nil)
+	silent := (len(evs) > 0 || len(notices) > 0) && p.silent(sess, banning)
 	if len(evs) > 0 && !silent {
 		p.maybeKick(sess.SessionID, evs)
 	}
@@ -489,8 +520,10 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 		}
 	}
 	// After the notice, so the player's screen says what happened before the session ends.
-	if certain != nil && p.ban != nil {
-		p.ban.Automatic(sess, certain.Rule, certain.Summary)
+	if strong && p.ban != nil {
+		if _, err := p.ban.Consider(ctx, sess); err != nil {
+			p.log.Warn("ban policy", "session", sess.SessionID, "err", err)
+		}
 	}
 	if err := p.st.PutTelemetry(ctx, telemetry(sess.SessionID, hb, cs, at)); err != nil {
 		p.log.Warn("persist telemetry", "session", sess.SessionID, "err", err)
@@ -498,6 +531,19 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, at time.Time)
 	if p.cfg.Observer != nil {
 		p.cfg.Observer.SessionActivity(sess, len(evs) > 0, at)
 	}
+}
+
+// sessionOf is the verified session of a match with an id, if a slot is bound to it.
+func (p *Pipeline) sessionOf(ms *matchState, id string) (store.Session, bool) {
+	if id == "" {
+		return store.Session{}, false
+	}
+	for _, s := range ms.sessions {
+		if s.SessionID == id {
+			return s, true
+		}
+	}
+	return store.Session{}, false
 }
 
 func (p *Pipeline) maybeKick(sessionID string, evs []store.Evidence) {
@@ -601,6 +647,16 @@ func (p *Pipeline) gameplay(tenant string, b *pb.GameplayBatch, at time.Time) (b
 	}
 	warning, leak := p.v2(ctx, tenant, ms, b, at)
 	evs = append(evs, leak...)
+	for i := range evs {
+		// One observation per rule and match: the next match is a new one. What a game
+		// server reports about play is never above suspicious.
+		e := &evs[i]
+		trust := provenance.NoSession
+		if s, ok := p.sessionOf(ms, e.SessionID); ok {
+			trust = int(s.TrustLevel)
+		}
+		provenance.Stamp(e, analyzer.TierSuspicious, store.ObserverGameServer, trust, b.MatchId, "")
+	}
 	if len(evs) > 0 {
 		if err := p.st.AddEvidence(ctx, evs); err != nil {
 			return true, warning, err

@@ -2,73 +2,190 @@ package analyzer
 
 import (
 	"fmt"
+	"time"
 
 	pb "carthago/backend/gen/carthago/v1"
 )
 
-// Tier says what a rule's evidence may do to a player by itself.
+// Tier says how much one piece of evidence, or a player's evidence taken together, can
+// carry. Only the first three are ever the tier of a single row. Corroborated and
+// conclusive are reached by several rows that are independent of each other (see
+// Assess in internal/bans); no rule can be given them in the table below.
 type Tier int
 
 const (
-	// TierSuspicious evidence is a reason for a person to look: a statistical rule, an
-	// advisory score, or a finding that an honest PC or a modified but honest build also
-	// produces. It never bans; a reviewer can, from the session page.
-	TierSuspicious Tier = iota
-	// TierCertain evidence is a hard fact about the game process itself. It bans
-	// automatically (Evidence.Certain says when).
-	TierCertain
+	// TierAdvisory is advice to a person: the Oracle's score and opinion, the health of
+	// the scanner, reports. It adds nothing to a decision.
+	TierAdvisory Tier = iota
+	// TierSuspicious is a reason for a person to look: a statistical or behavioural rule,
+	// or a finding that an honest PC or a modified but honest build also produces.
+	TierSuspicious
+	// TierStrong is a hard observation about the game process or the studio's ledger that
+	// ordinary software does not produce. It is still one observation, reported by a
+	// client that may be wrong or lied to, or by one game server's bookkeeping.
+	TierStrong
+	// TierCorroborated is strong evidence from at least two mechanisms that do not share
+	// a cause.
+	TierCorroborated
+	// TierConclusive is corroborated evidence that includes a file on the studio's list
+	// of known cheats, which a person put there.
+	TierConclusive
 )
 
 func (t Tier) String() string {
-	if t == TierCertain {
-		return "certain"
+	switch t {
+	case TierAdvisory:
+		return "advisory"
+	case TierSuspicious:
+		return "suspicious"
+	case TierStrong:
+		return "strong"
+	case TierCorroborated:
+		return "corroborated"
+	case TierConclusive:
+		return "conclusive"
 	}
-	return "suspicious"
+	return "unknown"
 }
 
-// ruleTier is the tier of every rule, in one place. A rule that is not listed is
-// suspicious, so a new rule cannot ban by being forgotten here.
-var ruleTier = map[string]Tier{
+// ParseTier reads a tier's name.
+func ParseTier(s string) (Tier, bool) {
+	for t := TierAdvisory; t <= TierConclusive; t++ {
+		if t.String() == s {
+			return t, true
+		}
+	}
+	return TierAdvisory, false
+}
+
+// Class says what kind of thing a rule observes. It decides whether the rule's evidence
+// may ever count toward enforcement, whatever tier is written next to it, how long the
+// evidence lives and whether it adds to a player's risk.
+type Class string
+
+const (
+	// ClassIntegrity: the game process and what touches it, seen on the player's PC.
+	ClassIntegrity Class = "integrity"
+	// ClassEnvironment: the state of the PC around the game (drivers).
+	ClassEnvironment Class = "environment"
+	// ClassLedger: the economy ledger, from what the studio's game servers report.
+	ClassLedger Class = "ledger"
+	// ClassStatistical: a rate or a distribution against a threshold.
+	ClassStatistical Class = "statistical"
+	// ClassBehavioural: how somebody aims, moves and reacts in a match.
+	ClassBehavioural Class = "behavioural"
+	// ClassAdvisory: the Oracle, players' reports, community review.
+	ClassAdvisory Class = "advisory"
+	// ClassHealth: whether the scanner and its telemetry are working. A scanner that is
+	// unavailable is not evidence that its player cheats.
+	ClassHealth Class = "health"
+)
+
+// Enforceable reports whether evidence of this class can count toward a ban that the
+// gateway proposes or makes by itself. Statistical, behavioural, advisory, health and
+// environment evidence never can, and neither can a class nobody named.
+func (c Class) Enforceable() bool { return c == ClassIntegrity || c == ClassLedger }
+
+// Risk reports whether evidence of this class adds to a player's risk on the dashboard.
+// Advice and the scanner's health do not: they are shown, and they say nothing about
+// whether the player cheats.
+func (c Class) Risk() bool { return c != ClassAdvisory && c != ClassHealth }
+
+// Lifetime is how long evidence of this class counts after it was observed. After that
+// the row is history: it is shown, and it adds nothing to risk or to a decision.
+func (c Class) Lifetime() time.Duration {
+	switch c {
+	case ClassHealth:
+		return 7 * 24 * time.Hour
+	case ClassStatistical, ClassBehavioural, ClassAdvisory:
+		return 30 * 24 * time.Hour
+	}
+	return 90 * 24 * time.Hour
+}
+
+// Mechanisms: evidence from the same mechanism shares a cause and counts once toward
+// corroboration, however many rules or rows it produced.
+const (
+	MechModules  = "modules"   // which files the game loaded, and their signatures and hashes
+	MechCode     = "code"      // executable code compared with the file it came from
+	MechMemory   = "memory"    // memory regions and threads of the game process
+	MechHandles  = "handles"   // other programs with access to the game process
+	MechWindows  = "windows"   // windows drawn over the game
+	MechDebug    = "debug"     // debugger signals
+	MechClock    = "clock"     // time sources
+	MechInput    = "input"     // input counters
+	MechDrivers  = "drivers"   // loaded kernel drivers
+	MechLedger   = "ledger"    // the economy ledger
+	MechGameplay = "gameplay"  // match telemetry from the game server
+	MechOracle   = "oracle"    // the Oracle
+	MechScanner  = "scanner"   // the scanner's own health and coverage
+	MechTelem    = "telemetry" // continuity and freshness of what the client sends
+)
+
+// RuleInfo is what the table knows about a rule.
+type RuleInfo struct {
+	// Tier is the most one row of this rule can be. It is never above strong.
+	Tier      Tier
+	Class     Class
+	Mechanism string
+}
+
+// ruleTable is every rule, in one place. A rule that is not listed is suspicious and of no
+// class, so a new rule cannot reach enforcement by being forgotten here.
+var ruleTable = map[string]RuleInfo{
 	// Seen changing inside the game process by the companion (companion.go).
-	"renderer_replaced": TierCertain, // an unsigned renderer library in place of the system's
-	"foreign_module":    TierCertain, // an unsigned DLL injected from outside the game folder
-	"code_changed":      TierCertain, // rewritten code; only of the renderer or client library, see Certain
-	"mapped_image":      TierCertain, // an image mapped by hand, outside the loader
-	"external_writer":   TierCertain, // an unsigned outside program with a handle that writes the game's memory
-	// A module of the game whose file is on the studio's list of known cheat files.
-	RuleKnownCheat: TierCertain,
+	"renderer_replaced": {TierStrong, ClassIntegrity, MechModules}, // an unsigned renderer library in place of the system's
+	"foreign_module":    {TierStrong, ClassIntegrity, MechModules}, // an unsigned DLL injected from outside the game folder
+	"code_changed":      {TierStrong, ClassIntegrity, MechCode},    // rewritten code; only of the renderer or client library, see Strong
+	"mapped_image":      {TierStrong, ClassIntegrity, MechMemory},  // an image mapped by hand, outside the loader
+	"external_writer":   {TierStrong, ClassIntegrity, MechHandles}, // an unsigned outside program with a handle that writes the game's memory
+	// A module of the game whose file is on the studio's list of known cheat files. The
+	// same module scan reports it, so with the module rules above it is one mechanism.
+	RuleKnownCheat: {TierStrong, ClassIntegrity, MechModules},
 
 	// The economy ledger (internal/economy): money in a player's hands that the reports
 	// of the studio's own game servers do not explain.
-	"economy_balance_mismatch": TierCertain, // a reported balance above the ledger
-	"economy_no_source":        TierCertain, // money reported without a source
-	"economy_unknown_source":   TierCertain, // money from a source the studio does not have
-	// Earning faster than the studio's limits is a statistic, and a balance below the
-	// ledger is a spend the game server did not report.
-	"economy_over_limit": TierSuspicious, "economy_balance_short": TierSuspicious,
+	"economy_balance_mismatch": {TierStrong, ClassLedger, MechLedger}, // a reported balance above the ledger
+	"economy_no_source":        {TierStrong, ClassLedger, MechLedger}, // money reported without a source
+	"economy_unknown_source":   {TierStrong, ClassLedger, MechLedger}, // money from a source the studio does not have
+	// A balance below the ledger is a spend the game server did not report.
+	"economy_balance_short": {TierSuspicious, ClassLedger, MechLedger},
+	// Earning faster than the studio's limits is a statistic.
+	"economy_over_limit": {TierSuspicious, ClassStatistical, MechLedger},
 
-	// Statistics over how somebody plays.
-	"angle_snap": TierSuspicious, "headshot_rate": TierSuspicious, "time_to_damage": TierSuspicious,
-	"information_leak": TierSuspicious, "information_leak_live": TierSuspicious, "decoy_reaction": TierSuspicious,
-	"macro_interval": TierSuspicious, "command_rate": TierSuspicious, "injected_input": TierSuspicious,
+	// Rates and distributions over a match.
+	"headshot_rate": {TierSuspicious, ClassStatistical, MechGameplay}, "time_to_damage": {TierSuspicious, ClassStatistical, MechGameplay},
+	"macro_interval": {TierSuspicious, ClassStatistical, MechGameplay}, "command_rate": {TierSuspicious, ClassStatistical, MechGameplay},
+	"injected_input": {TierSuspicious, ClassStatistical, MechInput},
+	// How somebody aims and reacts.
+	"angle_snap": {TierSuspicious, ClassBehavioural, MechGameplay}, "information_leak": {TierSuspicious, ClassBehavioural, MechGameplay},
+	"information_leak_live": {TierSuspicious, ClassBehavioural, MechGameplay}, "decoy_reaction": {TierSuspicious, ClassBehavioural, MechGameplay},
 	// The Oracle's score and opinion are advice to a reviewer and are not evidence rules at
 	// all; they are named here so that nobody adds them above.
-	"oracle_score": TierSuspicious, "oracle_opinion": TierSuspicious,
+	"oracle_score": {TierAdvisory, ClassAdvisory, MechOracle}, "oracle_opinion": {TierAdvisory, ClassAdvisory, MechOracle},
 	// Overlays, readers, tools and debuggers: ordinary programs do these too.
-	"overlay_reader": TierSuspicious, "overlay_window": TierSuspicious, "external_reader": TierSuspicious,
-	"external_handle": TierSuspicious, "memory_tool": TierSuspicious, "debugger": TierSuspicious,
+	"overlay_reader": {TierSuspicious, ClassIntegrity, MechHandles}, "overlay_window": {TierSuspicious, ClassIntegrity, MechWindows},
+	"external_reader": {TierSuspicious, ClassIntegrity, MechHandles}, "external_handle": {TierSuspicious, ClassIntegrity, MechHandles},
+	"memory_tool": {TierSuspicious, ClassIntegrity, MechHandles}, "debugger": {TierSuspicious, ClassIntegrity, MechDebug},
 	// What a patch or a mod of the game also produces.
-	"system_library_replaced": TierSuspicious, "system_library_shadowed": TierSuspicious, "game_file_changed": TierSuspicious,
-	"new_game_module": TierSuspicious, "module_signature": TierSuspicious,
+	"system_library_replaced": {TierSuspicious, ClassIntegrity, MechModules}, "system_library_shadowed": {TierSuspicious, ClassIntegrity, MechModules},
+	"game_file_changed": {TierSuspicious, ClassIntegrity, MechModules}, "new_game_module": {TierSuspicious, ClassIntegrity, MechModules},
+	"module_signature": {TierSuspicious, ClassIntegrity, MechModules},
 	// The in-process scanner's findings carry no word on when or from where a change came.
-	"code_patch": TierSuspicious, "api_hook": TierSuspicious, "image_not_in_loader": TierSuspicious, "unbacked_exec": TierSuspicious,
-	"module_not_image": TierSuspicious, "thread_start_unbacked": TierSuspicious, "external_exec_regions": TierSuspicious,
-	"vulnerable_driver": TierSuspicious,
-	// From Windows' signed driver list, raised by the gateway at the handshake.
-	"driver_vulnerable": TierSuspicious, "driver_unsigned": TierSuspicious, "driver_test_signing": TierSuspicious,
-	// Clocks and the health of the scanner.
-	"time_source_divergence": TierSuspicious, "clock_drift": TierSuspicious,
-	"scanner_stalled": TierSuspicious, "scan_quarantined": TierSuspicious, "scan_coverage": TierSuspicious, "evidence_flood": TierSuspicious,
+	"code_patch": {TierSuspicious, ClassIntegrity, MechCode}, "api_hook": {TierSuspicious, ClassIntegrity, MechCode},
+	"image_not_in_loader": {TierSuspicious, ClassIntegrity, MechMemory}, "unbacked_exec": {TierSuspicious, ClassIntegrity, MechMemory},
+	"module_not_image": {TierSuspicious, ClassIntegrity, MechModules}, "thread_start_unbacked": {TierSuspicious, ClassIntegrity, MechMemory},
+	"external_exec_regions": {TierSuspicious, ClassIntegrity, MechMemory},
+	// Drivers: the state of the PC, from the client's scan and from Windows' signed driver
+	// list read by the gateway at the handshake.
+	"vulnerable_driver": {TierSuspicious, ClassEnvironment, MechDrivers}, "driver_vulnerable": {TierSuspicious, ClassEnvironment, MechDrivers},
+	"driver_unsigned": {TierSuspicious, ClassEnvironment, MechDrivers}, "driver_test_signing": {TierSuspicious, ClassEnvironment, MechDrivers},
+	// Clocks.
+	"time_source_divergence": {TierSuspicious, ClassIntegrity, MechClock}, "clock_drift": {TierSuspicious, ClassIntegrity, MechClock},
+	// The health of the scanner and of what the client sends. Advice only: a PC under
+	// load, an antivirus or a crash produces every one of these.
+	"scanner_stalled": {TierAdvisory, ClassHealth, MechScanner}, "scan_quarantined": {TierAdvisory, ClassHealth, MechScanner},
+	"scan_coverage": {TierAdvisory, ClassHealth, MechScanner}, "evidence_flood": {TierAdvisory, ClassHealth, MechTelem},
 }
 
 // RuleKnownCheat is the rule of KnownCheat evidence.
@@ -87,21 +204,50 @@ func KnownCheat(cheat, module, sha256 string) Evidence {
 	return e
 }
 
-// StatisticalRules are the rules that score play or input. None of them may be certain.
+// StatisticalRules are the rules that score play or input, with the advice of the Oracle.
+// None of them may be strong, and none is of a class that enforcement reads.
 var StatisticalRules = []string{
 	"angle_snap", "headshot_rate", "time_to_damage", "information_leak", "information_leak_live", "decoy_reaction",
 	"macro_interval", "command_rate", "injected_input", "oracle_score", "oracle_opinion", "economy_over_limit",
 }
 
-// TierOf is the tier of a rule; suspicious for a rule that is not listed.
-func TierOf(rule string) Tier { return ruleTier[rule] }
+// Rules lists every rule of the table.
+func Rules() []string {
+	out := make([]string, 0, len(ruleTable))
+	for r := range ruleTable {
+		out = append(out, r)
+	}
+	return out
+}
 
-// Certain reports whether this evidence bans automatically: its rule is of the certain
-// tier, and it is the kind of that rule which raises the cheater alert by default. That
-// leaves out what the first recorded start of the game already had, what an operator's
-// opt-in is needed for, anything below high severity, and rewritten engine code, which a
-// listen server's add-ons also produce.
-func (e Evidence) Certain() bool {
-	return TierOf(e.Rule) == TierCertain && e.Integrity && e.Severity >= SeverityHigh &&
+// InfoOf is what the table knows about a rule. A rule that is not listed is suspicious,
+// of no class and of no mechanism.
+func InfoOf(rule string) RuleInfo {
+	if i, ok := ruleTable[rule]; ok {
+		return i
+	}
+	return RuleInfo{Tier: TierSuspicious}
+}
+
+// TierOf is the most one row of a rule can be; suspicious for a rule that is not listed.
+func TierOf(rule string) Tier { return InfoOf(rule).Tier }
+
+// Strong reports whether this evidence is of the strong tier: its rule is, and it is the
+// kind of that rule which raises the cheater alert by default. That leaves out what the
+// first recorded start of the game already had, what an operator's opt-in is needed for,
+// anything below high severity, and rewritten engine code, which a listen server's
+// add-ons also produce. Strong evidence is what a ban policy counts; by itself it bans
+// nobody.
+func (e Evidence) Strong() bool {
+	return TierOf(e.Rule) == TierStrong && e.Integrity && e.Severity >= SeverityHigh &&
 		e.Notice != pb.EnforcementCategory_ENFORCEMENT_CATEGORY_UNSPECIFIED && !e.NoticeOptIn && !e.engineCode
+}
+
+// Tier is the tier of this one piece of evidence: strong when Strong says so, otherwise
+// what the rule's row in the table allows, and never above suspicious then.
+func (e Evidence) Tier() Tier {
+	if e.Strong() {
+		return TierStrong
+	}
+	return min(TierOf(e.Rule), TierSuspicious)
 }

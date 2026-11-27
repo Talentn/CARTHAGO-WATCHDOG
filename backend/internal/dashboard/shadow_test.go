@@ -25,7 +25,7 @@ func TestShadowPoolPageByRole(t *testing.T) {
 
 	// Off by default.
 	body := f.get(ron, "/shadow").Body.String()
-	for _, want := range []string{"Nobody is in the pool", "period off", "banned at once", "needs the admin role"} {
+	for _, want := range []string{"Nobody is in the pool", "period off", "a ban of the ban policy takes effect at once", "needs the admin role"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page with the period off lacks %q", want)
 		}
@@ -65,10 +65,10 @@ func TestShadowPoolPageByRole(t *testing.T) {
 	// carol connected from bob's PC ten minutes ago.
 	end := f.now.Add(47 * time.Hour)
 	caught := &store.Ban{TenantID: "demo", Ref: "CW-POOL-BOB1", PlayerHash: "bob", DeviceID: "d2", Rule: "renderer_replaced", SessionID: "bbbb2222", Reason: "an unsigned renderer",
-		BannedBy: store.BanAutomatic, BannedAt: f.now.Add(-time.Hour), EffectiveAt: end, Shadow: true}
+		BannedBy: store.BanAutomatic, BannedAt: f.now.Add(-time.Hour), EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true}
 	second := &store.Ban{TenantID: "demo", Ref: "CW-POOL-CAR2", PlayerHash: "carol", Rule: "renderer_replaced", SessionID: "cccc4444", Reason: "connected from the device key of CW-POOL-BOB1",
-		BannedBy: store.BanAutomatic, BannedAt: f.now.Add(-10 * time.Minute), EffectiveAt: end, Shadow: true, ShadowOf: "CW-POOL-BOB1"}
-	other := &store.Ban{TenantID: "rival", Ref: "CW-POOL-RIV3", PlayerHash: "rival-player", Rule: "foreign_module", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: end, Shadow: true}
+		BannedBy: store.BanAutomatic, BannedAt: f.now.Add(-10 * time.Minute), EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true, ShadowOf: "CW-POOL-BOB1"}
+	other := &store.Ban{TenantID: "rival", Ref: "CW-POOL-RIV3", PlayerHash: "rival-player", Rule: "foreign_module", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true}
 	for _, b := range []*store.Ban{caught, second, other} {
 		if err := f.st.AddBan(ctx, b); err != nil {
 			t.Fatal(err)
@@ -132,7 +132,7 @@ func TestShadowPoolPageByRole(t *testing.T) {
 			t.Errorf("POST %s: %d, want 404", path, w.Code)
 		}
 	}
-	if b, _ := f.st.StandingBan(ctx, "demo", "bob", ""); b == nil || !b.InPool(f.now) {
+	if b, _ := f.st.StandingBan(ctx, "demo", "bob", "", f.now); b == nil || !b.InPool(f.now) {
 		t.Fatal("a refused request changed the pool")
 	}
 
@@ -140,7 +140,7 @@ func TestShadowPoolPageByRole(t *testing.T) {
 	if w := f.post(rev, "/shadow/2/release", "note", "a brother"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/shadow?released=1" {
 		t.Fatalf("release: %d", w.Code)
 	}
-	if _, err := f.st.StandingBan(ctx, "demo", "carol", ""); err == nil {
+	if _, err := f.st.StandingBan(ctx, "demo", "carol", "", f.now); err == nil {
 		t.Fatal("the released account still has a ban")
 	}
 	f.wantAudit(t, "demo", "shadow.release", "rev", "ban CW-POOL-CAR2")
@@ -150,7 +150,7 @@ func TestShadowPoolPageByRole(t *testing.T) {
 	if w := f.post(rev, "/shadow/1/ban"); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/shadow?banned=1" {
 		t.Fatalf("ban now: %d", w.Code)
 	}
-	b, err := f.st.StandingBan(ctx, "demo", "bob", "")
+	b, err := f.st.StandingBan(ctx, "demo", "bob", "", f.now)
 	if err != nil || !b.Active(f.now) || !b.LandedAt.Equal(f.now) || b.InPool(f.now) {
 		t.Fatalf("after Ban now: %+v %v", b, err)
 	}
@@ -178,8 +178,8 @@ func TestShadowPoolReleaseOfTheCaughtPlayer(t *testing.T) {
 	rev := f.signIn(t, "demo", "rev", goodPW)
 	end := f.now.Add(time.Hour)
 	for _, b := range []*store.Ban{
-		{TenantID: "demo", Ref: "CW-POOL-BOB1", PlayerHash: "bob", DeviceID: "d2", Rule: "renderer_replaced", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: end, Shadow: true},
-		{TenantID: "demo", Ref: "CW-POOL-CAR2", PlayerHash: "carol", Rule: "renderer_replaced", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: end, Shadow: true, ShadowOf: "CW-POOL-BOB1"},
+		{TenantID: "demo", Ref: "CW-POOL-BOB1", PlayerHash: "bob", DeviceID: "d2", Rule: "renderer_replaced", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true},
+		{TenantID: "demo", Ref: "CW-POOL-CAR2", PlayerHash: "carol", Rule: "renderer_replaced", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true, ShadowOf: "CW-POOL-BOB1"},
 	} {
 		if err := f.st.AddBan(ctx, b); err != nil {
 			t.Fatal(err)
@@ -189,7 +189,7 @@ func TestShadowPoolReleaseOfTheCaughtPlayer(t *testing.T) {
 		t.Fatalf("release: %d", w.Code)
 	}
 	for _, p := range []string{"bob", "carol"} {
-		if _, err := f.st.StandingBan(ctx, "demo", p, "d2"); err == nil {
+		if _, err := f.st.StandingBan(ctx, "demo", p, "d2", f.now); err == nil {
 			t.Fatalf("%s still has a ban", p)
 		}
 	}

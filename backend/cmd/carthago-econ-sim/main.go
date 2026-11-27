@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/bans"
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/economy"
@@ -126,6 +127,11 @@ func newLocal(dir string) (*local, error) {
 		return nil, err
 	}
 	banning := bans.New(st, log)
+	// The simulator switches the ban policy on, on the ledger's word alone, which a real
+	// gateway never does by itself: the bans it shows are temporary.
+	if err := banning.SetPolicy(bans.Policy{Mode: bans.ModeEnforce, MinTier: analyzer.TierStrong, Duration: bans.DefaultDuration}); err != nil {
+		return nil, err
+	}
 	ledger := economy.New(st, banning, log)
 	banning.AddHook(ledger)
 	gw := gateway.New(gateway.Config{Tenants: map[string]string{demoTenant: demoServerKey}, Bans: banning, Economy: ledger}, keys, st, log)

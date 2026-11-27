@@ -1,6 +1,7 @@
-// Package learning turns bans into what the product learns from. A ban on certain
-// evidence labels the banned account's recent sessions as cheating for the Oracle's
-// training data, and lifting the ban takes those labels away again. Files that only
+// Package learning turns bans into what the product learns from. A ban that rests on
+// corroborated evidence, or on strong evidence that a reviewer has looked at, labels the
+// banned account's recent sessions as cheating for the Oracle's training data, and
+// lifting the ban takes those labels away again. Files that only
 // banned accounts load are proposed as known cheat files; a reviewer decides. Nothing
 // here bans anybody, and nothing is added to the list of known cheats without a person.
 package learning
@@ -45,15 +46,22 @@ func NewLabeler(st Store, log *slog.Logger) *Labeler {
 	return &Labeler{st: st, log: log, Now: time.Now}
 }
 
-// certain reports whether a ban rests on certain evidence. An automatic ban always does:
-// its rule is of the certain tier. A person's ban does when the session it was made from
-// holds such evidence; a ban on a reviewer's judgement alone labels nothing, and the
-// reviewer can label the session by hand.
+// certain reports whether a ban is something to learn from. A ban the gateway made by
+// itself is, when its evidence was corroborated or better, or once a reviewer has
+// confirmed it: a ban on one strong observation that nobody has looked at teaches
+// nothing, so that one wrong finding cannot write "confirmed cheating" into the training
+// data. A person's ban is, when the evidence on record for the player was strong when
+// the ban was made, or the session it was made from holds strong evidence; a ban on a
+// reviewer's judgement alone labels nothing, and the reviewer can label the session by
+// hand.
 func (l *Labeler) certain(ctx context.Context, b *store.Ban) bool {
-	if analyzer.TierOf(b.Rule) == analyzer.TierCertain {
+	if b.Automatic() {
+		return analyzer.Tier(b.Tier) >= analyzer.TierCorroborated || (b.ConfirmedBy != "" && analyzer.Tier(b.Tier) >= analyzer.TierStrong)
+	}
+	if analyzer.Tier(b.Tier) >= analyzer.TierStrong {
 		return true
 	}
-	if b.BannedBy == store.BanAutomatic || b.SessionID == "" {
+	if b.SessionID == "" {
 		return false
 	}
 	evidence, err := l.st.ListEvidence(ctx, b.TenantID, store.EvidenceFilter{SessionID: b.SessionID, MinSeverity: int(analyzer.SeverityHigh), Limit: 500})
@@ -62,12 +70,16 @@ func (l *Labeler) certain(ctx context.Context, b *store.Ban) bool {
 		return false
 	}
 	for _, e := range evidence {
-		if e.Integrity && analyzer.TierOf(e.Rule) == analyzer.TierCertain {
+		if e.Integrity && analyzer.TierOf(e.Rule) == analyzer.TierStrong {
 			return true
 		}
 	}
 	return false
 }
+
+// Confirmed labels from a ban of the gateway's own that a reviewer has now confirmed
+// (bans.ConfirmHook).
+func (l *Labeler) Confirmed(b *store.Ban) { l.Banned(b) }
 
 // cheatType is the cheat type of a ban's labels: the category a person banned under, and
 // client tampering for the integrity findings that ban automatically.
@@ -105,17 +117,21 @@ func (l *Labeler) Banned(b *store.Ban) {
 	if b.SessionID != "" {
 		ids = append(ids, b.SessionID)
 	}
-	if b.ShadowOf == "" {
-		rows, err := l.st.ListSessions(ctx, b.TenantID, store.SessionFilter{PlayerHash: b.PlayerHash, Limit: maxSessions})
-		if err != nil {
-			l.log.Warn("ban labels", "ban", b.Ref, "err", err)
-			return
-		}
-		since := b.BannedAt.Add(-LabelWindow)
-		for _, r := range rows {
-			if r.SessionID != b.SessionID && !r.CreatedAt.Before(since) {
-				ids = append(ids, r.SessionID)
-			}
+	rows, err := l.st.ListSessions(ctx, b.TenantID, store.SessionFilter{PlayerHash: b.PlayerHash, Limit: maxSessions})
+	if err != nil {
+		l.log.Warn("ban labels", "ban", b.Ref, "err", err)
+		return
+	}
+	// The account's own ban reaches back; an account that joined the pool through the
+	// device key is labelled from its joining on, which matters when the ban is learned
+	// from only later, on a reviewer's confirmation.
+	since := b.BannedAt.Add(-LabelWindow)
+	if b.ShadowOf != "" {
+		since = b.BannedAt
+	}
+	for _, r := range rows {
+		if r.SessionID != b.SessionID && !r.CreatedAt.Before(since) {
+			ids = append(ids, r.SessionID)
 		}
 	}
 	if n := l.label(ctx, b, ids); n > 0 {

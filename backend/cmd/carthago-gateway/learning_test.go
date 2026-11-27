@@ -41,7 +41,7 @@ func TestProposalsAndBanLabelsFromTheCommandLine(t *testing.T) {
 		Summary: "renderer", Raw: `{"code":"FINDING_CODE_MODULE_SIGNATURE","b":"0x50102","detail":"OPENGL32.dll","sha256":"` + sum + `"}`, ObservedAt: now}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddBan(ctx, &store.Ban{TenantID: "demo", Ref: "CW-AAAA-AAAA", PlayerHash: "p1", Rule: "renderer_replaced", SessionID: "s1", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: now}); err != nil {
+	if err := st.AddBan(ctx, &store.Ban{TenantID: "demo", Ref: "CW-AAAA-AAAA", PlayerHash: "p1", Rule: "renderer_replaced", SessionID: "s1", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: now, ExpiresAt: now.Add(7 * 24 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	for id, l := range map[string]store.SessionLabel{
@@ -66,7 +66,7 @@ func TestProposalsAndBanLabelsFromTheCommandLine(t *testing.T) {
 		t.Fatalf("proposed: %d %q", code, out)
 	}
 	var out, errOut bytes.Buffer
-	if code := bansCommand([]string{"lift", "-data", dir, "-tenant", "demo", "-all"}, &out, &errOut); code != 0 {
+	if code := bansCommand([]string{"lift", "-data", dir, "-tenant", "demo", "-all", "-note", "test"}, &out, &errOut); code != 0 {
 		t.Fatalf("lift: %d %q", code, errOut.String())
 	}
 	if code, out, _ := cheats("proposed"); code != 0 || !strings.Contains(out, "nothing is proposed") {

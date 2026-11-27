@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"carthago/backend/internal/bans"
+	"carthago/backend/internal/bans/banstest"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/store"
 )
@@ -24,6 +25,9 @@ func TestEconomyAPIKeysAndTenants(t *testing.T) {
 		t.Fatal(err)
 	}
 	banning := bans.New(st, log)
+	if err := banning.SetPolicy(banstest.EnforceOnStrong()); err != nil {
+		t.Fatal(err)
+	}
 	ledger := economy.New(st, banning, log)
 	banning.AddHook(ledger)
 	gw := New(Config{Tenants: map[string]string{"demo": "demo-key", "rival": "rival-key"}, Economy: ledger}, keys, st, log)

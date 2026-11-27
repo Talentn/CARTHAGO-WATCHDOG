@@ -67,8 +67,8 @@ func status(t *testing.T, s *Service, player string) string {
 // With the period off an automatic ban is what it was: immediate, and no pool.
 func TestShadowPeriodOffBansAtOnce(t *testing.T) {
 	s, st, e, now := newService(t)
-	s.Automatic(sess, "mapped_image", "x")
-	b, err := st.StandingBan(context.Background(), "t1", "p1", "")
+	s.found(sess, "mapped_image", "x")
+	b, err := st.StandingBan(context.Background(), "t1", "p1", "", s.Now())
 	if err != nil || b.Shadow || !b.Active(*now) || len(e.calls) != 1 || status(t, s, "p1") != StatusNormal {
 		t.Fatalf("ban %+v err %v ended %v", b, err, e.calls)
 	}
@@ -88,7 +88,7 @@ func TestShadowPoolEntryAndEnd(t *testing.T) {
 	if !s.Silent(sess, true) || s.Silent(sess, false) {
 		t.Fatal("silent: certain evidence is about to pool the player; other evidence is not")
 	}
-	s.Automatic(sess, "renderer_replaced", "an unsigned renderer")
+	s.found(sess, "renderer_replaced", "an unsigned renderer")
 	b, err := s.Pooled(ctx, "t1", "p1")
 	if err != nil || b == nil || !b.Shadow || !b.EffectiveAt.Equal(now.Add(period)) || b.DeviceID != "d1" || b.BannedBy != store.BanAutomatic {
 		t.Fatalf("entry: %+v %v", b, err)
@@ -103,7 +103,7 @@ func TestShadowPoolEntryAndEnd(t *testing.T) {
 		t.Fatal("a player in the pool is not silent")
 	}
 	// More certain evidence makes no second entry, and another tenant sees nothing.
-	s.Automatic(sess, "foreign_module", "again")
+	s.found(sess, "foreign_module", "again")
 	if pool, _ := s.Pool(ctx, "t1"); len(pool) != 1 {
 		t.Fatalf("pool: %+v", pool)
 	}
@@ -154,7 +154,7 @@ func TestShadowPoolTimerLandsTheBan(t *testing.T) {
 	real := time.Now()
 	start := *now
 	s.Now = func() time.Time { return start.Add(time.Since(real)) }
-	s.Automatic(sess, "renderer_replaced", "x")
+	s.found(sess, "renderer_replaced", "x")
 	if status(t, s, "p1") != StatusShadow {
 		t.Fatal("not in the pool")
 	}
@@ -179,7 +179,7 @@ func TestShadowPoolTimerLandsTheBan(t *testing.T) {
 func TestShadowPoolDeviceJoin(t *testing.T) {
 	ctx := context.Background()
 	s, st, e, h, now := newPool(t)
-	s.Automatic(sess, "renderer_replaced", "x")
+	s.found(sess, "renderer_replaced", "x")
 	root, _ := s.Pooled(ctx, "t1", "p1")
 	h.take()
 
@@ -236,7 +236,7 @@ func TestShadowPoolBanNow(t *testing.T) {
 	ctx := context.Background()
 	for _, onRoot := range []bool{true, false} {
 		s, _, e, h, now := newPool(t)
-		s.Automatic(sess, "renderer_replaced", "x")
+		s.found(sess, "renderer_replaced", "x")
 		s.Connected(ctx, store.Session{SessionID: "a1", TenantID: "t1", PlayerHash: "p2", DeviceID: "d1"})
 		root, _ := s.Pooled(ctx, "t1", "p1")
 		m, _ := s.Pooled(ctx, "t1", "p2")
@@ -281,7 +281,7 @@ func TestShadowPoolBanNow(t *testing.T) {
 func TestManualBanEndsThePoolForThePlayer(t *testing.T) {
 	ctx := context.Background()
 	s, st, e, _, now := newPool(t)
-	s.Automatic(sess, "renderer_replaced", "x")
+	s.found(sess, "renderer_replaced", "x")
 	entry, _ := s.Pooled(ctx, "t1", "p1")
 	b, created, err := s.Ban(ctx, Request{Session: sess, By: "ada", Reason: "seen enough"})
 	if err != nil || !created || b.ID != entry.ID || !b.Active(*now) || len(e.calls) != 1 {
@@ -298,7 +298,7 @@ func TestManualBanEndsThePoolForThePlayer(t *testing.T) {
 func TestShadowPoolRelease(t *testing.T) {
 	ctx := context.Background()
 	s, st, e, h, now := newPool(t)
-	s.Automatic(sess, "renderer_replaced", "x")
+	s.found(sess, "renderer_replaced", "x")
 	alt := store.Session{SessionID: "a1", TenantID: "t1", PlayerHash: "p2", DeviceID: "d1"}
 	s.Connected(ctx, alt)
 	root, _ := s.Pooled(ctx, "t1", "p1")
@@ -324,7 +324,7 @@ func TestShadowPoolRelease(t *testing.T) {
 		t.Fatal("a notice would be raised on a device key of the pool")
 	}
 	// Caught itself, it is in the pool again, with the same end.
-	s.Automatic(alt, "foreign_module", "its own evidence")
+	s.found(alt, "foreign_module", "its own evidence")
 	again, _ := s.Pooled(ctx, "t1", "p2")
 	if again == nil || again.ID == m.ID || again.Rule != "foreign_module" || !again.EffectiveAt.Equal(root.EffectiveAt) || h.take() != "banned p2" {
 		t.Fatalf("caught after a release: %+v", again)
@@ -364,7 +364,7 @@ func TestShadowPoolRelease(t *testing.T) {
 func TestLiftAfterThePoolLiftsTheAlternateAccounts(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, _, now := newPool(t)
-	s.Automatic(sess, "renderer_replaced", "x")
+	s.found(sess, "renderer_replaced", "x")
 	s.Connected(ctx, store.Session{SessionID: "a1", TenantID: "t1", PlayerHash: "p2", DeviceID: "d1"})
 	root, _ := s.Pooled(ctx, "t1", "p1")
 	*now = root.EffectiveAt
@@ -383,14 +383,14 @@ func TestLiftAfterThePoolLiftsTheAlternateAccounts(t *testing.T) {
 func TestShadowPeriodChangeKeepsEntries(t *testing.T) {
 	ctx := context.Background()
 	s, st, _, _, now := newPool(t)
-	s.Automatic(sess, "renderer_replaced", "x")
+	s.found(sess, "renderer_replaced", "x")
 	_ = st.SetShadowPeriod(ctx, "t1", 0)
 	b, _ := s.Pooled(ctx, "t1", "p1")
 	if b == nil || !b.EffectiveAt.Equal(now.Add(period)) {
 		t.Fatalf("entry: %+v", b)
 	}
 	other := store.Session{SessionID: "s9", TenantID: "t1", PlayerHash: "p9", DeviceID: "d9"}
-	s.Automatic(other, "renderer_replaced", "x")
+	s.found(other, "renderer_replaced", "x")
 	if got, _ := s.Refused(ctx, "t1", "p9", ""); got == nil || got.Shadow {
 		t.Fatalf("with the period off the ban is immediate: %+v", got)
 	}
@@ -402,7 +402,7 @@ func TestShadowPeriodChangeKeepsEntries(t *testing.T) {
 func TestShadowPoolEndsAfterARestart(t *testing.T) {
 	ctx := context.Background()
 	s, st, _, _, now := newPool(t)
-	s.Automatic(sess, "renderer_replaced", "an unsigned renderer")
+	s.found(sess, "renderer_replaced", "an unsigned renderer")
 	s.Connected(ctx, store.Session{SessionID: "s2", TenantID: "t1", PlayerHash: "p2", DeviceID: "d1"})
 	if pool, _ := s.Pool(ctx, "t1"); len(pool) != 2 {
 		t.Fatalf("pool before the restart: %+v", pool)

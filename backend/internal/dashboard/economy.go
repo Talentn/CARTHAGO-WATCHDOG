@@ -64,7 +64,7 @@ func (s *Server) economyPage(w http.ResponseWriter, r *http.Request, tenant stri
 			s.fail(w, err)
 			return
 		}
-		if b, err := s.st.StandingBan(ctx, tenant, d.Player, ""); err == nil {
+		if b, err := s.st.StandingBan(ctx, tenant, d.Player, "", s.now()); err == nil {
 			d.Banned = b
 		} else if !errors.Is(err, store.ErrNotFound) {
 			s.fail(w, err)

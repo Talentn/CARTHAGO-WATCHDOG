@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/bans"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/protocol"
@@ -152,6 +153,7 @@ func (s *Server) parse() error {
 		"pct":        pct,
 		"ms":         func(ns uint64) string { return fmt.Sprintf("%.2f ms", float64(ns)/1e6) },
 		"tier":       tier,
+		"tierName":   func(t int) string { return analyzer.Tier(t).String() },
 		"risk":       func(r float64) string { return strconv.FormatFloat(r, 'f', 1, 64) },
 		"score":      func(f float64) string { return strconv.FormatFloat(f*100, 'f', 0, 64) + "%" },
 		"flags":      attestFlags,
@@ -222,6 +224,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /bans", s.auth(s.bansPage))
 	mux.HandleFunc("POST /bans/delay", s.require(RoleAdmin, s.setBanDelay))
 	mux.HandleFunc("POST /bans/{id}/lift", s.require(RoleReviewer, s.liftBan))
+	mux.HandleFunc("POST /bans/{id}/confirm", s.require(RoleReviewer, s.confirmBan))
+	mux.HandleFunc("POST /bans/proposals/{id}/approve", s.require(RoleReviewer, s.approveBanProposal))
+	mux.HandleFunc("POST /bans/proposals/{id}/reject", s.require(RoleReviewer, s.rejectBanProposal))
+	mux.HandleFunc("POST /bans/appeals/{id}/decide", s.require(RoleReviewer, s.decideAppeal))
 	mux.HandleFunc("GET /shadow", s.auth(s.shadowPage))
 	mux.HandleFunc("POST /shadow/period", s.require(RoleAdmin, s.setShadowPeriod))
 	mux.HandleFunc("POST /shadow/{id}/ban", s.require(RoleReviewer, s.shadowBanNow))
@@ -374,12 +380,12 @@ type overviewData struct {
 func (s *Server) overview(w http.ResponseWriter, r *http.Request, tenant string) {
 	ctx := r.Context()
 	now := s.now()
-	o, err := s.st.Overview(ctx, tenant, now.Add(-24*time.Hour), now.Add(-s.online))
+	o, err := s.st.Overview(ctx, tenant, now.Add(-24*time.Hour), now.Add(-s.online), now)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	flagged, err := s.st.ListPlayers(ctx, tenant, store.PlayerFilter{FlaggedOnly: true, Limit: 8})
+	flagged, err := s.st.ListPlayers(ctx, tenant, store.PlayerFilter{FlaggedOnly: true, Limit: 8, Now: now})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -502,7 +508,7 @@ type playersData struct {
 
 func (s *Server) players(w http.ResponseWriter, r *http.Request, tenant string) {
 	all := r.URL.Query().Get("all") == "1"
-	rows, err := s.st.ListPlayers(r.Context(), tenant, store.PlayerFilter{FlaggedOnly: !all, Limit: 200})
+	rows, err := s.st.ListPlayers(r.Context(), tenant, store.PlayerFilter{FlaggedOnly: !all, Limit: 200, Now: s.now()})
 	if err != nil {
 		s.fail(w, err)
 		return

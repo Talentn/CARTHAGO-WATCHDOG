@@ -5,10 +5,10 @@
   <span class="muted">{{len $d.Rows}} {{if eq (len $d.Rows) 1}}player{{else}}players{{end}} in the pool · period {{$d.PeriodText}}</span>
 </div>
 <section class="card" id="period">
-  <div class="card-head"><h2>Shadow period</h2><span class="muted">{{if $d.Period}}on{{else}}off{{end}} · certain evidence only</span></div>
+  <div class="card-head"><h2>Shadow period</h2><span class="muted">{{if $d.Period}}on{{else}}off{{end}} · bans of the ban policy only</span></div>
   {{if $d.Saved}}<p class="saved">Period saved</p>{{end}}
   <dl class="kv">
-    <dt>Period</dt><dd><b>{{$d.PeriodText}}</b> <small class="muted">{{if $d.Period}}a player caught on certain evidence is not banned at once: the ban takes effect that long after the detection, and until then the player is in the pool{{else}}a player caught on certain evidence is banned at once, or after the delay on the <a href="/bans#automatic">Bans</a> page{{end}}</small></dd>
+    <dt>Period</dt><dd><b>{{$d.PeriodText}}</b> <small class="muted">{{if $d.Period}}a player the ban policy bans is not banned at once: the ban takes effect that long after the detection, and until then the player is in the pool{{else}}a ban of the ban policy takes effect at once, or after the delay on the <a href="/bans#automatic">Bans</a> page{{end}}</small></dd>
     <dt>The player sees</dt><dd>Nothing. The handshake, the session token, the heartbeat answers and the alerts are those of a normal player; no alert is raised and the session is not ended. When the period is over the player is banned like anybody else, with a reference.</dd>
     <dt>Your matchmaking</dt><dd>Asks the gateway who is in the pool, under your server key (<span class="mono">POST /v1/shadow/status</span>, <span class="mono">GET /v1/shadow/pool</span>), and matches those players with each other only. Without that the pool changes nothing for the other players.</dd>
     <dt>Collected meanwhile</dt><dd>The sessions of a player in the pool are labelled "confirmed cheat" for the Oracle's training, the files they load count toward <a href="/cheats#proposed">proposed known cheats</a>, and money they trade or drop is marked dirty on the <a href="/economy">Economy</a> page.</dd>

@@ -63,7 +63,7 @@ func TestEvidenceStores(t *testing.T) {
 			ctx := context.Background()
 			seed(t, st, now)
 
-			o, err := st.Overview(ctx, "t1", now.Add(-24*time.Hour), now.Add(-2*time.Minute))
+			o, err := st.Overview(ctx, "t1", now.Add(-24*time.Hour), now.Add(-2*time.Minute), now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -171,7 +171,7 @@ func TestEvidenceStores(t *testing.T) {
 					t.Fatalf("AdvanceMatch #%d %+v: fresh=%v err=%v", i, c, fresh, err)
 				}
 			}
-			o, _ = st.Overview(ctx, "t1", now.Add(-time.Hour), now)
+			o, _ = st.Overview(ctx, "t1", now.Add(-time.Hour), now, now)
 			if o.Matches != 1 {
 				t.Fatalf("matches: %d", o.Matches)
 			}
@@ -215,7 +215,7 @@ func TestBotEvidenceIsShownButNotCounted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			o, err := st.Overview(ctx, "t1", now.Add(-24*time.Hour), now.Add(-time.Minute))
+			o, err := st.Overview(ctx, "t1", now.Add(-24*time.Hour), now.Add(-time.Minute), now)
 			if err != nil || o.FlaggedPlayers != 1 || o.Evidence != 3 {
 				t.Fatalf("overview counts bot evidence: %+v %v", o, err)
 			}

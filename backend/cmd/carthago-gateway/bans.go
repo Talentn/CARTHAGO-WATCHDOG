@@ -20,11 +20,11 @@ import (
 
 const bansUsage = `usage:
   carthago-gateway bans list -tenant ID [-data DIR]
-  carthago-gateway bans lift -tenant ID (-ref REFERENCE | -all) [-note TEXT] [-data DIR]
+  carthago-gateway bans lift -tenant ID (-ref REFERENCE | -all) -note TEXT [-data DIR]
   carthago-gateway bans delay -tenant ID -minutes N [-data DIR]
 
 Works on the gateway's database directly, running or not. A lifted ban stays in the list as
-history. Lifting the ban of a player in the shadow pool releases the player, with the
+history, with the note that says why it was lifted. Lifting the ban of a player in the shadow pool releases the player, with the
 accounts that came into the pool from the same PC. delay sets how long the studio's
 automatic bans wait before they take effect (default 0). Both are also on the dashboard's
 Bans page. The shadow pool has its own command: carthago-gateway shadow.
@@ -58,6 +58,9 @@ func bansCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if *tenant == "" || cmd == "lift" && (*ref == "") == !*all {
 		return fail(errors.New("-tenant is required, and lift needs exactly one of -ref and -all"))
+	}
+	if cmd == "lift" && strings.TrimSpace(*note) == "" {
+		return fail(errors.New("lift needs -note: say why the ban is lifted, it is kept with the ban"))
 	}
 	if cmd == "delay" && (*minutes < 0 || time.Duration(*minutes)*time.Minute > store.MaxBanDelay) {
 		return fail(fmt.Errorf("-minutes is a number from 0 to %d", int(store.MaxBanDelay/time.Minute)))
@@ -94,10 +97,15 @@ func bansCommand(args []string, stdout, stderr io.Writer) int {
 	now := time.Now()
 	if cmd == "list" {
 		for _, b := range list {
-			state := "active"
+			state := "active, no end"
+			if b.Temporary() {
+				state = "active until " + b.ExpiresAt.Local().Format("2006-01-02 15:04")
+			}
 			switch {
 			case b.Lifted():
 				state = "lifted by " + b.LiftedBy
+			case b.Expired(now):
+				state = "expired " + b.ExpiresAt.Local().Format("2006-01-02 15:04")
 			case b.InPool(now):
 				state = "in the shadow pool until " + b.EffectiveAt.Local().Format("2006-01-02 15:04")
 			case b.Pending(now):

@@ -2,16 +2,20 @@
 {{$d := .Data}}{{$csrf := .CSRF}}
 <div class="head">
   <h1>Bans</h1>
-  <span class="muted">{{$d.Active}} active · {{$d.Pending}} pending{{if $d.Shadow}} · <a href="/shadow">{{$d.Shadow}} in the shadow pool</a>{{end}} · {{$d.Lifted}} lifted</span>
+  <span class="muted">{{$d.Active}} active · {{$d.Pending}} pending{{if $d.Shadow}} · <a href="/shadow">{{$d.Shadow}} in the shadow pool</a>{{end}} · {{$d.Lifted}} lifted{{if $d.Expired}} · {{$d.Expired}} expired{{end}}{{if $d.Proposals}} · <a href="#proposals">{{len $d.Proposals}} proposed</a>{{end}}</span>
 </div>
 <section class="card" id="automatic">
-  <div class="card-head"><h2>Automatic bans</h2><span class="muted">certain evidence only</span></div>
+  <div class="card-head"><h2>Ban policy</h2><span class="muted">{{if eq $d.PolicyMode "off"}}the gateway bans nobody by itself{{else if eq $d.PolicyMode "review"}}the gateway proposes, a reviewer decides{{else}}temporary bans, set by the operator{{end}}</span></div>
   {{if $d.Saved}}<p class="saved">Delay saved</p>{{end}}
+  {{if $d.Notice}}<p class="saved">{{$d.Notice}}</p>{{end}}
+  {{if $d.Refused}}<p class="warn">{{$d.Refused}}</p>{{end}}
   <dl class="kv">
-    <dt>Bans by itself</dt><dd>Hard integrity evidence about the game process: an unsigned renderer library, an unsigned DLL injected from outside the game folder, rewritten code of the renderer or client library, an image mapped by hand, an unsigned outside program holding a handle that writes the game's memory, and any loaded file that is on the list of <a href="/cheats">known cheats</a>.</dd>
-    <dt>Never bans by itself</dt><dd>Anything statistical or advisory: aim rules, information leak, decoy reactions, the Oracle's score and opinion, overlays, readers and debuggers. These stay review flags; a reviewer bans from the session page.</dd>
-    <dt>Delay</dt><dd><b>{{$d.DelayMinutes}} min</b> <small class="muted">{{if $d.DelayMinutes}}an automatic ban is listed as pending and takes effect that long after the detection{{else}}an automatic ban takes effect at once{{end}}</small></dd>
-    {{if $d.ShadowPeriod}}<dt>Shadow pool</dt><dd><b>{{$d.ShadowPeriod}}</b> <small class="muted">the <a href="/shadow">shadow period</a> is on and comes before the delay: a player caught on certain evidence plays on in the pool, told nothing, and is banned when it ends</small></dd>{{end}}
+    <dt>Policy</dt><dd><b>{{$d.Policy}}</b> <small class="muted">set where the gateway is started (<span class="mono">-ban-policy</span>); it cannot be changed here</small></dd>
+    <dt>What counts</dt><dd>Strong integrity evidence about the game process (an unsigned renderer library, an unsigned DLL injected from outside the game folder, rewritten code of the renderer or client library, an image mapped by hand, an unsigned outside program holding a handle that writes the game's memory, a loaded file on the list of <a href="/cheats">known cheats</a>) and the economy ledger's own findings. Evidence is corroborated when strong observations come from two independent mechanisms, and counts once however often it is seen. Old evidence stops counting.</dd>
+    <dt>Never counts</dt><dd>Anything statistical, behavioural or advisory: aim rules, information leak, decoy reactions, the Oracle's score and opinion, toxicity, player reports, overlays, readers, debuggers, drivers, and a scanner that could not run. These stay review flags.</dd>
+    <dt>By itself</dt><dd>The gateway never bans without an end. Under <span class="mono">enforce</span> its bans are temporary and wait here for a reviewer to confirm, extend or lift. A ban without an end is a reviewer's decision on strong evidence, or an admin's override with a written reason.</dd>
+    <dt>Delay</dt><dd><b>{{$d.DelayMinutes}} min</b> <small class="muted">{{if $d.DelayMinutes}}a ban of the gateway's own is listed as pending and takes effect that long after the detection{{else}}a ban of the gateway's own takes effect at once{{end}}</small></dd>
+    {{if $d.ShadowPeriod}}<dt>Shadow pool</dt><dd><b>{{$d.ShadowPeriod}}</b> <small class="muted">the <a href="/shadow">shadow period</a> is on and comes before the delay: a player the policy bans plays on in the pool, told nothing, and is banned when it ends</small></dd>{{end}}
   </dl>
   {{if $d.CanSet}}
   <form method="post" action="/bans/delay" class="labelform">
@@ -23,26 +27,101 @@
   </form>
   {{else}}<p class="note">Changing the delay needs the admin role.</p>{{end}}
 </section>
+{{if $d.Proposals}}
+<section class="card" id="proposals">
+  <div class="card-head"><h2>Proposed bans</h2><span class="muted">{{len $d.Proposals}} waiting for a reviewer</span></div>
+  <table class="bans">
+    <thead><tr><th>Player</th><th>Evidence</th><th>Why</th><th>Session</th><th>Proposed</th><th>Decision</th></tr></thead>
+    <tbody>
+    {{range $d.Proposals}}
+    <tr>
+      <td><a class="mono" href="/players/{{path .PlayerHash}}">{{short .PlayerHash}}</a></td>
+      <td><span class="tag">{{tierName .Tier}}</span>{{if .Rule}}<br><small class="mono muted">{{.Rule}}</small>{{end}}</td>
+      <td class="reason">{{.Reason}}</td>
+      <td>{{if .SessionID}}<a class="mono" href="/sessions/{{path .SessionID}}">{{short .SessionID}}</a>{{end}}</td>
+      <td class="when" title="{{when .CreatedAt}}">{{ago .CreatedAt}}</td>
+      <td>{{if $d.CanAct}}
+        <form method="post" action="/bans/proposals/{{.ID}}/approve" class="liftform">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <select name="duration" aria-label="How long the ban lasts">
+            <option value="1d">1 day</option><option value="7d" selected>7 days</option><option value="30d">30 days</option><option value="90d">90 days</option><option value="permanent">No end</option>
+          </select>
+          <input type="text" name="reason" maxlength="280" placeholder="Reason" aria-label="Reason for the ban" autocomplete="off">
+          <button type="submit" class="primary">Ban</button>
+        </form>
+        <form method="post" action="/bans/proposals/{{.ID}}/reject" class="liftform">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <input type="text" name="note" maxlength="280" placeholder="Why not" aria-label="Why the proposal is rejected" autocomplete="off" required>
+          <button type="submit" class="secondary">Reject</button>
+        </form>
+        {{else}}<span class="muted">needs the reviewer role</span>{{end}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="note">A proposal bans nobody and the player is told nothing. Read the session before you decide.</p>
+</section>
+{{end}}
+{{if $d.Appeals}}
+<section class="card" id="appeals">
+  <div class="card-head"><h2>Appeals</h2><span class="muted">sent by your game server for a banned player</span></div>
+  <table class="bans">
+    <thead><tr><th>Ban</th><th>Player</th><th>What the player says</th><th>Received</th><th>Decision</th></tr></thead>
+    <tbody>
+    {{range $d.Appeals}}
+    <tr>
+      <td class="mono ref">{{.BanRef}}</td>
+      <td><a class="mono" href="/players/{{path .PlayerHash}}">{{short .PlayerHash}}</a></td>
+      <td class="reason">{{if .Statement}}{{.Statement}}{{else}}<span class="muted">nothing</span>{{end}}</td>
+      <td class="when" title="{{when .CreatedAt}}">{{ago .CreatedAt}}</td>
+      <td>{{if ne .State "open"}}<span class="tag">{{.State}}</span> {{.DecidedBy}} <span class="muted">{{ago .DecidedAt}}</span>{{if .Note}}<br><small class="muted">{{.Note}}</small>{{end}}
+        {{else if $d.CanAct}}
+        <form method="post" action="/bans/appeals/{{.ID}}/decide" class="liftform">
+          <input type="hidden" name="csrf" value="{{$csrf}}">
+          <input type="text" name="note" maxlength="280" placeholder="Why" aria-label="Why the appeal is decided this way" autocomplete="off" required>
+          <button type="submit" name="decision" value="uphold" class="secondary">Uphold ban</button>
+          <button type="submit" name="decision" value="overturn" class="primary">Overturn and lift</button>
+        </form>
+        {{else}}<span class="tag">open</span>{{end}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="note">An appeal is decided by somebody other than the person who made or confirmed the ban; an admin may decide any, and the audit log says when the admin was that person.</p>
+</section>
+{{end}}
 <section class="card">
 {{if $d.Lifted1}}<p class="saved">Ban lifted</p>{{end}}
 {{if $d.Rows}}
 <table class="bans">
-  <thead><tr><th>Reference</th><th>State</th><th>Player</th><th>Device key</th><th>Reason and rule</th><th>Session</th><th>Banned</th><th>Lifted</th></tr></thead>
+  <thead><tr><th>Reference</th><th>State</th><th>Player</th><th>Device key</th><th>Reason and rule</th><th>Session</th><th>Banned</th><th>Ends</th><th>Lifted</th></tr></thead>
   <tbody>
   {{range $d.Rows}}
   <tr>
     <td class="mono ref">{{.Ref}}</td>
-    <td>{{if eq .State "active"}}<span class="mark ban-active">Active</span>{{else if eq .State "shadow"}}<a class="mark ban-pending" href="/shadow#pool" title="Takes effect {{when .EffectiveAt}}">Shadow pool</a><br><small class="muted">until {{.EffectiveAt.UTC.Format "01-02 15:04"}}</small>{{else if eq .State "pending"}}<span class="mark ban-pending" title="Takes effect {{when .EffectiveAt}}">Pending</span><br><small class="muted">until {{.EffectiveAt.UTC.Format "15:04"}}</small>{{else}}<span class="mark ban-lifted">Lifted</span>{{end}}</td>
+    <td>{{if eq .State "active"}}<span class="mark ban-active">Active</span>{{else if eq .State "shadow"}}<a class="mark ban-pending" href="/shadow#pool" title="Takes effect {{when .EffectiveAt}}">Shadow pool</a><br><small class="muted">until {{.EffectiveAt.UTC.Format "01-02 15:04"}}</small>{{else if eq .State "pending"}}<span class="mark ban-pending" title="Takes effect {{when .EffectiveAt}}">Pending</span><br><small class="muted">until {{.EffectiveAt.UTC.Format "15:04"}}</small>{{else if eq .State "expired"}}<span class="mark ban-lifted">Expired</span>{{else}}<span class="mark ban-lifted">Lifted</span>{{end}}{{if .Unconfirmed}}<br><small class="muted">not confirmed by a reviewer</small>{{else if .ConfirmedBy}}<br><small class="muted">confirmed by {{.ConfirmedBy}}</small>{{end}}</td>
     <td><a class="mono" href="/players/{{path .PlayerHash}}">{{short .PlayerHash}}</a></td>
     <td>{{if .DeviceID}}<span class="mono" title="{{.DeviceID}}">{{short .DeviceID}}</span> <span class="tag">{{if .DeviceTPM}}TPM{{else}}software key{{end}}</span>{{else}}<span class="muted">none</span>{{end}}</td>
-    <td class="reason">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">none given</span>{{end}}{{if .Rule}}<br><small class="mono muted">{{.Rule}}</small>{{end}}</td>
+    <td class="reason">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">none given</span>{{end}}{{if .Rule}}<br><small class="mono muted">{{.Rule}}</small>{{end}}<br><small class="muted">evidence: {{.Evidence}}</small>{{if .OverrideReason}}<br><small class="muted">admin override: {{.OverrideReason}}</small>{{end}}</td>
     <td>{{if .SessionID}}<a class="mono" href="/sessions/{{path .SessionID}}">{{short .SessionID}}</a>{{end}}</td>
     <td class="when" title="{{when .BannedAt}}">{{.BannedBy}}<br><small class="muted"><span class="mono">{{.BannedAt.UTC.Format "01-02 15:04"}}</span><br>{{ago .BannedAt}}</small></td>
+    <td class="when">{{if .Temporary}}<span class="mono" title="{{when .ExpiresAt}}">{{.ExpiresAt.UTC.Format "2006-01-02 15:04"}}</span>{{else}}<span class="muted">no end</span>{{end}}</td>
     <td>{{if eq .State "lifted"}}{{.LiftedBy}} <span class="muted">{{ago .LiftedAt}}</span>{{if .LiftNote}}<br><small class="muted">{{.LiftNote}}</small>{{end}}
+      {{else if eq .State "expired"}}<span class="muted">ended by itself</span>
       {{else if $d.CanAct}}
+      {{if .Unconfirmed}}
+      <form method="post" action="/bans/{{.ID}}/confirm" class="liftform">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <select name="duration" aria-label="How long ban {{.Ref}} lasts">
+          <option value="" selected>Keep its end</option><option value="7d">7 days from now</option><option value="30d">30 days from now</option><option value="90d">90 days from now</option><option value="permanent">No end</option>
+        </select>
+        {{if $d.IsAdmin}}<input type="text" name="override" maxlength="280" placeholder="Override reason (admin)" aria-label="Override reason for ban {{.Ref}}" autocomplete="off">{{end}}
+        <button type="submit" class="secondary">Confirm ban</button>
+      </form>
+      {{end}}
       <form method="post" action="/bans/{{.ID}}/lift" class="liftform">
         <input type="hidden" name="csrf" value="{{$csrf}}">
-        <input type="text" name="note" maxlength="280" placeholder="Note" aria-label="Note for lifting ban {{.Ref}}" autocomplete="off">
+        <input type="text" name="note" maxlength="280" placeholder="Why it is lifted" aria-label="Note for lifting ban {{.Ref}}" autocomplete="off" required>
         <button type="submit" class="secondary">Lift ban</button>
       </form>
       {{else}}<span class="muted">–</span>{{end}}</td>
@@ -52,5 +131,5 @@
 </table>
 {{else}}<p class="empty">Nobody is banned</p>{{end}}
 </section>
-<p class="note">A ban refuses the account and the device key of the session it was made from, so a new account on the same PC is refused too. The player's client is told only that it is banned, with the reference; what was detected never leaves the server.{{if not $d.CanAct}} Lifting a ban needs the reviewer role.{{end}}</p>
+<p class="note">A ban refuses the account and the device key of the session it was made from, so a new account on the same PC is refused too. The player's client is told only that it is banned, with the reference; what was detected never leaves the server. A ban with an end stops refusing when it ends; lifting a ban needs a note that says why.{{if not $d.CanAct}} Lifting a ban needs the reviewer role.{{end}}</p>
 {{end}}

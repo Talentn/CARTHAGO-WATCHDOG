@@ -158,7 +158,7 @@ func BaselineOf(v Vector, own BaselineOwn) BaselineVector {
 func CertainFinding(evidence []store.Evidence) bool {
 	for i := range evidence {
 		e := &evidence[i]
-		if !e.Bot && e.Integrity && e.Severity >= int(analyzer.SeverityHigh) && analyzer.TierOf(e.Rule) == analyzer.TierCertain {
+		if !e.Bot && e.Integrity && e.Severity >= int(analyzer.SeverityHigh) && analyzer.TierOf(e.Rule) == analyzer.TierStrong {
 			return true
 		}
 	}

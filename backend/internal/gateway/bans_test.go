@@ -17,7 +17,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "carthago/backend/gen/carthago/v1"
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/bans"
+	"carthago/backend/internal/bans/banstest"
 	"carthago/backend/internal/learning"
 	"carthago/backend/internal/pipeline"
 	"carthago/backend/internal/protocol"
@@ -30,6 +32,8 @@ type banEnv struct {
 }
 
 // newBanEnv is a gateway with notices and bans wired as the gateway binary wires them.
+// automatic switches the ban policy on, to a temporary ban on one strong observation;
+// without it the gateway runs as it starts, with the policy off.
 func newBanEnv(t *testing.T, automatic bool) *banEnv {
 	keys, err := LoadOrCreateKeys(t.TempDir())
 	if err != nil {
@@ -43,12 +47,15 @@ func newBanEnv(t *testing.T, automatic bool) *banEnv {
 	pl := pipeline.New(pipeline.Config{Notices: true}, st, st, kickFunc(func(id, reason string) { gw.Sessions().Kick(id, reason) }), log)
 	t.Cleanup(pl.Close)
 	if automatic {
-		pl.SetBanner(svc)
+		if err := svc.SetPolicy(banstest.EnforceOnStrong()); err != nil {
+			t.Fatal(err)
+		}
 	}
+	pl.SetBanner(svc)
 	pl.SetKnownCheats(st)
 	gw = New(Config{
 		Tenants: map[string]string{"demo": serverKey}, HeartbeatInterval: time.Second, HeartbeatTimeout: 5 * time.Second,
-		TokenTTL: time.Minute, RenewBefore: time.Second, Detections: pl, Bans: svc,
+		TokenTTL: time.Minute, RenewBefore: time.Second, Detections: pl, Bans: svc, Appeals: svc,
 	}, keys, st, log)
 	pl.SetNotifier(gw)
 	svc.SetEnder(gw.Sessions())
@@ -366,8 +373,9 @@ func TestPendingBanRefusesNobodyUntilDue(t *testing.T) {
 }
 
 // One PC, one account, as in the studio's own test: the automatic ban on an unsigned
-// renderer library labels the session as cheating with the ban as the source, and the
-// library's file is proposed as a known cheat once the threshold is 1. The signed file of
+// renderer library, once a reviewer has confirmed it, labels the session as cheating with
+// the ban as the source, and the library's file is proposed as a known cheat once the
+// threshold is 1. The signed file of
 // the game is not, and lifting the ban takes the label and the proposal away.
 func TestBanTeachesALabelAndAProposal(t *testing.T) {
 	e := newBanEnv(t, true)
@@ -390,9 +398,20 @@ func TestBanTeachesALabelAndAProposal(t *testing.T) {
 		t.Fatalf("bans: %+v", list)
 	}
 	b := list[0]
+	// The ban rests on one observation that nobody has looked at: it has an end, and
+	// nothing is learned from it yet.
+	if !b.Temporary() || b.Tier != int(analyzer.TierStrong) {
+		t.Fatalf("the automatic ban: ends %v, tier %d", b.ExpiresAt, b.Tier)
+	}
+	if l, err := e.st.GetSessionLabel(ctx, "demo", b.SessionID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("an unreviewed ban on one observation labelled its session: %+v %v", l, err)
+	}
+	if _, err := e.bans.Confirm(ctx, "demo", b.ID, bans.Request{By: "ada"}); err != nil {
+		t.Fatal(err)
+	}
 	l, err := e.st.GetSessionLabel(ctx, "demo", b.SessionID)
 	if err != nil || l.Label != store.LabelConfirmedCheat || l.Source != store.LabelSourceBan || l.BanRef != b.Ref {
-		t.Fatalf("label: %+v %v", l, err)
+		t.Fatalf("label after a reviewer confirmed the ban: %+v %v", l, err)
 	}
 	if p, err := learning.FindProposals(ctx, e.st, "demo"); err != nil || len(p.List) != 0 || p.MinAccounts != 2 {
 		t.Fatalf("one banned account under the default threshold: %+v %v", p, err)

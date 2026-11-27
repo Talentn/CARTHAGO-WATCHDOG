@@ -98,13 +98,17 @@ func TestBansByRole(t *testing.T) {
 	if w := f.post(ron, lift, "note", "x"); w.Code != http.StatusForbidden {
 		t.Fatalf("read-only lift: %d, want 403", w.Code)
 	}
-	if w := f.post(rex, lift); w.Code != http.StatusNotFound {
+	if w := f.post(rex, lift, "note", "x"); w.Code != http.StatusNotFound {
 		t.Fatalf("lift across studios: %d, want 404", w.Code)
+	}
+	// A reversal says why: without a note nothing is lifted.
+	if w := f.post(rev, lift); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/bans?refused=note" {
+		t.Fatalf("lift without a note: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	if w := f.post(rev, "/bans/delay", "minutes", "5"); w.Code != http.StatusForbidden {
 		t.Fatalf("reviewer sets the delay: %d, want 403", w.Code)
 	}
-	if got, _ := f.st.StandingBan(ctx, "demo", "bob", ""); got == nil || got.ID != b.ID {
+	if got, _ := f.st.StandingBan(ctx, "demo", "bob", "", f.now); got == nil || got.ID != b.ID {
 		t.Fatalf("a refused lift lifted the ban: %+v", got)
 	}
 
@@ -131,7 +135,7 @@ func TestBansByRole(t *testing.T) {
 	}
 	f.wantAudit(t, "demo", "ban.lift", "rev", "ban "+b.Ref)
 	f.wantAudit(t, "demo", "ban.lift", "rev", "player bob; note: appeal accepted")
-	if w := f.post(rev, lift); w.Code != http.StatusNotFound {
+	if w := f.post(rev, lift, "note", "again"); w.Code != http.StatusNotFound {
 		t.Errorf("lifting a lifted ban: %d", w.Code)
 	}
 	body = f.get(ron, "/bans").Body.String()
@@ -161,7 +165,7 @@ func TestPendingBanOnTheBansPage(t *testing.T) {
 	f.addUser(t, "demo", "rev", store.RoleReviewer, goodPW)
 	rev := f.signIn(t, "demo", "rev", goodPW)
 	if err := f.st.AddBan(ctx, &store.Ban{TenantID: "demo", Ref: "CW-TEST-PEND", PlayerHash: "bob", Rule: "renderer_replaced", SessionID: "bbbb2222",
-		BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: f.now.Add(20 * time.Minute)}); err != nil {
+		BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: f.now.Add(20 * time.Minute), ExpiresAt: f.now.Add(20 * time.Minute).Add(7 * 24 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	body := f.get(rev, "/bans").Body.String()

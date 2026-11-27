@@ -2,8 +2,9 @@
 // handshake with TPM attestation, the detection pipeline, the ban service with the shadow
 // pool, the known-cheat list, the economy ledger, community review, the Oracle when it is given a bundle,
 // the game-server API and the dashboard, over a SQLite database in a folder the tool
-// chooses. It is wired the way cmd/carthago-gateway wires it, with client notices and
-// automatic bans on, and listens on loopback only.
+// chooses. It is wired the way cmd/carthago-gateway wires it, with client notices on and
+// with the ban policy a demo asks for (DemoPolicy unless Config.BanPolicy says otherwise;
+// a real gateway starts with the policy off), and listens on loopback only.
 package localgw
 
 import (
@@ -53,6 +54,9 @@ type Config struct {
 	OracleDir string
 	// ReviewLinkTTL is how long a community review link works. Default 30 minutes.
 	ReviewLinkTTL time.Duration
+	// BanPolicy is the gateway's ban policy. Default: DemoPolicy, which is not what a real
+	// gateway starts with.
+	BanPolicy *bans.Policy
 	// Log receives the gateway's own log lines. Default: none.
 	Log io.Writer
 }
@@ -76,6 +80,12 @@ type kickFunc func(id, reason string)
 func (f kickFunc) Kick(id, reason string) { f(id, reason) }
 
 // Start opens the database, starts the gateway and serves both listeners.
+// DemoPolicy is the ban policy the simulators run under: enforce, on one strong
+// observation, a ban of the default length. A real gateway starts with the policy off.
+func DemoPolicy() bans.Policy {
+	return bans.Policy{Mode: bans.ModeEnforce, MinTier: analyzer.TierStrong, Duration: bans.DefaultDuration}
+}
+
 func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	out := cfg.Log
 	if out == nil {
@@ -150,6 +160,16 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	detections := pipeline.New(pcfg, st, st, kickFunc(func(id, reason string) { gw.Sessions().Kick(id, reason) }), log)
 	g.stop = append(g.stop, detections.Close)
 	g.Bans = bans.New(st, log)
+	// The demo switches the ban policy on, which a real gateway never does by itself:
+	// one strong finding makes a temporary ban, so that a run shows the whole path.
+	policy := DemoPolicy()
+	if cfg.BanPolicy != nil {
+		policy = *cfg.BanPolicy
+	}
+	if err := g.Bans.SetPolicy(policy); err != nil {
+		st.Close()
+		return nil, err
+	}
 	detections.SetBanner(g.Bans)
 	detections.SetKnownCheats(st)
 	detections.SetPool(g.Bans)
@@ -159,7 +179,7 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	g.Review = review.New(st, review.Config{Key: keys.Review, LinkTTL: cfg.ReviewLinkTTL})
 	gw = gateway.New(gateway.Config{
 		Tenants: map[string]string{Tenant: ServerKey}, HeartbeatInterval: cfg.HeartbeatInterval, HeartbeatTimeout: 30 * time.Second, EKRoots: roots,
-		Detections: detections, Bans: g.Bans, Pool: g.Bans, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: g.Review,
+		Detections: detections, Bans: g.Bans, Appeals: g.Bans, Pool: g.Bans, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: g.Review,
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	g.Bans.SetEnder(gw.Sessions())

@@ -112,7 +112,10 @@ func main() {
 	mapPins := flag.String("map-pins", "", "file of trusted map geometries, one `map_id sha256` per line (the line carthago-cs16-bridge map-hash prints); a geometry uploaded for a listed map with another hash is refused and that match is not scored for information leaks")
 	mapPinsRequired := flag.Bool("map-pins-required", false, "with -map-pins: also refuse geometry for maps the file does not list")
 	leakAlert := flag.Bool("leak-alert", false, "opt-in live wallhack rule: a player whose information-leak score is strong in two separate windows of one match gets information_leak_live evidence during the match and, with -client-notices, a notice of the visibility category when the slot is bound to a verified session. Off, information_leak is evidence for review at the end of a match and never tells the player")
-	autoBan := flag.Bool("auto-ban", true, "ban a player's account and device key automatically on certain evidence: hard integrity findings about the game process itself. Statistical and advisory evidence never bans; -auto-ban=false leaves every ban to a reviewer")
+	banPolicy := flag.String("ban-policy", "", "what the gateway does by itself when a player's evidence reaches -ban-min-tier: off (nothing, the default: every ban is a reviewer's), review (propose a ban on the dashboard's Bans page for a reviewer to decide) or enforce (a temporary ban of -ban-duration that a reviewer confirms, extends or lifts). The gateway never bans without an end by itself, and statistical, behavioural and advisory evidence is never counted")
+	banMinTier := flag.String("ban-min-tier", "corroborated", "the evidence tier the ban policy acts on: corroborated (strong evidence from two independent mechanisms), conclusive (corroborated, one of them a file on the list of known cheats) or strong (one strong observation; more wrong bans, not recommended)")
+	banDuration := flag.Duration("ban-duration", bans.DefaultDuration, "how long a ban the gateway makes by itself lasts under -ban-policy=enforce; at most 720h")
+	autoBan := flag.Bool("auto-ban", false, "kept for older scripts: -auto-ban is -ban-policy=enforce when -ban-policy is not given, and -auto-ban=false is the default")
 	testNotice := flag.Duration("test-notice-after", 0, "development: send every session a notice of category test this long after its client connected (0 = never)")
 	oracleCfg := oracleFlagSet(flag.CommandLine)
 	flag.Parse()
@@ -212,30 +215,33 @@ func main() {
 		pcfg.LeakAlert = &a
 		log.Info("live information-leak rule on (opt-in)", "window_s", a.WindowSec, "window_z", a.Z, "min_excess", a.MinExcess, "windows", a.Windows, "tells_the_player", *clientNotices)
 	}
+	policy, err := banPolicyOf(*banPolicy, *banMinTier, *banDuration, *autoBan)
+	if err != nil {
+		log.Error("ban policy", "err", err)
+		os.Exit(2)
+	}
 	banning := bans.New(st, log)
+	banning.SetPolicy(policy)
 	detections := pipeline.New(pcfg, st, st, kick, log)
 	defer detections.Close()
-	if *autoBan {
-		detections.SetBanner(banning)
-	}
+	// Strong evidence is put before the ban policy, and the policy decides: off by
+	// default, so that nothing the gateway finds bans anybody until the operator says so.
+	detections.SetBanner(banning)
 	detections.SetKnownCheats(st)
 	// A player in a studio's shadow pool is told nothing about what is found.
 	detections.SetPool(banning)
-	log.Info("bans", "automatic_on_certain_evidence", *autoBan)
-	// The economy ledger bans through the same service, under the same switch, and hears
-	// of every ban so it can mark what the banned player passed on.
-	var ledgerBans economy.Banner
-	if *autoBan {
-		ledgerBans = banning
-	}
-	ledger := economy.New(st, ledgerBans, log)
+	log.Info("ban policy", "mode", policy.Mode.String(), "min_tier", policy.MinTier.String(), "duration", policy.Duration.String(), "policy", policy.String())
+	// The economy ledger's findings go before the same policy, and the ledger hears of
+	// every ban so it can mark what the banned player passed on.
+	ledger := economy.New(st, banning, log)
 	banning.AddHook(ledger)
-	// A ban on certain evidence labels the account's recent sessions for the Oracle's
-	// training data; lifting it takes the labels away.
+	// A ban on corroborated evidence, or one a reviewer made or confirmed on strong
+	// evidence, labels the account's recent sessions for the Oracle's training data;
+	// lifting it takes the labels away.
 	banning.AddHook(learning.NewLabeler(st, log))
 	gw = gateway.New(gateway.Config{
 		Tenants: tenants, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
-		Detections: detections, Bans: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
+		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())
@@ -440,6 +446,31 @@ func (f kickFunc) Kick(id, reason string) { f(id, reason) }
 // shadowSweepEvery is how often the gateway looks for bans of the shadow pool that came
 // due without a timer of this process: after a restart, or changed from the command line.
 const shadowSweepEvery = 15 * time.Second
+
+// banPolicyOf reads the ban policy from the flags. mode empty: the older -auto-ban
+// decides between enforce and off.
+func banPolicyOf(mode, minTier string, duration time.Duration, autoBan bool) (bans.Policy, error) {
+	p := bans.DefaultPolicy()
+	if mode == "" && autoBan {
+		mode = "enforce"
+	}
+	if mode != "" {
+		m, ok := bans.ParseMode(mode)
+		if !ok {
+			return p, fmt.Errorf("-ban-policy %q: want off, review or enforce", mode)
+		}
+		p.Mode = m
+	}
+	t, ok := analyzer.ParseTier(minTier)
+	if !ok {
+		return p, fmt.Errorf("-ban-min-tier %q: want strong, corroborated or conclusive", minTier)
+	}
+	p.MinTier, p.Duration = t, duration
+	if err := p.Validate(); err != nil {
+		return p, err
+	}
+	return p, nil
+}
 
 func serveDashboard(ctx context.Context, addr string, keys map[string]string, secure bool, hosts []string, orc *dashboard.OracleInfo, banning *bans.Service, st evidenceStore, log *slog.Logger) error {
 	if len(keys) == 0 {

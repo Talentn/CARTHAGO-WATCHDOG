@@ -79,7 +79,7 @@ type SessionLabel struct {
 	BanRef string
 }
 
-// LabelSourceBan marks a label that follows from a ban on certain evidence, and
+// LabelSourceBan marks a label that follows from a ban on corroborated or reviewer-confirmed evidence, and
 // LabelSourceShadow one that follows from such a ban made into the shadow pool.
 const (
 	LabelSourceBan    = "ban"

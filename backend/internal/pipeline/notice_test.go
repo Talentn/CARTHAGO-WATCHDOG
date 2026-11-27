@@ -1,11 +1,14 @@
 package pipeline
 
 import (
+	"context"
+	"slices"
 	"sync"
 	"testing"
 
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/analyzer"
+	"carthago/backend/internal/bans"
 	"carthago/backend/internal/store"
 )
 
@@ -163,9 +166,19 @@ func (p *pooled) Silent(sess store.Session, certain bool) bool {
 	return p.players[sess.PlayerHash] || certain && p.entering
 }
 
-type bansMade struct{ rules []string }
+// bansMade stands in for the ban service: it records whose evidence was put before the
+// ban policy, and says a ban would follow for the players in would.
+type bansMade struct {
+	considered []string
+	would      map[string]bool
+}
 
-func (b *bansMade) Automatic(_ store.Session, rule, _ string) { b.rules = append(b.rules, rule) }
+func (b *bansMade) Consider(_ context.Context, sess store.Session, _ ...bans.Signal) (bans.Outcome, error) {
+	b.considered = append(b.considered, sess.SessionID)
+	return bans.Outcome{}, nil
+}
+
+func (b *bansMade) Would(sess store.Session) bool { return b.would[sess.PlayerHash] }
 
 // A player in the shadow pool gets no notice and no kick, from the client's findings or
 // from the gameplay rules, and neither does a player whose evidence is about to put them
@@ -217,16 +230,17 @@ func TestShadowPoolSilencesNoticesAndKicks(t *testing.T) {
 		t.Fatalf("gameplay notices: pooled %v, normal %v", n.of("s1"), n.of("s2"))
 	}
 
-	// On the way in: certain evidence, with the studio's period on.
+	// On the way in: evidence the policy bans on, with the studio's period on.
 	p, st, n, k, b := newPipeline(&pooled{entering: true})
+	b.would = map[string]bool{"p1": true}
 	renderer := finding(pb.FindingCode_FINDING_CODE_MODULE_SIGNATURE, 1,
 		uint64(pb.ModuleSignature_MODULE_SIGNATURE_NONE)|uint64(pb.ModulePathClass_MODULE_PATH_CLASS_GAME_DIR)<<8|
 			uint64(pb.ObservedFlags_OBSERVED_FLAGS_AT_START|pb.ObservedFlags_OBSERVED_FLAGS_SHADOWS_SYSTEM)<<16, "OPENGL32.dll")
 	p.Heartbeat(session(st, "s1", "t1", "p1"), hb(renderer))
 	p.Heartbeat(session(st, "s2", "t1", "p2"), patch("hw.dll>x"))
 	flush(p)
-	if n.of("s1") != nil || len(b.rules) != 1 || b.rules[0] != "renderer_replaced" {
-		t.Fatalf("on the way in: notices %v, bans %v", n.of("s1"), b.rules)
+	if n.of("s1") != nil || !slices.Contains(b.considered, "s1") {
+		t.Fatalf("on the way in: notices %v, put before the policy %v", n.of("s1"), b.considered)
 	}
 	if len(n.of("s2")) != 1 || len(k.got) != 1 || k.reason("s2") == "" {
 		t.Fatalf("evidence that does not ban: notices %v, kicks %v", n.of("s2"), k.got)

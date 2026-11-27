@@ -31,7 +31,7 @@
 {{end}}
 <section class="card economy" id="flags">
   <div class="card-head"><h2>Flags</h2><span class="muted">{{len $d.Flags}} latest, all players</span></div>
-  <p class="note">Certain: a reported balance above the ledger, or money reported with no source or a source your game does not have. These ban automatically. For review: earnings over your limits, and a balance below the ledger. These never ban.</p>
+  <p class="note">Certain: a reported balance above the ledger, or money reported with no source or a source your game does not have. These are strong evidence and go before the ban policy on the <a href="/bans">Bans</a> page, which is off unless the gateway was started with one. For review: earnings over your limits, and a balance below the ledger. These never ban.</p>
   {{if $d.Flags}}
   <table>
     <thead><tr><th>When</th><th>Player</th><th>Tier</th><th>Rule</th><th>What</th><th>Ban</th></tr></thead>
@@ -43,7 +43,7 @@
       <td>{{if .Certain}}<span class="mark eco-certain">Certain</span>{{else}}<span class="mark eco-review">Review</span>{{end}}</td>
       <td class="mono">{{.Rule}}</td>
       <td class="reason">{{.Summary}}</td>
-      <td>{{if .BanRef}}<a class="mono" href="/bans">{{.BanRef}}</a>{{else if .Certain}}<span class="muted">automatic bans off</span>{{else}}<span class="muted">–</span>{{end}}</td>
+      <td>{{if .BanRef}}<a class="mono" href="/bans">{{.BanRef}}</a>{{else if .Certain}}<span class="muted">no ban</span>{{else}}<span class="muted">–</span>{{end}}</td>
     </tr>
     {{end}}
     </tbody>

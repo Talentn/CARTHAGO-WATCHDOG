@@ -123,7 +123,7 @@ func TestDriverListRaisesReviewSignalsOnly(t *testing.T) {
 		if e.Integrity || e.Severity >= int(analyzer.SeverityHigh) || e.SessionID != "s1" || e.PlayerHash != "p1" || e.TenantID != "demo" {
 			t.Errorf("%s: %+v", e.Rule, e)
 		}
-		if analyzer.TierOf(e.Rule) != analyzer.TierSuspicious || (analyzer.Evidence{Rule: e.Rule, Severity: analyzer.SeverityCritical, Integrity: true, Notice: pb.EnforcementCategory_ENFORCEMENT_CATEGORY_GAME_INTEGRITY}).Certain() {
+		if analyzer.TierOf(e.Rule) >= analyzer.TierStrong || analyzer.InfoOf(e.Rule).Class.Enforceable() || (analyzer.Evidence{Rule: e.Rule, Severity: analyzer.SeverityCritical, Integrity: true, Notice: pb.EnforcementCategory_ENFORCEMENT_CATEGORY_GAME_INTEGRITY}).Strong() {
 			t.Errorf("%s can ban", e.Rule)
 		}
 	}

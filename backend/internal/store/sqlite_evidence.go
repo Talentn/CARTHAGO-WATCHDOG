@@ -18,19 +18,26 @@ func (s *SQLite) AddEvidence(ctx context.Context, evs []Evidence) error {
 		return err
 	}
 	defer tx.Rollback()
-	st, err := tx.PrepareContext(ctx, `INSERT INTO evidence (tenant_id, player_hash, session_id, match_id, source, rule, severity, score, integrity, summary, raw, observed_ms, bot)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	st, err := tx.PrepareContext(ctx, `INSERT INTO evidence (tenant_id, player_hash, session_id, match_id, source, rule, severity, score, integrity, summary, raw, observed_ms, bot,
+			tier, class, mechanism, observer, trust_level, fingerprint, dedup, occurrences, last_ms, expires_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+		ON CONFLICT (tenant_id, session_id, dedup) WHERE dedup <> '' DO UPDATE SET occurrences = occurrences + 1, last_ms = MAX(last_ms, excluded.last_ms)
+		RETURNING id, occurrences, last_ms, expires_ms`)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 	for i := range evs {
 		e := &evs[i]
-		res, err := st.ExecContext(ctx, e.TenantID, e.PlayerHash, e.SessionID, e.MatchID, e.Source, e.Rule, e.Severity, e.Score, e.Integrity, e.Summary, e.Raw, ms(e.ObservedAt), e.Bot)
-		if err != nil {
+		if e.ExpiresAt.IsZero() {
+			e.ExpiresAt = e.ObservedAt.Add(DefaultEvidenceLifetime)
+		}
+		var last, expires int64
+		if err := st.QueryRowContext(ctx, e.TenantID, e.PlayerHash, e.SessionID, e.MatchID, e.Source, e.Rule, e.Severity, e.Score, e.Integrity, e.Summary, e.Raw, ms(e.ObservedAt), e.Bot,
+			e.Tier, e.Class, e.Mechanism, e.Observer, e.TrustLevel, e.Fingerprint, e.Dedup, ms(e.ObservedAt), ms(e.ExpiresAt)).Scan(&e.ID, &e.Occurrences, &last, &expires); err != nil {
 			return err
 		}
-		e.ID, _ = res.LastInsertId()
+		e.LastSeen, e.ExpiresAt = fromMS(last), fromMS(expires)
 	}
 	return tx.Commit()
 }
@@ -66,7 +73,7 @@ func (s *SQLite) AdvanceMatch(ctx context.Context, tenant, matchID string, seq u
 	return n == 1, err
 }
 
-func (s *SQLite) Overview(ctx context.Context, tenant string, since, online time.Time) (Overview, error) {
+func (s *SQLite) Overview(ctx context.Context, tenant string, since, online, now time.Time) (Overview, error) {
 	var o Overview
 	row := s.db.QueryRowContext(ctx, `SELECT
 			(SELECT COUNT(*) FROM sessions WHERE tenant_id = ?1 AND state = 'active' AND last_heartbeat_ms >= ?3),
@@ -95,8 +102,7 @@ func (s *SQLite) Overview(ctx context.Context, tenant string, since, online time
 	if err := rows.Err(); err != nil {
 		return o, err
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT player_hash FROM evidence WHERE tenant_id = ? AND severity > 0 AND NOT bot
-		GROUP BY player_hash HAVING SUM(score * `+riskCase+`) >= ?)`, tenant, FlaggedRisk).Scan(&o.FlaggedPlayers)
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (`+riskRows+`) WHERE risk >= ?3`, tenant, ms(now), FlaggedRisk).Scan(&o.FlaggedPlayers)
 	return o, err
 }
 
@@ -110,6 +116,15 @@ var riskCase = func() string {
 	b.WriteString(" ELSE 0 END")
 	return b.String()
 }()
+
+// riskRows is each player's risk for tenant ?1 at time ?2 (see RiskWeight): what was
+// observed counts once, at its highest, and expired rows, bots, advice and the scanner's
+// health count for nothing.
+var riskRows = `SELECT player_hash, SUM(w) AS risk FROM (
+		SELECT player_hash, MAX(score * ` + riskCase + `) AS w FROM evidence
+		WHERE tenant_id = ?1 AND severity > 0 AND NOT bot AND class NOT IN ('` + ClassAdvisory + `', '` + ClassHealth + `') AND (expires_ms = 0 OR expires_ms > ?2)
+		GROUP BY player_hash, CASE WHEN fingerprint = '' THEN 'row ' || id ELSE fingerprint END)
+	GROUP BY player_hash`
 
 const sessionCols = `s.session_id, s.tenant_id, s.player_hash, s.device_id, s.trust_level, s.attest_flags, s.state, s.kick_reason, s.created_ms, s.expires_ms, s.last_heartbeat_ms, s.heartbeats`
 
@@ -165,13 +180,21 @@ func (s *SQLite) GetTelemetry(ctx context.Context, tenant, sessionID string) (*T
 	return &t, nil
 }
 
-const evidenceCols = `id, tenant_id, player_hash, session_id, match_id, source, rule, severity, score, integrity, summary, raw, observed_ms, bot`
+const evidenceCols = `id, tenant_id, player_hash, session_id, match_id, source, rule, severity, score, integrity, summary, raw, observed_ms, bot,
+	tier, class, mechanism, observer, trust_level, fingerprint, dedup, occurrences, last_ms, expires_ms`
 
 func scanEvidence(sc interface{ Scan(...any) error }) (Evidence, error) {
 	var e Evidence
-	var at int64
-	err := sc.Scan(&e.ID, &e.TenantID, &e.PlayerHash, &e.SessionID, &e.MatchID, &e.Source, &e.Rule, &e.Severity, &e.Score, &e.Integrity, &e.Summary, &e.Raw, &at, &e.Bot)
+	var at, last, expires int64
+	err := sc.Scan(&e.ID, &e.TenantID, &e.PlayerHash, &e.SessionID, &e.MatchID, &e.Source, &e.Rule, &e.Severity, &e.Score, &e.Integrity, &e.Summary, &e.Raw, &at, &e.Bot,
+		&e.Tier, &e.Class, &e.Mechanism, &e.Observer, &e.TrustLevel, &e.Fingerprint, &e.Dedup, &e.Occurrences, &last, &expires)
 	e.ObservedAt = fromMS(at)
+	if last != 0 {
+		e.LastSeen = fromMS(last)
+	}
+	if expires != 0 {
+		e.ExpiresAt = fromMS(expires)
+	}
 	return e, err
 }
 
@@ -189,6 +212,14 @@ func (s *SQLite) ListEvidence(ctx context.Context, tenant string, f EvidenceFilt
 	if f.MatchID != "" {
 		q += ` AND match_id = ?`
 		args = append(args, f.MatchID)
+	}
+	if f.MinTier > 0 {
+		q += ` AND tier >= ?`
+		args = append(args, f.MinTier)
+	}
+	if !f.ActiveAt.IsZero() {
+		q += ` AND (expires_ms = 0 OR expires_ms > ?)`
+		args = append(args, ms(f.ActiveAt))
 	}
 	q += ` ORDER BY observed_ms DESC, id DESC LIMIT ?`
 	args = append(args, limitOr(f.Limit, 100))
@@ -226,16 +257,17 @@ func (s *SQLite) ListPlayers(ctx context.Context, tenant string, f PlayerFilter)
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		WITH s AS (SELECT player_hash, COUNT(*) AS n, MAX(created_ms) AS last FROM sessions WHERE tenant_id = ?1 GROUP BY player_hash),
-		     e AS (SELECT player_hash, COUNT(*) AS n, MAX(severity) AS maxsev, SUM(integrity) AS integ, SUM(CASE WHEN bot THEN 0 ELSE score * `+riskCase+` END) AS risk, MAX(observed_ms) AS last, MIN(bot) AS bot
+		     e AS (SELECT player_hash, COUNT(*) AS n, MAX(severity) AS maxsev, SUM(integrity) AS integ, MAX(observed_ms) AS last, MIN(bot) AS bot
 		           FROM evidence WHERE tenant_id = ?1 AND severity > 0 GROUP BY player_hash),
+		     r AS (`+riskRows+`),
 		     p AS (SELECT player_hash FROM s UNION SELECT player_hash FROM e)
 		SELECT p.player_hash, COALESCE(s.n, 0), MAX(COALESCE(s.last, 0), COALESCE(e.last, 0)), COALESCE(e.n, 0), COALESCE(e.maxsev, -1),
-		       COALESCE(e.integ, 0), COALESCE(e.risk, 0), COALESCE(e.bot, 0) AND s.n IS NULL,
+		       COALESCE(e.integ, 0), COALESCE(r.risk, 0), COALESCE(e.bot, 0) AND s.n IS NULL,
 		       (SELECT trust_level FROM sessions x WHERE x.tenant_id = ?1 AND x.player_hash = p.player_hash ORDER BY x.created_ms DESC LIMIT 1),
 		       (SELECT rule FROM evidence y WHERE y.tenant_id = ?1 AND y.player_hash = p.player_hash AND y.severity > 0 ORDER BY y.severity DESC, y.score DESC LIMIT 1)
-		FROM p LEFT JOIN s ON s.player_hash = p.player_hash LEFT JOIN e ON e.player_hash = p.player_hash
-		WHERE COALESCE(e.risk, 0) >= ?2
-		ORDER BY 7 DESC, 3 DESC LIMIT ?3`, tenant, minRisk, limitOr(f.Limit, 100))
+		FROM p LEFT JOIN s ON s.player_hash = p.player_hash LEFT JOIN e ON e.player_hash = p.player_hash LEFT JOIN r ON r.player_hash = p.player_hash
+		WHERE COALESCE(r.risk, 0) >= ?3
+		ORDER BY 7 DESC, 3 DESC LIMIT ?4`, tenant, ms(f.now()), minRisk, limitOr(f.Limit, 100))
 	if err != nil {
 		return nil, err
 	}

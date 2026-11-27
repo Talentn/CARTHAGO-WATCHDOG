@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -45,15 +46,113 @@ type Ban struct {
 	// ShadowOf is empty for the player who was caught. For another account that connected
 	// from that player's device key it is the reference of that player's ban.
 	ShadowOf string
+	// ExpiresAt is when the ban ends by itself; zero for a ban without an end. Every ban
+	// the gateway makes by itself has one (AddBan refuses it otherwise): only a person
+	// bans without an end.
+	ExpiresAt time.Time
+	// Tier is the tier the player's evidence had reached when the ban was made
+	// (analyzer.Tier), and Decision the record of that decision as JSON: the policy in
+	// force and the evidence that was counted, as it stood.
+	Tier     int
+	Decision string
+	// ConfirmedBy is the reviewer who confirmed an automatic ban, empty until one does.
+	ConfirmedBy string
+	ConfirmedAt time.Time
+	// OverrideReason is what an admin wrote to ban without an end on evidence that does
+	// not carry it.
+	OverrideReason string
 }
 
 func (b *Ban) Lifted() bool { return !b.LiftedAt.IsZero() }
 
+// Temporary: the ban has an end.
+func (b *Ban) Temporary() bool { return !b.ExpiresAt.IsZero() }
+
+// Expired: the ban had an end and it has passed. An expired ban refuses nobody and is
+// kept as history; it was not reversed, so what followed from it stays.
+func (b *Ban) Expired(now time.Time) bool { return b.Temporary() && !b.ExpiresAt.After(now) }
+
 // Pending: the ban stands but does not refuse anybody yet.
-func (b *Ban) Pending(now time.Time) bool { return !b.Lifted() && b.EffectiveAt.After(now) }
+func (b *Ban) Pending(now time.Time) bool {
+	return !b.Lifted() && !b.Expired(now) && b.EffectiveAt.After(now)
+}
 
 // Active: the ban refuses handshakes now.
-func (b *Ban) Active(now time.Time) bool { return !b.Lifted() && !b.EffectiveAt.After(now) }
+func (b *Ban) Active(now time.Time) bool {
+	return !b.Lifted() && !b.Expired(now) && !b.EffectiveAt.After(now)
+}
+
+// Automatic: the gateway made the ban by itself.
+func (b *Ban) Automatic() bool { return b.BannedBy == BanAutomatic }
+
+// ErrAutomaticWithoutEnd is what AddBan answers for a ban the gateway made by itself that
+// has no end, or one further away than MaxAutomaticBan that no reviewer has confirmed. It
+// is the last line of the rule that only a person bans without an end.
+var ErrAutomaticWithoutEnd = errors.New("store: an automatic ban must have an end, at most 30 days after it takes effect")
+
+// ErrNoReviewer is what ReviewBan answers when nobody, or the gateway itself, reviews.
+var ErrNoReviewer = errors.New("store: a ban is reviewed by a person")
+
+// endAllowed reports whether the ban may be stored with the end it has.
+func (b *Ban) endAllowed() bool {
+	if !b.Automatic() {
+		return true
+	}
+	return b.Temporary() && (b.ConfirmedBy != "" || b.ExpiresAt.Sub(b.EffectiveAt) <= MaxAutomaticBan)
+}
+
+// MaxAutomaticBan bounds how long a ban the gateway makes by itself lasts, counted from
+// the moment it takes effect.
+const MaxAutomaticBan = 30 * 24 * time.Hour
+
+// Proposal states.
+const (
+	ProposalOpen     = "open"
+	ProposalApproved = "approved"
+	ProposalRejected = "rejected"
+)
+
+// BanProposal is a ban the gateway proposes under the review policy. It refuses nobody.
+type BanProposal struct {
+	ID         int64
+	TenantID   string
+	PlayerHash string
+	DeviceID   string
+	SessionID  string
+	Rule       string
+	Reason     string
+	Tier       int
+	Decision   string
+	CreatedAt  time.Time
+	State      string
+	DecidedBy  string
+	DecidedAt  time.Time
+	Note       string
+	// BanRef is the reference of the ban an approval made.
+	BanRef string
+}
+
+// Appeal states.
+const (
+	AppealOpen       = "open"
+	AppealUpheld     = "upheld"
+	AppealOverturned = "overturned"
+)
+
+// BanAppeal is what a banned player has to say about a ban, passed on by the studio.
+type BanAppeal struct {
+	ID         int64
+	TenantID   string
+	BanID      int64
+	BanRef     string
+	PlayerHash string
+	Statement  string
+	CreatedAt  time.Time
+	State      string
+	DecidedBy  string
+	DecidedAt  time.Time
+	Note       string
+}
 
 // InPool: the player of this ban is in the shadow pool now.
 func (b *Ban) InPool(now time.Time) bool { return b.Shadow && b.LandedAt.IsZero() && b.Pending(now) }
@@ -67,10 +166,36 @@ type BanStore interface {
 	LiftBan(ctx context.Context, tenant string, id int64, by, note string, at time.Time) (*Ban, error)
 	// ListBans returns the tenant's bans, newest first.
 	ListBans(ctx context.Context, tenant string, limit int) ([]Ban, error)
-	// StandingBan returns a ban that is not lifted and names the account or the device key,
-	// the one that takes effect first; pending ones are included. ErrNotFound when there is
-	// none. An empty deviceID matches no ban by device.
-	StandingBan(ctx context.Context, tenant, playerHash, deviceID string) (*Ban, error)
+	// StandingBan returns a ban that is not lifted, has not ended at now, and names the
+	// account or the device key: the one that takes effect first; pending ones are
+	// included. ErrNotFound when there is none. An empty deviceID matches no ban by device.
+	StandingBan(ctx context.Context, tenant, playerHash, deviceID string, now time.Time) (*Ban, error)
+	// GetBan returns one ban of the tenant by id, GetBanByRef by its reference.
+	GetBan(ctx context.Context, tenant string, id int64) (*Ban, error)
+	GetBanByRef(ctx context.Context, tenant, ref string) (*Ban, error)
+	// ReviewBan records a reviewer's confirmation of a standing ban. With expires set the
+	// ban's end changes too (the zero time: no end), and override is kept as the reason
+	// an admin gave for that. ErrNotFound when the tenant has no such ban that stands.
+	ReviewBan(ctx context.Context, tenant string, id int64, by string, at time.Time, expires *time.Time, override string) (*Ban, error)
+
+	// AddBanProposal stores a proposal and sets p.ID. created is false, and p is the one
+	// that is open, when the player already has an open proposal.
+	AddBanProposal(ctx context.Context, p *BanProposal) (created bool, err error)
+	// ListBanProposals returns the tenant's proposals, newest first; an empty state lists
+	// every state.
+	ListBanProposals(ctx context.Context, tenant, state string, limit int) ([]BanProposal, error)
+	// DecideBanProposal closes an open proposal. ErrNotFound when the tenant has no such
+	// open proposal, so one caller decides it.
+	DecideBanProposal(ctx context.Context, tenant string, id int64, state, by, note, banRef string, at time.Time) (*BanProposal, error)
+
+	// AddBanAppeal stores an appeal and sets a.ID. created is false, and a is the one
+	// that is open, when the ban already has an open appeal.
+	AddBanAppeal(ctx context.Context, a *BanAppeal) (created bool, err error)
+	// ListBanAppeals returns the tenant's appeals, newest first; an empty state lists
+	// every state, and a ban id other than 0 only that ban's.
+	ListBanAppeals(ctx context.Context, tenant, state string, banID int64, limit int) ([]BanAppeal, error)
+	// DecideBanAppeal closes an open appeal; ErrNotFound when there is no such open one.
+	DecideBanAppeal(ctx context.Context, tenant string, id int64, state, by, note string, at time.Time) (*BanAppeal, error)
 	// BanDelay is how long the tenant's automatic bans wait before they take effect.
 	BanDelay(ctx context.Context, tenant string) (time.Duration, error)
 	SetBanDelay(ctx context.Context, tenant string, d time.Duration) error

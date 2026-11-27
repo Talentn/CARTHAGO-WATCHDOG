@@ -246,7 +246,7 @@ func (s *sim) matched(r *round, name, kind string) bool {
 }
 
 // rendererReport is what a client reports when the game loaded an unsigned OPENGL32.dll
-// from its own folder in place of the system's: certain evidence, with the file's hash.
+// from its own folder in place of the system's: strong evidence, with the file's hash.
 // The simulation sends the report; no such file exists.
 func rendererReport(file string) *pb.Finding {
 	sum := sha256.Sum256([]byte("carthago-shadow-sim: " + file))
@@ -377,7 +377,7 @@ func (s *sim) caught() (string, error) {
 	if err := s.signInAll(cheats...); err != nil {
 		return "", err
 	}
-	s.say("%s sign in; their clients report an unsigned OPENGL32.dll in the game folder (certain evidence)", strings.Join(cheats, ", "))
+	s.say("%s sign in; their clients report an unsigned OPENGL32.dll in the game folder (strong evidence)", strings.Join(cheats, ", "))
 	s.say("without the pool each would get a notice and the ban at once; the period is on, so:")
 	if err := s.catch("opengl32-a", cheats...); err != nil {
 		return "", err
@@ -414,7 +414,22 @@ func (s *sim) caught() (string, error) {
 		return "", fmt.Errorf("GET /v1/shadow/pool lists %d players, want %d", len(pool), len(cheats))
 	}
 	s.say("GET /v1/shadow/pool lists %d players; the first ban takes effect in %s", len(pool), time.Until(pool[cheats[0]]).Round(time.Second))
-	var labels map[string]int
+	// One observation that nobody has looked at is not something to learn from: the
+	// pool's sessions are labelled once a reviewer has confirmed the entry.
+	labels, err := s.shadowLabels()
+	if err != nil || len(labels) != 0 {
+		return "", fmt.Errorf("sessions labelled before a reviewer looked: %v %v, want none", labels, err)
+	}
+	for _, n := range cheats {
+		entry, err := s.local.bans.Pooled(s.ctx, demoTenant, n)
+		if err != nil || entry == nil {
+			return "", fmt.Errorf("the pool entry of %s: %v", n, err)
+		}
+		if _, err := s.local.bans.Confirm(s.ctx, demoTenant, entry.ID, bans.Request{By: "simulation"}); err != nil {
+			return "", err
+		}
+	}
+	s.say("nothing is labelled on one unreviewed observation; a reviewer confirms the %d entries (Confirm ban on the Bans page)", len(cheats))
 	if !s.wait(3*time.Second, func() bool {
 		labels, err = s.shadowLabels()
 		return err == nil && len(labels) == len(cheats)

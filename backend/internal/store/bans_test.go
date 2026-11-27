@@ -17,7 +17,7 @@ func TestBans(t *testing.T) {
 	for name, st := range map[string]BanStore{"sqlite": sq, "memory": NewMemory()} {
 		ctx := context.Background()
 		t0 := time.UnixMilli(1_700_000_000_000).UTC()
-		if _, err := st.StandingBan(ctx, "t1", "p1", "d1"); !errors.Is(err, ErrNotFound) {
+		if _, err := st.StandingBan(ctx, "t1", "p1", "d1", t0); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%s: no ban yet: %v", name, err)
 		}
 		b := &Ban{TenantID: "t1", Ref: "B-1", PlayerHash: "p1", DeviceID: "d1", DeviceTPM: true, Reason: "wallhack", Rule: "renderer_replaced",
@@ -30,7 +30,7 @@ func TestBans(t *testing.T) {
 			tenant, player, device string
 			found                  bool
 		}{{"t1", "p1", "other", true}, {"t1", "p2", "d1", true}, {"t1", "p1", "", true}, {"t1", "p2", "d2", false}, {"t1", "p2", "", false}, {"t2", "p1", "d1", false}} {
-			got, err := st.StandingBan(ctx, c.tenant, c.player, c.device)
+			got, err := st.StandingBan(ctx, c.tenant, c.player, c.device, t0)
 			if c.found != (err == nil) || (!c.found && !errors.Is(err, ErrNotFound)) {
 				t.Errorf("%s: %+v: %v", name, c, err)
 			}
@@ -39,14 +39,14 @@ func TestBans(t *testing.T) {
 			}
 		}
 		// A pending ban stands but is not active; the one that takes effect first is returned.
-		later := &Ban{TenantID: "t1", Ref: "B-2", PlayerHash: "p3", DeviceID: "d1", BannedBy: BanAutomatic, BannedAt: t0, EffectiveAt: t0.Add(time.Hour)}
+		later := &Ban{TenantID: "t1", Ref: "B-2", PlayerHash: "p3", DeviceID: "d1", BannedBy: BanAutomatic, BannedAt: t0, EffectiveAt: t0.Add(time.Hour), ExpiresAt: t0.Add(72 * time.Hour)}
 		if err := st.AddBan(ctx, later); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := st.StandingBan(ctx, "t1", "p3", "d3"); err != nil || !got.Pending(t0) || got.Active(t0) || !got.Active(t0.Add(time.Hour)) {
+		if got, err := st.StandingBan(ctx, "t1", "p3", "d3", t0); err != nil || !got.Pending(t0) || got.Active(t0) || !got.Active(t0.Add(time.Hour)) {
 			t.Errorf("%s: pending: %+v %v", name, got, err)
 		}
-		if got, err := st.StandingBan(ctx, "t1", "p3", "d1"); err != nil || got.ID != b.ID {
+		if got, err := st.StandingBan(ctx, "t1", "p3", "d1", t0); err != nil || got.ID != b.ID {
 			t.Errorf("%s: the earlier ban comes first: %+v %v", name, got, err)
 		}
 		if _, err := st.LiftBan(ctx, "t2", b.ID, "eve", "", t0); !errors.Is(err, ErrNotFound) {
@@ -59,7 +59,7 @@ func TestBans(t *testing.T) {
 		if _, err := st.LiftBan(ctx, "t1", b.ID, "grace", "", t0); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: lifted twice: %v", name, err)
 		}
-		if _, err := st.StandingBan(ctx, "t1", "p1", "other"); !errors.Is(err, ErrNotFound) {
+		if _, err := st.StandingBan(ctx, "t1", "p1", "other", t0); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: a lifted ban still stands: %v", name, err)
 		}
 		list, err := st.ListBans(ctx, "t1", 0)
@@ -116,24 +116,24 @@ func TestShadowBans(t *testing.T) {
 			t.Errorf("%s: period not bounded: %v", name, d)
 		}
 
-		caught := &Ban{TenantID: "t1", Ref: "S-1", PlayerHash: "p1", DeviceID: "d1", Rule: "renderer_replaced", BannedBy: BanAutomatic, BannedAt: t0, EffectiveAt: end, Shadow: true}
-		alt := &Ban{TenantID: "t1", Ref: "S-2", PlayerHash: "p2", BannedBy: BanAutomatic, BannedAt: t0.Add(time.Hour), EffectiveAt: end, Shadow: true, ShadowOf: "S-1"}
+		caught := &Ban{TenantID: "t1", Ref: "S-1", PlayerHash: "p1", DeviceID: "d1", Rule: "renderer_replaced", BannedBy: BanAutomatic, BannedAt: t0, EffectiveAt: end, ExpiresAt: end.Add(72 * time.Hour), Shadow: true}
+		alt := &Ban{TenantID: "t1", Ref: "S-2", PlayerHash: "p2", BannedBy: BanAutomatic, BannedAt: t0.Add(time.Hour), EffectiveAt: end, ExpiresAt: end.Add(72 * time.Hour), Shadow: true, ShadowOf: "S-1"}
 		plain := &Ban{TenantID: "t1", Ref: "B-1", PlayerHash: "p3", BannedBy: "ada", BannedAt: t0, EffectiveAt: t0}
-		other := &Ban{TenantID: "t2", Ref: "S-3", PlayerHash: "p1", BannedBy: BanAutomatic, BannedAt: t0, EffectiveAt: t0.Add(time.Hour), Shadow: true}
+		other := &Ban{TenantID: "t2", Ref: "S-3", PlayerHash: "p1", BannedBy: BanAutomatic, BannedAt: t0, EffectiveAt: t0.Add(time.Hour), ExpiresAt: t0.Add(72 * time.Hour), Shadow: true}
 		for _, b := range []*Ban{caught, alt, plain, other} {
 			if err := st.AddBan(ctx, b); err != nil {
 				t.Fatal(err)
 			}
 		}
-		got, err := st.StandingBan(ctx, "t1", "p1", "")
+		got, err := st.StandingBan(ctx, "t1", "p1", "", t0)
 		if err != nil || !got.Shadow || !got.InPool(t0) || got.InPool(end) || got.ShadowOf != "" || !got.LandedAt.IsZero() {
 			t.Fatalf("%s: the caught player: %+v %v", name, got, err)
 		}
 		// The device key alone finds the caught player's ban, not the alternate's.
-		if got, err := st.StandingBan(ctx, "t1", "", "d1"); err != nil || got.Ref != "S-1" {
+		if got, err := st.StandingBan(ctx, "t1", "", "d1", t0); err != nil || got.Ref != "S-1" {
 			t.Errorf("%s: by device key: %+v %v", name, got, err)
 		}
-		if got, err := st.StandingBan(ctx, "t1", "p2", ""); err != nil || got.ShadowOf != "S-1" || !got.InPool(t0) {
+		if got, err := st.StandingBan(ctx, "t1", "p2", "", t0); err != nil || got.ShadowOf != "S-1" || !got.InPool(t0) {
 			t.Errorf("%s: the alternate account: %+v %v", name, got, err)
 		}
 		if plain.InPool(t0) {

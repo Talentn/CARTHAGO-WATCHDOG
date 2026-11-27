@@ -135,6 +135,11 @@ func (s *story) importHistory() (sessions, players int, err error) {
 		for j, e := range r.Evidence {
 			e.ID, e.TenantID, e.PlayerHash = 0, localgw.Tenant, name
 			e.ObservedAt = at.Add(e.ObservedAt.Sub(simStart))
+			// The row keeps the provenance the pipeline gave it; its clock moves with it.
+			e.LastSeen, e.Occurrences = time.Time{}, 0
+			if !e.ExpiresAt.IsZero() {
+				e.ExpiresAt = at.Add(e.ExpiresAt.Sub(simStart))
+			}
 			evidence[j] = e
 		}
 		if len(evidence) > 0 {

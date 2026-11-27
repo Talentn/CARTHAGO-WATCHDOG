@@ -210,7 +210,7 @@ func TestEvidencePerSessionIsCapped(t *testing.T) {
 	}
 	flush(p)
 	evs, _ := st.ListEvidence(context.Background(), "t1", store.EvidenceFilter{SessionID: "s1", Limit: 1000})
-	total, _ := st.Overview(context.Background(), "t1", time.Time{}, time.Time{})
+	total, _ := st.Overview(context.Background(), "t1", time.Time{}, time.Time{}, time.Now())
 	floods := 0
 	for _, e := range evs {
 		if e.Rule == "evidence_flood" {

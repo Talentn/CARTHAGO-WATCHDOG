@@ -314,6 +314,7 @@ details p { margin: 0; max-width: 88ch; }
 .sigbar .up { fill: var(--accent); }
 .sigbar .down { fill: var(--claimed); }
 .saved { margin: 0 0 12px; color: var(--text-2); font-size: 13px; }
+p.warn { margin: 0 0 12px; color: var(--accent); font-size: 13px; }
 .lbl-confirmed_cheat::before { background: var(--act); }
 .lbl-cleared::before { background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .lbl-unsure::before { background: var(--accent); }

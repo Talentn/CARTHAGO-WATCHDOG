@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -28,11 +29,55 @@ func (m *Memory) AddEvidence(_ context.Context, evs []Evidence) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	x := m.ev()
+next:
 	for i := range evs {
-		evs[i].ID = int64(len(x.evidence) + 1)
-		x.evidence = append(x.evidence, evs[i])
+		e := &evs[i]
+		if e.ExpiresAt.IsZero() {
+			e.ExpiresAt = e.ObservedAt.Add(DefaultEvidenceLifetime)
+		}
+		if e.Dedup != "" {
+			for j := range x.evidence {
+				have := &x.evidence[j]
+				if have.TenantID == e.TenantID && have.SessionID == e.SessionID && have.Dedup == e.Dedup {
+					have.Occurrences++
+					if e.ObservedAt.After(have.LastSeen) {
+						have.LastSeen = e.ObservedAt
+					}
+					e.ID, e.Occurrences, e.LastSeen, e.ExpiresAt = have.ID, have.Occurrences, have.LastSeen, have.ExpiresAt
+					continue next
+				}
+			}
+		}
+		e.ID, e.Occurrences, e.LastSeen = int64(len(x.evidence)+1), 1, e.ObservedAt
+		x.evidence = append(x.evidence, *e)
 	}
 	return nil
+}
+
+// memRisk adds up risk as RiskWeight describes: per player, each fingerprint once at its
+// highest.
+type memRisk map[string]map[string]float64
+
+func (r memRisk) add(e *Evidence, now time.Time) {
+	if e.Severity <= 0 || e.Bot || e.Expired(now) || !e.CountsTowardRisk() {
+		return
+	}
+	key := e.Fingerprint
+	if key == "" {
+		key = "row " + strconv.FormatInt(e.ID, 10)
+	}
+	if r[e.PlayerHash] == nil {
+		r[e.PlayerHash] = map[string]float64{}
+	}
+	r[e.PlayerHash][key] = max(r[e.PlayerHash][key], riskOf(e.Severity, e.Score))
+}
+
+func (r memRisk) of(player string) float64 {
+	sum := 0.0
+	for _, w := range r[player] {
+		sum += w
+	}
+	return sum
 }
 
 func (m *Memory) PutTelemetry(_ context.Context, t *Telemetry) error {
@@ -54,7 +99,7 @@ func (m *Memory) AdvanceMatch(_ context.Context, tenant, matchID string, seq uin
 	return true, nil
 }
 
-func (m *Memory) Overview(_ context.Context, tenant string, since, online time.Time) (Overview, error) {
+func (m *Memory) Overview(_ context.Context, tenant string, since, online, now time.Time) (Overview, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var o Overview
@@ -75,18 +120,19 @@ func (m *Memory) Overview(_ context.Context, tenant string, since, online time.T
 		}
 	}
 	o.Players = len(players)
-	risk := map[string]float64{}
-	for _, e := range m.ev().evidence {
+	risk := memRisk{}
+	for i := range m.ev().evidence {
+		e := &m.ev().evidence[i]
 		if e.TenantID != tenant || e.Severity <= 0 || e.Bot {
 			continue
 		}
 		if !e.ObservedAt.Before(since) {
 			o.Evidence++
 		}
-		risk[e.PlayerHash] += riskOf(e.Severity, e.Score)
+		risk.add(e, now)
 	}
-	for _, r := range risk {
-		if r >= FlaggedRisk {
+	for p := range risk {
+		if risk.of(p) >= FlaggedRisk {
 			o.FlaggedPlayers++
 		}
 	}
@@ -142,7 +188,7 @@ func (m *Memory) ListEvidence(_ context.Context, tenant string, f EvidenceFilter
 		e := evs[i]
 		if e.TenantID != tenant || e.Severity < f.MinSeverity ||
 			(f.PlayerHash != "" && e.PlayerHash != f.PlayerHash) || (f.SessionID != "" && e.SessionID != f.SessionID) ||
-			(f.MatchID != "" && e.MatchID != f.MatchID) {
+			(f.MatchID != "" && e.MatchID != f.MatchID) || e.Tier < f.MinTier || (!f.ActiveAt.IsZero() && e.Expired(f.ActiveAt)) {
 			continue
 		}
 		out = append(out, e)
@@ -191,10 +237,13 @@ func (m *Memory) ListPlayers(_ context.Context, tenant string, f PlayerFilter) (
 	}
 	topScore := map[string][2]float64{}
 	human := map[string]bool{}
-	for _, e := range m.ev().evidence {
+	risk, now := memRisk{}, f.now()
+	for i := range m.ev().evidence {
+		e := &m.ev().evidence[i]
 		if e.TenantID != tenant || e.Severity <= 0 {
 			continue
 		}
+		risk.add(e, now)
 		r := row(e.PlayerHash)
 		if !e.Bot {
 			human[e.PlayerHash] = true
@@ -203,9 +252,6 @@ func (m *Memory) ListPlayers(_ context.Context, tenant string, f PlayerFilter) (
 		r.MaxSeverity = max(r.MaxSeverity, e.Severity)
 		if e.Integrity {
 			r.Integrity++
-		}
-		if !e.Bot {
-			r.Risk += riskOf(e.Severity, e.Score)
 		}
 		if e.ObservedAt.After(r.LastSeen) {
 			r.LastSeen = e.ObservedAt
@@ -216,6 +262,7 @@ func (m *Memory) ListPlayers(_ context.Context, tenant string, f PlayerFilter) (
 	}
 	var out []PlayerRow
 	for _, r := range rows {
+		r.Risk = risk.of(r.PlayerHash)
 		r.Bot = r.EvidenceCount > 0 && r.Sessions == 0 && !human[r.PlayerHash]
 		if f.FlaggedOnly && r.Risk < FlaggedRisk {
 			continue

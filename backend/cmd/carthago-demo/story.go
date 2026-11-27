@@ -198,7 +198,7 @@ func (s *story) play() (passed, total int) {
 	}{
 		{"Honest players are left alone", s.honest},
 		{"A match is analysed on the server: a wallhack suspect goes to review, not to a ban", s.match},
-		{"A cheater is caught on certain evidence and banned", s.certain},
+		{"A cheater is caught on strong evidence and banned for a week", s.certain},
 		{"A known cheat file is matched by its hash", s.knownCheat},
 		{"An in-game money exploit is caught by the ledger", s.ledger},
 		{"A caught player is held in the shadow pool", s.shadow},
@@ -377,10 +377,15 @@ func (s *story) certain() error {
 	if b.Rule != "renderer_replaced" || b.BannedBy != store.BanAutomatic || s.players["zied"].Seen().Notices == 0 {
 		return fmt.Errorf("zied's ban is by %q on rule %q, want the automatic ban on renderer_replaced with a notice to the client", b.BannedBy, b.Rule)
 	}
+	if !b.Temporary() || b.ExpiresAt.Sub(b.EffectiveAt) > store.MaxAutomaticBan {
+		return fmt.Errorf("zied's automatic ban ends %v, want an end within %v", b.ExpiresAt, store.MaxAutomaticBan)
+	}
 	s.bannedRef = b.Ref
 	s.say("The clients of zied and yosra report that the game loaded an unsigned OPENGL32.dll in place of Windows' own:")
-	s.say("the way a wallhack is delivered. That is certain evidence, so no reviewer is needed.")
+	s.say("the way a wallhack is delivered. That is strong evidence. This demo runs with the ban policy switched on")
+	s.say("(-ban-policy=enforce -ban-min-tier=strong), so the gateway acts by itself; without it the finding waits for a reviewer.")
 	s.say("zied: the client is told (category \"visibility\"), the session is ended, the account and the PC are banned: %s.", b.Ref)
+	s.say("The ban ends by itself on %s unless a reviewer confirms, extends or lifts it: the gateway never bans without an end.", b.ExpiresAt.UTC().Format("2006-01-02"))
 	// The ban holds: the account is refused, and so is a new account on the same PC.
 	for _, try := range []struct{ name, pc string }{{"zied", "zied"}, {"zied2", "zied"}} {
 		if _, _, err := simclient.SignIn(s.ctx, s.gw.ClientURL(), localgw.Tenant, try.name, s.gw.Identity, s.pcs[try.pc]); !errors.Is(err, simclient.ErrBanned) {

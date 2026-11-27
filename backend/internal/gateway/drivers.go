@@ -13,6 +13,7 @@ import (
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/attest"
+	"carthago/backend/internal/provenance"
 	"carthago/backend/internal/store"
 )
 
@@ -160,8 +161,17 @@ func driverEvidence(d *store.DriverList) []store.Evidence {
 		return strings.Join(names, ", ")
 	}
 	ev := func(rule string, sev analyzer.Severity, score float64, summary, raw string) store.Evidence {
-		return store.Evidence{TenantID: d.TenantID, PlayerHash: d.PlayerHash, SessionID: d.SessionID, Source: store.SourceClient, Rule: rule,
+		e := store.Evidence{TenantID: d.TenantID, PlayerHash: d.PlayerHash, SessionID: d.SessionID, Source: store.SourceClient, Rule: rule,
 			Severity: int(sev), Score: score, Summary: summary, Raw: raw, ObservedAt: d.ReceivedAt}
+		// The gateway reads a list that Windows signed and the TPM quote covers; a list it
+		// could not verify is the client's word. The same drivers on the next start of the
+		// PC are the same observation.
+		observer := store.ObserverGateway
+		if d.Status != store.DriversVerified {
+			observer = store.ObserverClient
+		}
+		provenance.Stamp(&e, analyzer.TierSuspicious, observer, d.TrustLevel, raw, rule)
+		return e
 	}
 	var out []store.Evidence
 	if names, raw := named(store.DriverFlagVulnerable); len(names) > 0 {

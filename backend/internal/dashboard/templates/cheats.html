@@ -51,7 +51,7 @@
   {{else if not $d.CanAct}}<p class="note">Approving and dismissing need the reviewer role.</p>{{end}}
 </section>
 <section class="card" id="add">
-  <div class="card-head"><h2>Known cheat files</h2><span class="muted">certain evidence · bans automatically</span></div>
+  <div class="card-head"><h2>Known cheat files</h2><span class="muted">strong evidence · a ban follows the ban policy</span></div>
   <p class="note">A file the game loads whose SHA-256 is on this list is a known cheat, whatever the file is called, wherever it sits and whether it is signed or not. The match is made here on the server from the hash the player's client reports for every loaded file; the list is never sent to a client. An entry applies to files reported after it was added, so a player already in a game is caught at the next start.</p>
   {{if $d.Added}}<p class="saved">Added to the list</p>{{end}}
   {{if $d.Problem}}<p class="saved bad" role="alert">{{$d.Problem}}</p>{{end}}

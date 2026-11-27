@@ -11,13 +11,13 @@ import (
 // neither can a rule nobody put in the table.
 func TestNoStatisticalRuleIsCertain(t *testing.T) {
 	for _, r := range StatisticalRules {
-		if _, listed := ruleTier[r]; !listed {
+		if _, listed := ruleTable[r]; !listed {
 			t.Errorf("%s is not in the tier table", r)
 		}
-		if TierOf(r) != TierSuspicious {
+		if TierOf(r) >= TierStrong || InfoOf(r).Class.Enforceable() {
 			t.Errorf("%s is statistical and must not be in the certain tier", r)
 		}
-		if (Evidence{Rule: r, Integrity: true, Severity: SeverityCritical, Notice: integrity}).Certain() {
+		if (Evidence{Rule: r, Integrity: true, Severity: SeverityCritical, Notice: integrity}).Strong() {
 			t.Errorf("%s evidence would ban automatically", r)
 		}
 	}
@@ -26,8 +26,9 @@ func TestNoStatisticalRuleIsCertain(t *testing.T) {
 	}
 	certain := map[string]bool{"renderer_replaced": true, "foreign_module": true, "code_changed": true, "mapped_image": true, "external_writer": true, RuleKnownCheat: true,
 		"economy_balance_mismatch": true, "economy_no_source": true, "economy_unknown_source": true}
-	for r, tier := range ruleTier {
-		if (tier == TierCertain) != certain[r] {
+	for r, info := range ruleTable {
+		tier := info.Tier
+		if (tier == TierStrong) != certain[r] {
 			t.Errorf("%s is %s", r, tier)
 		}
 	}
@@ -35,7 +36,7 @@ func TestNoStatisticalRuleIsCertain(t *testing.T) {
 
 func TestKnownCheatIsCertain(t *testing.T) {
 	e := KnownCheat("Wall", "opengl32.dll", "ab12")
-	if !e.Certain() || e.Rule != "known_cheat" || !strings.Contains(e.Summary, `known cheat "Wall"`) || !strings.Contains(e.Summary, "opengl32.dll") {
+	if !e.Strong() || e.Rule != "known_cheat" || !strings.Contains(e.Summary, `known cheat "Wall"`) || !strings.Contains(e.Summary, "opengl32.dll") {
 		t.Fatalf("%+v", e)
 	}
 }
@@ -74,12 +75,12 @@ func TestCertainEvidence(t *testing.T) {
 		if tc.rule != "" && e.Rule != tc.rule {
 			t.Errorf("%s: rule %s, want %s", tc.name, e.Rule, tc.rule)
 		}
-		if e.Certain() != tc.certain {
-			t.Errorf("%s: certain=%v (%s: %s)", tc.name, e.Certain(), e.Rule, e.Summary)
+		if e.Strong() != tc.certain {
+			t.Errorf("%s: certain=%v (%s: %s)", tc.name, e.Strong(), e.Rule, e.Summary)
 		}
 	}
 	h, _ := HolderOf(&pb.Finding{Code: handle, A: 77, B: holder(0x1410, sigNone, clsOther+1, after), Detail: "esp.exe"})
-	if e := OverlayReader(h); e.Certain() || e.Notice == none {
-		t.Errorf("a reading overlay raises the alert and stays a review flag: certain=%v notice=%v", e.Certain(), e.Notice)
+	if e := OverlayReader(h); e.Strong() || e.Notice == none {
+		t.Errorf("a reading overlay raises the alert and stays a review flag: certain=%v notice=%v", e.Strong(), e.Notice)
 	}
 }

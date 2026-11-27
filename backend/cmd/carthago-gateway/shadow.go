@@ -17,14 +17,14 @@ const shadowUsage = `usage:
   carthago-gateway shadow period -tenant ID [-hours N | -days N | -off] [-data DIR]
   carthago-gateway shadow list -tenant ID [-data DIR]
 
-The shadow pool of a studio. With a period set, a player caught on certain evidence is not
+The shadow pool of a studio. With a period set, a player the gateway's ban policy bans is not
 banned at once: the player plays on, told nothing, and the ban takes effect when the
 period is over. Until then the studio's matchmaking is told who is in the pool
 (POST /v1/shadow/status and GET /v1/shadow/pool under the server key) and matches those
 players with each other.
 
 period shows the studio's period, or sets it: -hours or -days, at most 90 days; -off is
-the default, an automatic ban that takes effect at once. A change applies to players
+the default, a ban of the policy that takes effect at once. A change applies to players
 caught from then on. list shows who is in the pool. Both work on the gateway's database
 directly, running or not, and are on the dashboard's Shadow pool page, where a reviewer
 also bans a player now or releases one. "carthago-gateway bans lift -ref" releases too.
@@ -129,9 +129,9 @@ func shadowCommand(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if period == 0 {
-		fmt.Fprintf(stdout, "the shadow pool of %s is off: a player caught on certain evidence is banned at once\n", *tenant)
+		fmt.Fprintf(stdout, "the shadow pool of %s is off: a ban the gateway's ban policy makes takes effect at once\n", *tenant)
 	} else {
-		fmt.Fprintf(stdout, "a player of %s caught on certain evidence plays on in the shadow pool for %s, then the ban takes effect\n", *tenant, spellPeriod(period))
+		fmt.Fprintf(stdout, "a player of %s the gateway's ban policy bans plays on in the shadow pool for %s, then the ban takes effect\n", *tenant, spellPeriod(period))
 	}
 	return 0
 }

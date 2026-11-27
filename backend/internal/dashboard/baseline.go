@@ -173,7 +173,7 @@ func (s *Server) reviewQueue(ctx context.Context, tenant string, all bool, rows 
 			}
 		}
 		if missing > 0 {
-			everybody, err := s.st.ListPlayers(ctx, tenant, store.PlayerFilter{Limit: 1000})
+			everybody, err := s.st.ListPlayers(ctx, tenant, store.PlayerFilter{Limit: 1000, Now: s.now()})
 			if err != nil {
 				return nil, nil, err
 			}

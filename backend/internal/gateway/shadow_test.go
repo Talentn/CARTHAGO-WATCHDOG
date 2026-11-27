@@ -15,6 +15,7 @@ import (
 
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/bans"
+	"carthago/backend/internal/bans/banstest"
 	"carthago/backend/internal/learning"
 	"carthago/backend/internal/pipeline"
 	"carthago/backend/internal/protocol"
@@ -32,6 +33,9 @@ func newPoolEnv(t *testing.T, period time.Duration) *banEnv {
 	st := store.NewMemory()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := bans.New(st, log)
+	if err := svc.SetPolicy(banstest.EnforceOnStrong()); err != nil {
+		t.Fatal(err)
+	}
 	svc.AddHook(learning.NewLabeler(st, log))
 	var gw *Gateway
 	pl := pipeline.New(pipeline.Config{Notices: true}, st, st, kickFunc(func(id, reason string) { gw.Sessions().Kick(id, reason) }), log)
@@ -242,6 +246,20 @@ func TestShadowPoolIsInvisibleToTheClient(t *testing.T) {
 	}
 	if !rules["renderer_replaced"] || !rules["memory_tool"] {
 		t.Fatalf("the evidence of the caught session: %v", rules)
+	}
+	// One observation that nobody has looked at teaches nothing; once a reviewer has
+	// confirmed the entry, the pool's sessions are labelled, the second account's too.
+	for i, id := range caughtSessions {
+		if l, err := e.st.GetSessionLabel(ctx, "demo", id); err == nil {
+			t.Errorf("session %d of the pool was labelled before a reviewer confirmed the entry: %+v", i, l)
+		}
+	}
+	entry, err := e.bans.Pooled(ctx, "demo", "player-caught")
+	if err != nil || entry == nil {
+		t.Fatalf("the pool entry: %+v %v", entry, err)
+	}
+	if _, err := e.bans.Confirm(ctx, "demo", entry.ID, bans.Request{By: "ada"}); err != nil {
+		t.Fatal(err)
 	}
 	for i, id := range caughtSessions {
 		l, err := e.st.GetSessionLabel(ctx, "demo", id)

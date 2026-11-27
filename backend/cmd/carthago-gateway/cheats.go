@@ -32,8 +32,8 @@ const cheatsUsage = `usage:
   carthago-gateway cheats propose-after -tenant ID -accounts N [-data DIR]
 
 The studio's list of known cheat files, by SHA-256. A module of the game whose file is on
-the list is certain evidence (rule known_cheat) whatever the file is called and wherever it
-sits, and bans automatically. Works on the gateway's database directly, running or not; an
+the list is strong evidence (rule known_cheat) whatever the file is called and wherever it
+sits; what follows is the gateway's ban policy (-ban-policy, off by default). Works on the gateway's database directly, running or not; an
 entry applies to modules reported after it was added. Also on the dashboard's Known cheats
 page. The list is never sent to a client.
 

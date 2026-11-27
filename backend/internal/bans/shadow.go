@@ -31,7 +31,7 @@ type SessionHook interface {
 // Pooled returns the ban that keeps an account in the shadow pool now, nil when the
 // account is not in it.
 func (s *Service) Pooled(ctx context.Context, tenant, playerHash string) (*store.Ban, error) {
-	b, err := s.st.StandingBan(ctx, tenant, playerHash, "")
+	b, err := s.st.StandingBan(ctx, tenant, playerHash, "", s.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
@@ -62,7 +62,7 @@ func (s *Service) Pool(ctx context.Context, tenant string) ([]store.Ban, error) 
 // player there. The detection pipeline asks before it raises a notice or ends a session.
 func (s *Service) Silent(sess store.Session, certain bool) bool {
 	ctx := context.Background()
-	b, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID)
+	b, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID, s.Now())
 	switch {
 	case err == nil:
 		// The account's own entry, or the entry of the device key it plays on. A ban that
@@ -91,7 +91,7 @@ func (s *Service) Silent(sess store.Session, certain bool) bool {
 // the pool with the same end, unless a reviewer released it from that entry before.
 func (s *Service) Connected(ctx context.Context, sess store.Session) {
 	now := s.Now()
-	own, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "")
+	own, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now)
 	if err == nil {
 		if own.InPool(now) {
 			for _, h := range s.hooked() {
@@ -106,7 +106,7 @@ func (s *Service) Connected(ctx context.Context, sess store.Session) {
 	// in the pool as for anybody else up to the moment something has to be written.
 	var dev *store.Ban
 	if errors.Is(err, store.ErrNotFound) && sess.DeviceID != "" {
-		dev, err = s.st.StandingBan(ctx, sess.TenantID, "", sess.DeviceID)
+		dev, err = s.st.StandingBan(ctx, sess.TenantID, "", sess.DeviceID, now)
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.log.Warn("shadow pool", "session", sess.SessionID, "err", err)
@@ -123,11 +123,11 @@ func (s *Service) Connected(ctx context.Context, sess store.Session) {
 // join puts the account of a session into the pool through dev, the ban of a player in
 // the pool whose device key the session uses. It returns nil when the account has a ban
 // of its own already, or when a reviewer released it from this entry before and caught is
-// nil; caught is the certain evidence the account itself produced now.
-func (s *Service) join(ctx context.Context, sess store.Session, dev *store.Ban, now time.Time, caught *Request) (*store.Ban, error) {
+// nil; caught is the ban the account's own evidence asks for now.
+func (s *Service) join(ctx context.Context, sess store.Session, dev *store.Ban, now time.Time, caught *order) (*store.Ban, error) {
 	s.pool.Lock()
 	defer s.pool.Unlock()
-	if _, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, ""); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now); !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
 	of := dev.Ref
@@ -144,11 +144,19 @@ func (s *Service) join(ctx context.Context, sess store.Session, dev *store.Ban, 
 			return nil, nil
 		}
 	}
-	// The device key is in the ban this one follows, which takes effect at the same time.
+	// The device key is in the ban this one follows, which takes effect at the same time
+	// and ends at the same time: like every ban the gateway makes by itself it has an end.
 	b := &store.Ban{TenantID: sess.TenantID, Ref: newRef(), PlayerHash: sess.PlayerHash, Rule: dev.Rule, SessionID: sess.SessionID,
-		Reason: "connected from the device key of " + of, BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: dev.EffectiveAt, Shadow: true, ShadowOf: of}
+		Reason: "connected from the device key of " + of, BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: dev.EffectiveAt, Shadow: true, ShadowOf: of,
+		ExpiresAt: dev.ExpiresAt, Tier: dev.Tier}
+	if !b.Temporary() {
+		b.ExpiresAt = b.EffectiveAt.Add(s.Policy().Duration)
+	}
 	if caught != nil {
-		b.Rule, b.Reason = caught.Rule, caught.Reason
+		b.Rule, b.Reason, b.Tier, b.Decision = caught.rule, caught.reason, int(caught.tier), caught.decision
+	} else {
+		// It stands and falls with the ban it follows, a reviewer's confirmation included.
+		b.ConfirmedBy, b.ConfirmedAt = dev.ConfirmedBy, dev.ConfirmedAt
 	}
 	if err := s.st.AddBan(ctx, b); err != nil {
 		return nil, err

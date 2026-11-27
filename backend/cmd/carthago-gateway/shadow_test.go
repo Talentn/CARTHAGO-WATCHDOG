@@ -60,10 +60,10 @@ func TestShadowCommand(t *testing.T) {
 	now := time.Now()
 	end := now.Add(48 * time.Hour)
 	for _, b := range []store.Ban{
-		{TenantID: "demo", Ref: "CW-POOL-ROOT", PlayerHash: "p1", DeviceID: "d1", Rule: "renderer_replaced", SessionID: "s1", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: end, Shadow: true},
-		{TenantID: "demo", Ref: "CW-POOL-ALT1", PlayerHash: "p2", Rule: "renderer_replaced", SessionID: "s2", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: end, Shadow: true, ShadowOf: "CW-POOL-ROOT"},
+		{TenantID: "demo", Ref: "CW-POOL-ROOT", PlayerHash: "p1", DeviceID: "d1", Rule: "renderer_replaced", SessionID: "s1", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true},
+		{TenantID: "demo", Ref: "CW-POOL-ALT1", PlayerHash: "p2", Rule: "renderer_replaced", SessionID: "s2", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true, ShadowOf: "CW-POOL-ROOT"},
 		{TenantID: "demo", Ref: "CW-DONE-0001", PlayerHash: "p3", BannedBy: "ada", BannedAt: now, EffectiveAt: now},
-		{TenantID: "rival", Ref: "CW-POOL-RIVL", PlayerHash: "p9", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: end, Shadow: true},
+		{TenantID: "rival", Ref: "CW-POOL-RIVL", PlayerHash: "p9", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: end, ExpiresAt: end.Add(7 * 24 * time.Hour), Shadow: true},
 	} {
 		if err := st.AddBan(ctx, &b); err != nil {
 			t.Fatal(err)
@@ -97,7 +97,7 @@ func TestShadowCommand(t *testing.T) {
 	if code, out, _ := shadow("list", "-data", dir, "-tenant", "demo"); code != 0 || !strings.Contains(out, "nobody is in the shadow pool") {
 		t.Fatalf("pool after the lift: %d %q", code, out)
 	}
-	if code, out, _ := bans("lift", "-data", dir, "-tenant", "demo", "-all"); code != 0 || strings.Count(out, "lifted ") != 1 || !strings.Contains(out, "CW-DONE-0001") {
+	if code, out, _ := bans("lift", "-data", dir, "-tenant", "demo", "-all", "-note", "test"); code != 0 || strings.Count(out, "lifted ") != 1 || !strings.Contains(out, "CW-DONE-0001") {
 		t.Fatalf("lift -all afterwards: %d %q", code, out)
 	}
 	if code, out, _ := shadow("period", "-data", dir, "-tenant", "demo", "-off"); code != 0 || !strings.Contains(out, "is off") {
@@ -147,9 +147,9 @@ func TestBansLiftAllWithAShadowEntry(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	for _, b := range []store.Ban{
-		{TenantID: "demo", Ref: "CW-POOL-ROOT", PlayerHash: "p1", DeviceID: "d1", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: now.Add(time.Hour), Shadow: true},
-		{TenantID: "demo", Ref: "CW-POOL-ALT1", PlayerHash: "p2", BannedBy: store.BanAutomatic, BannedAt: now.Add(time.Second), EffectiveAt: now.Add(time.Hour), Shadow: true, ShadowOf: "CW-POOL-ROOT"},
-		{TenantID: "demo", Ref: "CW-POOL-ALT2", PlayerHash: "p3", BannedBy: store.BanAutomatic, BannedAt: now.Add(-time.Second), EffectiveAt: now.Add(time.Hour), Shadow: true, ShadowOf: "CW-POOL-ROOT"},
+		{TenantID: "demo", Ref: "CW-POOL-ROOT", PlayerHash: "p1", DeviceID: "d1", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: now.Add(time.Hour), ExpiresAt: now.Add(time.Hour).Add(7 * 24 * time.Hour), Shadow: true},
+		{TenantID: "demo", Ref: "CW-POOL-ALT1", PlayerHash: "p2", BannedBy: store.BanAutomatic, BannedAt: now.Add(time.Second), EffectiveAt: now.Add(time.Hour), ExpiresAt: now.Add(time.Hour).Add(7 * 24 * time.Hour), Shadow: true, ShadowOf: "CW-POOL-ROOT"},
+		{TenantID: "demo", Ref: "CW-POOL-ALT2", PlayerHash: "p3", BannedBy: store.BanAutomatic, BannedAt: now.Add(-time.Second), EffectiveAt: now.Add(time.Hour), ExpiresAt: now.Add(time.Hour).Add(7 * 24 * time.Hour), Shadow: true, ShadowOf: "CW-POOL-ROOT"},
 	} {
 		if err := st.AddBan(ctx, &b); err != nil {
 			t.Fatal(err)
@@ -157,7 +157,7 @@ func TestBansLiftAllWithAShadowEntry(t *testing.T) {
 	}
 	st.Close()
 	var out, errOut bytes.Buffer
-	if code := bansCommand([]string{"lift", "-data", dir, "-tenant", "demo", "-all"}, &out, &errOut); code != 0 || strings.Count(out.String(), "lifted ") != 3 {
+	if code := bansCommand([]string{"lift", "-data", dir, "-tenant", "demo", "-all", "-note", "test"}, &out, &errOut); code != 0 || strings.Count(out.String(), "lifted ") != 3 {
 		t.Fatalf("lift -all: %d %q %q", code, out.String(), errOut.String())
 	}
 	st, err = store.OpenSQLite(filepath.Join(dir, "gateway.db"))
@@ -166,7 +166,7 @@ func TestBansLiftAllWithAShadowEntry(t *testing.T) {
 	}
 	defer st.Close()
 	for _, p := range []string{"p1", "p2", "p3"} {
-		if _, err := st.StandingBan(ctx, "demo", p, ""); err == nil {
+		if _, err := st.StandingBan(ctx, "demo", p, "", time.Now()); err == nil {
 			t.Errorf("%s still has a ban", p)
 		}
 	}

@@ -66,13 +66,14 @@ const (
 // Store is what the ledger needs from the gateway's store.
 type Store interface {
 	store.EconomyStore
-	StandingBan(ctx context.Context, tenant, playerHash, deviceID string) (*store.Ban, error)
+	StandingBan(ctx context.Context, tenant, playerHash, deviceID string, now time.Time) (*store.Ban, error)
 	ListSessions(ctx context.Context, tenant string, f store.SessionFilter) ([]store.SessionRow, error)
 }
 
-// Banner makes bans (bans.Service).
+// Banner is the ban service (bans.Service): it puts what the ledger found, with the
+// player's other evidence, before the operator's ban policy.
 type Banner interface {
-	Ban(ctx context.Context, r bans.Request) (b *store.Ban, created bool, err error)
+	Consider(ctx context.Context, sess store.Session, extra ...bans.Signal) (bans.Outcome, error)
 }
 
 type Service struct {
@@ -256,7 +257,7 @@ func (s *Service) record(ctx context.Context, tenant string, ev Event) Result {
 		case passSources[source] && e.Counterparty != "":
 			// Money from a banned player is dirty in the receiver's hands, and says
 			// nothing about the receiver.
-			if _, err := s.st.StandingBan(ctx, tenant, e.Counterparty, ""); err == nil {
+			if _, err := s.st.StandingBan(ctx, tenant, e.Counterparty, "", s.Now()); err == nil {
 				e.Dirty, e.DirtyFrom = e.Amount, e.Counterparty
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return fail(err)
@@ -324,11 +325,14 @@ func (s *Service) overLimit(ctx context.Context, e store.EconomyEntry) string {
 	return ""
 }
 
-// flag records what the ledger found and, for a rule of the certain tier, bans the
-// player. It returns the reference of the ban, and whether that ban waits in the shadow
-// pool.
+// flag records what the ledger found. A finding of the strong tier is put before the
+// operator's ban policy with the player's other evidence: by default nothing follows, and
+// under a policy the ledger's word counts as one mechanism, however many findings it
+// made. It returns the reference of the ban that stands for the player afterwards, and
+// whether that ban waits in the shadow pool.
 func (s *Service) flag(ctx context.Context, f store.EconomyFlag) (ref string, shadow bool) {
-	f.Certain = analyzer.TierOf(f.Rule) == analyzer.TierCertain
+	info := analyzer.InfoOf(f.Rule)
+	f.Certain = info.Tier == analyzer.TierStrong
 	if f.Certain && s.ban != nil {
 		// The device key of the player's latest session is banned with the account, as
 		// for any other ban.
@@ -336,20 +340,19 @@ func (s *Service) flag(ctx context.Context, f store.EconomyFlag) (ref string, sh
 		if rows, err := s.st.ListSessions(ctx, f.TenantID, store.SessionFilter{PlayerHash: f.PlayerHash, Limit: 1}); err == nil && len(rows) > 0 {
 			sess.DeviceID, sess.SessionID = rows[0].DeviceID, rows[0].SessionID
 		}
-		reason := f.Summary
-		if len(reason) > 280 {
-			reason = reason[:280]
-		}
-		if b, _, err := s.ban.Ban(ctx, bans.Request{Session: sess, Reason: reason, Rule: f.Rule}); err != nil {
-			s.log.Warn("economy ban", "tenant", f.TenantID, "player", f.PlayerHash, "rule", f.Rule, "err", err)
-		} else {
-			f.BanRef, shadow = b.Ref, b.InPool(s.Now())
+		now := s.Now()
+		signal := bans.Signal{Rule: f.Rule, Tier: int(info.Tier), Class: string(info.Class), Mechanism: info.Mechanism, Observer: store.ObserverGameServer,
+			Fingerprint: "ledger|" + f.Rule + "|" + f.Currency, TrustLevel: -1, ObservedAt: now, ExpiresAt: now.Add(info.Class.Lifetime()), Summary: f.Summary}
+		if out, err := s.ban.Consider(ctx, sess, signal); err != nil {
+			s.log.Warn("economy: ban policy", "tenant", f.TenantID, "player", f.PlayerHash, "rule", f.Rule, "err", err)
+		} else if out.Ban != nil {
+			f.BanRef, shadow = out.Ban.Ref, out.Ban.InPool(now)
 		}
 	}
 	if err := s.st.AddEconomyFlag(ctx, &f); err != nil {
 		s.log.Warn("economy flag", "tenant", f.TenantID, "player", f.PlayerHash, "rule", f.Rule, "err", err)
 	}
-	s.log.Info("economy flag", "tenant", f.TenantID, "player", f.PlayerHash, "rule", f.Rule, "certain", f.Certain, "ban", f.BanRef, "summary", f.Summary)
+	s.log.Info("economy flag", "tenant", f.TenantID, "player", f.PlayerHash, "rule", f.Rule, "strong", f.Certain, "ban", f.BanRef, "summary", f.Summary)
 	return f.BanRef, shadow
 }
 
@@ -605,7 +608,7 @@ func (s *Service) Player(ctx context.Context, tenant, player string) (*Status, e
 		return nil, errors.New("player is missing or too long")
 	}
 	st := &Status{Player: player, Flags: []PlayerFlag{}}
-	if b, err := s.st.StandingBan(ctx, tenant, player, ""); err == nil {
+	if b, err := s.st.StandingBan(ctx, tenant, player, "", s.Now()); err == nil {
 		st.Banned, st.Shadow = b.Ref, b.InPool(s.Now())
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err

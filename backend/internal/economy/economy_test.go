@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/bans"
+	"carthago/backend/internal/bans/banstest"
 	"carthago/backend/internal/store"
 )
 
@@ -26,11 +28,14 @@ func newFixture(t *testing.T, autoBan bool) *fixture {
 	f := &fixture{t: t, st: store.NewMemory(), now: time.UnixMilli(1_700_000_000_000).UTC()}
 	f.bans = bans.New(f.st, log)
 	f.bans.Now = func() time.Time { return f.now }
-	var banner Banner
+	// The ledger always goes through the ban service; whether anything follows is the
+	// policy's to say, and a gateway starts with it off.
 	if autoBan {
-		banner = f.bans
+		if err := f.bans.SetPolicy(banstest.EnforceOnStrong()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.eco = New(f.st, banner, log)
+	f.eco = New(f.st, f.bans, log)
 	f.eco.Now = func() time.Time { return f.now }
 	f.bans.AddHook(f.eco)
 	return f
@@ -54,7 +59,7 @@ func (f *fixture) snap(player string, balance int64) BalanceResult {
 }
 
 func (f *fixture) banned(player string) *store.Ban {
-	b, err := f.st.StandingBan(context.Background(), "demo", player, "")
+	b, err := f.st.StandingBan(context.Background(), "demo", player, "", f.now)
 	if err != nil {
 		return nil
 	}
@@ -177,6 +182,46 @@ func TestCertainFlagsWithoutAutomaticBans(t *testing.T) {
 	}
 	if fl := f.flags("max"); len(fl) != 1 || !fl[0].Certain || fl[0].BanRef != "" {
 		t.Fatalf("flag: %+v", fl)
+	}
+}
+
+// The ledger's findings are one mechanism however many there are: under the recommended
+// policy they ban nobody by themselves, the ban the ledger does lead to under a policy on
+// one strong observation has an end, and under the review policy it is a proposal.
+func TestLedgerFindingsGoThroughThePolicy(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false)
+	if err := f.bans.SetPolicy(bans.Policy{Mode: bans.ModeEnforce, MinTier: analyzer.TierCorroborated, Duration: bans.DefaultDuration}); err != nil {
+		t.Fatal(err)
+	}
+	f.snap("max", 500)
+	if r := f.snap("max", 9_500); r.Status != "mismatch" || r.Banned != "" {
+		t.Fatalf("mismatch: %+v", r)
+	}
+	if r := f.ev("max", 50_000, "", ""); r.Banned != "" {
+		t.Fatalf("no source: %+v", r)
+	}
+	if r := f.ev("max", 50_000, "a_source_nobody_has", ""); r.Banned != "" || f.banned("max") != nil {
+		t.Fatalf("three ledger findings banned under a corroborated policy: %+v", r)
+	}
+
+	g := newFixture(t, true)
+	g.snap("max", 500)
+	g.snap("max", 9_500)
+	b := g.banned("max")
+	if b == nil || !b.Automatic() || !b.Temporary() || b.ExpiresAt.Sub(b.EffectiveAt) > store.MaxAutomaticBan {
+		t.Fatalf("the ledger's ban under a policy on one strong observation: %+v", b)
+	}
+
+	h := newFixture(t, false)
+	if err := h.bans.SetPolicy(bans.Policy{Mode: bans.ModeReview, MinTier: analyzer.TierStrong, Duration: bans.DefaultDuration}); err != nil {
+		t.Fatal(err)
+	}
+	h.snap("max", 500)
+	h.snap("max", 9_500)
+	open, _ := h.st.ListBanProposals(ctx, "demo", store.ProposalOpen, 0)
+	if h.banned("max") != nil || len(open) != 1 || open[0].PlayerHash != "max" || open[0].Rule != "economy_balance_mismatch" {
+		t.Fatalf("review: ban %+v, proposals %+v", h.banned("max"), open)
 	}
 }
 

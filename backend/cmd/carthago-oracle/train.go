@@ -131,7 +131,7 @@ func runTrain(args []string) error {
 	source := "synthetic (knowledge/synth with behaviour profiles)"
 	if *labelled != "" {
 		// A studio's own labelled sessions join the synthetic ones: what its reviewers
-		// concluded and what its bans on certain evidence proved. They are few next to
+		// concluded and what its bans on corroborated or reviewer-confirmed evidence say. They are few next to
 		// the simulation, so each can be counted more than once.
 		own, used, err := readLabelled(*labelled)
 		if err != nil {

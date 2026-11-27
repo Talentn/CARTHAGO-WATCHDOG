@@ -99,7 +99,7 @@ func runExport(args []string) error {
 	}
 	fmt.Printf("%d labelled sessions of tenant %s from %d players written to %s\n", stats.Labels, *tenant, len(players), *out)
 	fmt.Printf("  confirmed cheat %d, cleared %d, unsure %d (unsure is exported but not trained on)\n", stats.Confirmed, stats.Cleared, stats.Unsure)
-	fmt.Printf("  from bans on certain evidence %d, from reviewers %d\n", stats.FromBans, stats.Labels-stats.FromBans)
+	fmt.Printf("  from bans on corroborated or reviewer-confirmed evidence %d, from reviewers %d\n", stats.FromBans, stats.Labels-stats.FromBans)
 	types := make([]string, 0, len(stats.ByCheatType))
 	for t := range stats.ByCheatType {
 		types = append(types, t)

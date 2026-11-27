@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/bans"
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/gateway"
@@ -94,7 +95,7 @@ func run(listen, dash string, period time.Duration, exit, admin bool, out io.Wri
 	if err := l.setPeriod(ctx, period); err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(out, "gateway    http://%s, started by this tool; client notices on, automatic bans on\n", addrs[0])
+	fmt.Fprintf(out, "gateway    http://%s, started by this tool; client notices on, ban policy switched on for this run (enforce on one strong finding, temporary bans)\n", addrs[0])
 	fmt.Fprintf(out, "period     %s for this run, so you see the ban take effect (a studio sets hours or days)\n", period)
 
 	s := &sim{ctx: ctx, out: out, local: l, api: "http://" + addrs[0], ws: "ws://" + addrs[0] + "/v1/client", key: demoServerKey, period: period}
@@ -150,6 +151,11 @@ func newLocal(ctx context.Context, dir string) (*local, error) {
 		return nil, err
 	}
 	banning := bans.New(st, log)
+	// The simulator switches the ban policy on, on one strong finding, which a real
+	// gateway never does by itself: the bans it shows are temporary.
+	if err := banning.SetPolicy(bans.Policy{Mode: bans.ModeEnforce, MinTier: analyzer.TierStrong, Duration: bans.DefaultDuration}); err != nil {
+		return nil, err
+	}
 	banning.AddHook(learning.NewLabeler(st, log))
 	var gw *gateway.Gateway
 	detections := pipeline.New(pipeline.Config{Notices: true}, st, st, kickFunc(func(id, reason string) { gw.Sessions().Kick(id, reason) }), log)

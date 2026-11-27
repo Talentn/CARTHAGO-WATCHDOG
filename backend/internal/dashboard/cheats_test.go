@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"carthago/backend/internal/store"
 )
@@ -103,7 +104,7 @@ func TestProposedCheatsByRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"max", "nia"} {
-		if err := f.st.AddBan(ctx, &store.Ban{TenantID: "demo", Ref: "CW-TEST-" + strings.ToUpper(p), PlayerHash: p, Rule: "foreign_module", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: f.now}); err != nil {
+		if err := f.st.AddBan(ctx, &store.Ban{TenantID: "demo", Ref: "CW-TEST-" + strings.ToUpper(p), PlayerHash: p, Rule: "foreign_module", BannedBy: store.BanAutomatic, BannedAt: f.now, EffectiveAt: f.now, ExpiresAt: f.now.Add(7 * 24 * time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 	}
