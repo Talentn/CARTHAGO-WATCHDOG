@@ -42,8 +42,9 @@ type CheatResult struct {
 	// Rule is the rule that is there for this tell.
 	Rule string
 	// N is the number of player-matches with the tell; Judged those the rule could judge;
-	// Caught those it flagged; CaughtAny those any rule flagged.
-	N, Judged, Caught, CaughtAny int
+	// Caught those it flagged; CaughtAny those any rule flagged; FlagOnly those a rule
+	// recorded flag-only and no rule flagged.
+	N, Judged, Caught, CaughtAny, FlagOnly int
 	// LatencySeconds are the times into the match at which Rule first flagged, sorted.
 	LatencySeconds []float64
 	// Beside counts the honest players of the same matches, and BesideFlagged those of
@@ -62,8 +63,9 @@ type outcome struct {
 // play runs one match through the rules the way the pipeline does: every batch is added
 // and the rules are evaluated after each, and a rule's first evidence about a player is
 // what is recorded.
-func play(cfg analyzer.Config, batches []*pb.GameplayBatch) outcome {
+func play(cfg analyzer.Config, base *analyzer.Baseline, batches []*pb.GameplayBatch) outcome {
 	m := analyzer.NewMatch(cfg)
+	m.Baseline = base
 	o := outcome{flaggedAt: map[uint32]map[string]float64{}, flagOnly: map[uint32]map[string]bool{}, judged: map[uint32]map[string]bool{}, bot: map[uint32]bool{}}
 	for i, b := range batches {
 		m.Add(b)
@@ -99,7 +101,7 @@ func matchSeed(seed uint64, scenario string, cheat Cheat, i int) uint64 {
 
 // each plays n matches of a scenario on every processor and hands the outcomes to fn one
 // at a time, in no particular order. The counts fn makes do not depend on the order.
-func each(s Scenario, cfg analyzer.Config, cheat Cheat, n int, seed uint64, fn func(outcome)) {
+func each(s Scenario, cfg analyzer.Config, base *analyzer.Baseline, cheat Cheat, n int, seed uint64, fn func(outcome)) {
 	jobs, out := make(chan int), make(chan outcome)
 	var wg sync.WaitGroup
 	for range runtime.GOMAXPROCS(0) {
@@ -107,7 +109,7 @@ func each(s Scenario, cfg analyzer.Config, cheat Cheat, n int, seed uint64, fn f
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				out <- play(cfg, s.Match(matchSeed(seed, s.Name, cheat, i), cheat))
+				out <- play(cfg, base, s.Match(matchSeed(seed, s.Name, cheat, i), cheat))
 			}
 		}()
 	}
@@ -124,13 +126,31 @@ func each(s Scenario, cfg analyzer.Config, cheat Cheat, n int, seed uint64, fn f
 	}
 }
 
-// RunHonest plays matches of a scenario with honest players only.
-func RunHonest(s Scenario, cfg analyzer.Config, matches int, seed uint64) HonestResult {
+// Warm plays honest matches of a scenario one after the other, as a gateway that has
+// just started would see them, and returns the cross-match baseline they leave behind
+// (analyzer.Baseline). The matches are other ones than a run with the same seed measures.
+func Warm(s Scenario, cfg analyzer.Config, matches int, seed uint64) *analyzer.Baseline {
+	base := analyzer.NewBaseline()
+	for i := range matches {
+		m := analyzer.NewMatch(cfg)
+		m.Baseline = base
+		for _, b := range s.Match(matchSeed(seed, s.Name, "warm", i), Honest) {
+			m.Add(b)
+		}
+		m.Contribute(nil)
+	}
+	return base
+}
+
+// RunHonest plays matches of a scenario with honest players only. base is the cross-match
+// baseline the rules compare with, nil for a gateway that has none yet. The matches
+// measured are not added to it.
+func RunHonest(s Scenario, cfg analyzer.Config, base *analyzer.Baseline, matches int, seed uint64) HonestResult {
 	res := HonestResult{Scenario: s.withDefaults(), Matches: matches, Rules: map[string]*RuleStat{}}
 	for _, r := range analyzer.GameplayRules {
 		res.Rules[r] = &RuleStat{}
 	}
-	each(s, cfg, Honest, matches, seed, func(o outcome) {
+	each(s, cfg, base, Honest, matches, seed, func(o outcome) {
 		for slot, judged := range o.judged {
 			if o.bot[slot] {
 				continue
@@ -157,9 +177,9 @@ func RunHonest(s Scenario, cfg analyzer.Config, matches int, seed uint64) Honest
 }
 
 // RunCheat plays matches of a scenario in which slot 0 has a tell.
-func RunCheat(s Scenario, cfg analyzer.Config, cheat Cheat, matches int, seed uint64) CheatResult {
+func RunCheat(s Scenario, cfg analyzer.Config, base *analyzer.Baseline, cheat Cheat, matches int, seed uint64) CheatResult {
 	res := CheatResult{Scenario: s.Name, Cheat: cheat, Rule: RuleFor[cheat]}
-	each(s, cfg, cheat, matches, seed, func(o outcome) {
+	each(s, cfg, base, cheat, matches, seed, func(o outcome) {
 		for slot, judged := range o.judged {
 			switch {
 			case o.bot[slot]:
@@ -174,6 +194,8 @@ func RunCheat(s Scenario, cfg analyzer.Config, cheat Cheat, matches int, seed ui
 				}
 				if len(o.flaggedAt[slot]) > 0 {
 					res.CaughtAny++
+				} else if len(o.flagOnly[slot]) > 0 {
+					res.FlagOnly++
 				}
 			default:
 				res.Beside++
@@ -279,8 +301,8 @@ func WriteHonest(w io.Writer, results []HonestResult) {
 // falseRate is the rule's flag rate over honest players in the same scenario, for the
 // precision at the stated prevalence.
 func WriteCheats(w io.Writer, results []CheatResult, falseRate func(scenario, rule string) (rate, bound float64), prevalence float64) {
-	fmt.Fprintf(w, "| Scenario | Tell | Rule | Players | Judged | Found by the rule | 95%% lower bound | Missed | Found by any rule | Median time to flag | Precision at %.0f%% prevalence | Honest players beside, flagged |\n", 100*prevalence)
-	fmt.Fprintln(w, "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+	fmt.Fprintf(w, "| Scenario | Tell | Rule | Players | Judged | Found by the rule | 95%% lower bound | Missed | Found by any rule | Flag-only and nothing else | Median time to flag | Precision at %.0f%% prevalence | Honest players beside, flagged |\n", 100*prevalence)
+	fmt.Fprintln(w, "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 	for _, c := range results {
 		recall := 0.0
 		if c.N > 0 {
@@ -294,7 +316,7 @@ func WriteCheats(w io.Writer, results []CheatResult, falseRate func(scenario, ru
 		if rate, bound := falseRate(c.Scenario, c.Rule); c.Caught > 0 {
 			precision = fmt.Sprintf("%.0f%% (at least %.0f%%)", 100*Precision(prevalence, recall, rate), 100*Precision(prevalence, LowerBound(c.Caught, c.N), bound))
 		}
-		fmt.Fprintf(w, "| %s | %s | %s | %d | %s | %s | %.1f%% | %s | %s | %s | %s | %d of %d |\n", c.Scenario, c.Cheat, c.Rule, c.N, pct(c.Judged, c.N), pct(c.Caught, c.N),
-			100*LowerBound(c.Caught, c.N), pct(c.N-c.Caught, c.N), pct(c.CaughtAny, c.N), latency, precision, c.BesideFlagged, c.Beside)
+		fmt.Fprintf(w, "| %s | %s | %s | %d | %s | %s | %.1f%% | %s | %s | %s | %s | %s | %d of %d |\n", c.Scenario, c.Cheat, c.Rule, c.N, pct(c.Judged, c.N), pct(c.Caught, c.N),
+			100*LowerBound(c.Caught, c.N), pct(c.N-c.Caught, c.N), pct(c.CaughtAny, c.N), pct(c.FlagOnly, c.N), latency, precision, c.BesideFlagged, c.Beside)
 	}
 }

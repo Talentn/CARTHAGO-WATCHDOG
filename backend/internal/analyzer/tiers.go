@@ -162,7 +162,8 @@ var ruleTable = map[string]RuleInfo{
 
 	// Rates and distributions over a match.
 	"headshot_rate": {TierSuspicious, ClassStatistical, MechGameplay}, "time_to_damage": {TierSuspicious, ClassStatistical, MechGameplay},
-	"macro_interval": {TierSuspicious, ClassStatistical, MechGameplay}, "command_rate": {TierSuspicious, ClassStatistical, MechGameplay},
+	RuleReactionBaseline: {TierSuspicious, ClassStatistical, MechGameplay},
+	"macro_interval":     {TierSuspicious, ClassStatistical, MechGameplay}, "command_rate": {TierSuspicious, ClassStatistical, MechGameplay},
 	"injected_input": {TierSuspicious, ClassStatistical, MechInput},
 	// How somebody aims and reacts.
 	"angle_snap": {TierSuspicious, ClassBehavioural, MechGameplay}, "information_leak": {TierSuspicious, ClassBehavioural, MechGameplay},
@@ -232,7 +233,7 @@ func KnownCheat(cheat, module, sha256 string) Evidence {
 // StatisticalRules are the rules that score play or input, with the advice of the Oracle.
 // None of them may be strong, and none is of a class that enforcement reads.
 var StatisticalRules = []string{
-	"angle_snap", "headshot_rate", "time_to_damage", "information_leak", "information_leak_live", "decoy_reaction",
+	"angle_snap", "headshot_rate", "time_to_damage", RuleReactionBaseline, "information_leak", "information_leak_live", "decoy_reaction",
 	"macro_interval", "command_rate", "injected_input", "oracle_score", "oracle_opinion", "economy_over_limit",
 }
 
@@ -241,7 +242,12 @@ var StatisticalRules = []string{
 // recorded and compared before it adds to anybody's risk. The test of this package holds
 // the list of rules that existed before the trial mode did; a rule that is in neither
 // fails it.
-var TrialByDefault = map[string]bool{}
+var TrialByDefault = map[string]bool{
+	// New with the cross-match baseline. On the synthetic suite it finds reaction times the
+	// lobby comparison cannot, and it also flags a fast honest player with a much better
+	// connection than the others (docs/detection-validation.md).
+	RuleReactionBaseline: true,
+}
 
 // Triable reports whether a rule can be put on trial: it is a rule of the table whose
 // evidence the pipeline writes. The economy ledger, the driver list read at the handshake

@@ -108,16 +108,22 @@ type Config struct {
 	SnapMin       int     // snaps-then-lock events before the player is flagged
 
 	HeadshotMinShots int // minimum hits before the headshot test runs
-	// HeadshotZ is the significance of one test, as a one-sided normal z. The test runs again
-	// after every batch, so a lucky streak gets many chances: at 4.0 about 1 honest
-	// player-match in 5,000 is flagged (simulated), against 1 in 1,000 at 3.5.
+	// HeadshotZ is the significance of the headshot test over a whole match, as a one-sided
+	// normal z (4.0 is about 1 in 31,600). The test looks again as the hits come in, and the
+	// looks share that significance between them (Match.headshotLook).
 	HeadshotZ         float64
 	HeadshotMinExcess float64 // the rate must also exceed the baseline by this much (0..1)
+	// HeadshotBaselineMinHits is how many hits with a weapon at a skill tier the cross-match
+	// baseline needs before it is used for that weapon in place of the rating curve.
+	HeadshotBaselineMinHits int
 
 	TTDMinOwn     int     // reaction samples needed from the player being judged
 	TTDMinSamples int     // reaction samples needed from the rest of the lobby
 	TTDMinPlayers int     // other players those samples must come from
 	TTDZ          float64 // robust-z below which a player reacts implausibly fast
+	// TTDBaselineMin is how many players of a skill tier the cross-match baseline needs
+	// before a player is compared with it instead of with the lobby.
+	TTDBaselineMin int
 
 	CmdRatio    float64 // commands-per-tick ratio counted as speedhacking
 	CmdMinTicks uint32  // ticks observed before the command-rate rule runs
@@ -162,24 +168,26 @@ func Defaults() Config {
 		trial[r] = true
 	}
 	return Config{
-		Trial:               trial,
-		OverlayAllow:        defaultOverlayAllow,
-		SnapDeg:             35,
-		SnapSettleDeg:       1.5,
-		SnapMin:             4,
-		HeadshotMinShots:    40,
-		HeadshotZ:           4.0,
-		HeadshotMinExcess:   0.15,
-		TTDMinOwn:           8,
-		TTDMinSamples:       12,
-		TTDMinPlayers:       3,
-		TTDZ:                3.5,
-		CmdRatio:            1.08,
-		CmdMinTicks:         640,
-		TriggerMinPresses:   16,
-		TriggerMaxCV:        0.02,
-		ClockToleranceRatio: 0.02,
-		CoverageMinRuns:     1,
+		Trial:                   trial,
+		OverlayAllow:            defaultOverlayAllow,
+		SnapDeg:                 35,
+		SnapSettleDeg:           1.5,
+		SnapMin:                 4,
+		HeadshotMinShots:        40,
+		HeadshotZ:               4.0,
+		HeadshotMinExcess:       0.15,
+		HeadshotBaselineMinHits: 2000,
+		TTDMinOwn:               8,
+		TTDMinSamples:           12,
+		TTDMinPlayers:           3,
+		TTDZ:                    3.5,
+		TTDBaselineMin:          200,
+		CmdRatio:                1.08,
+		CmdMinTicks:             640,
+		TriggerMinPresses:       16,
+		TriggerMaxCV:            0.02,
+		ClockToleranceRatio:     0.02,
+		CoverageMinRuns:         1,
 	}
 }
 

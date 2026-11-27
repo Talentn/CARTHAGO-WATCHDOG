@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -150,9 +151,12 @@ type Pipeline struct {
 	dropped atomic.Uint64
 
 	// worker-owned
-	clients       map[string]*clientState
-	matches       map[[2]string]*matchState
-	openMatches   map[string]int // per tenant
+	clients     map[string]*clientState
+	matches     map[[2]string]*matchState
+	openMatches map[string]int // per tenant
+	// baselines are the tenants' cross-match baselines for the gameplay rules
+	// (analyzer.Baseline): in memory, bounded, and empty after a restart.
+	baselines     map[string]*analyzer.Baseline
 	droppedLogged uint64
 	maps          map[mapKey]*knowledge.Map
 	// replays is where match recordings go; nil when the store does not keep them.
@@ -762,6 +766,7 @@ func (p *Pipeline) gameplay(tenant string, b *pb.GameplayBatch, at time.Time) (b
 	}
 	if ms == nil {
 		ms = &matchState{m: analyzer.NewMatch(p.cfg.Rules), reported: map[string]bool{}, trialed: map[string]bool{}, sessions: map[uint32]store.Session{}}
+		ms.m.Baseline = p.baseline(tenant)
 		p.matches[key] = ms
 		p.openMatches[tenant]++
 	}
@@ -853,11 +858,38 @@ func (p *Pipeline) gameplay(tenant string, b *pb.GameplayBatch, at time.Time) (b
 		}
 	}
 	if b.MatchOver {
+		// The match's people go into the tenant's baseline, except those this match has
+		// evidence about: what is suspect must not become what is ordinary.
+		ms.m.Contribute(func(slot uint32) bool {
+			prefix := fmt.Sprintf("%d|", slot)
+			for _, set := range []map[string]bool{ms.reported, ms.trialed} {
+				for k := range set {
+					if strings.HasPrefix(k, prefix) {
+						return true
+					}
+				}
+			}
+			return false
+		})
 		p.saveReplay(tenant, b.MatchId, ms, at)
 		p.matchFinished(key, ms, at)
 		p.closeMatch(key)
 	}
 	return true, warning, nil
+}
+
+// baseline is the tenant's cross-match baseline, made on first use. The number of tenants
+// with one is bounded by the tenants allowed to send gameplay.
+func (p *Pipeline) baseline(tenant string) *analyzer.Baseline {
+	if p.baselines == nil {
+		p.baselines = map[string]*analyzer.Baseline{}
+	}
+	b := p.baselines[tenant]
+	if b == nil {
+		b = analyzer.NewBaseline()
+		p.baselines[tenant] = b
+	}
+	return b
 }
 
 func (p *Pipeline) closeMatch(key [2]string) {

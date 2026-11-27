@@ -56,7 +56,7 @@ func TestEveryBatchOfEveryScenarioIsOneTheGatewayAccepts(t *testing.T) {
 func TestARunCountsTheSameWhateverTheOrder(t *testing.T) {
 	s, _ := ScenarioNamed("bots")
 	s.Seconds = 120
-	a, b := RunHonest(s, analyzer.Defaults(), 12, 5), RunHonest(s, analyzer.Defaults(), 12, 5)
+	a, b := RunHonest(s, analyzer.Defaults(), nil, 12, 5), RunHonest(s, analyzer.Defaults(), nil, 12, 5)
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("two runs of one seed differ:\n%+v\n%+v", a, b)
 	}
@@ -86,5 +86,89 @@ func TestBounds(t *testing.T) {
 	// 2% of players with the tell, all found, 1% of the others flagged: a third of the flags are wrong.
 	if got := Precision(0.02, 1, 0.01); math.Abs(got-0.02/(0.02+0.0098)) > 1e-12 {
 		t.Errorf("Precision = %g", got)
+	}
+}
+
+// The suite at a fixed seed, small enough to run with the tests. It pins what the rules do
+// with the cases the suite was built for; the full tables are carthago-validate's. A
+// change to a rule or a threshold that moves one of these has to be looked at, measured
+// with the full run and written into docs/detection-validation.md.
+func TestRulesOnTheSuite(t *testing.T) {
+	cfg := analyzer.Defaults()
+	const seed = 1
+	scenario := func(name string) Scenario {
+		s, ok := ScenarioNamed(name)
+		if !ok {
+			t.Fatalf("no scenario %s", name)
+		}
+		return s
+	}
+
+	// Ordinary matches: nobody is flagged in 400 player-matches, and every rule but the
+	// macro rule (which needs a player who taps) had enough to judge nearly everybody.
+	ref := RunHonest(scenario("reference"), cfg, nil, 40, seed)
+	if ref.Players != 400 || ref.Any != 0 {
+		t.Errorf("reference: %d of %d honest player-matches flagged", ref.Any, ref.Players)
+	}
+	for _, r := range []string{"angle_snap", "headshot_rate", "time_to_damage", "command_rate"} {
+		if st := ref.Rules[r]; st.Judged < ref.Players*95/100 {
+			t.Errorf("reference: %s judged %d of %d", r, st.Judged, ref.Players)
+		}
+	}
+	if st := ref.Rules[analyzer.RuleReactionBaseline]; st.Judged != 0 {
+		t.Errorf("judged against a baseline that does not exist: %d", st.Judged)
+	}
+
+	// An aim assist that snaps: recorded flag-only, and it adds to nobody's risk.
+	assist := RunHonest(scenario("controller_snap_assist"), cfg, nil, 30, seed)
+	if st := assist.Rules["angle_snap"]; st.Flagged != 0 || st.FlagOnly < 30 {
+		t.Errorf("aim assist: angle_snap flagged %d and flag-only %d of %d", st.Flagged, st.FlagOnly, assist.Players)
+	}
+
+	// Bots in the lobby do not make the people in it outliers.
+	bots := RunHonest(scenario("bots"), cfg, nil, 60, seed)
+	if st := bots.Rules["time_to_damage"]; bots.Players != 240 || st.Flagged != 0 {
+		t.Errorf("bots: time_to_damage flagged %d of %d people", st.Flagged, bots.Players)
+	}
+
+	// A weapon the rating curve does not know: once the baseline has seen it, far fewer of
+	// its users are flagged than before.
+	weapons := scenario("headshot_weapons")
+	cold := RunHonest(weapons, cfg, nil, 60, seed)
+	warm := RunHonest(weapons, cfg, Warm(weapons, cfg, 40, seed), 60, seed)
+	if c, w := cold.Rules["headshot_rate"].Flagged, warm.Rules["headshot_rate"].Flagged; c < 8 || w*3 > c {
+		t.Errorf("headshot weapon: %d flagged without a baseline, %d with one, of %d", c, w, cold.Players)
+	}
+
+	// The tells the rules are there for are still found.
+	reference := scenario("reference")
+	for _, c := range []Cheat{AimSnap, Headshots, Speed, Macro} {
+		if res := RunCheat(reference, cfg, nil, c, 30, seed); res.Caught < 28 {
+			t.Errorf("%s: %s found %d of %d", c, res.Rule, res.Caught, res.N)
+		}
+	}
+	// Reaction times far below everybody's: the lobby comparison does not find them in an
+	// ordinary lobby. The baseline rule does, flag-only; promoted, it counts.
+	base := Warm(reference, cfg, 100, seed)
+	if res := RunCheat(reference, cfg, base, Reaction, 30, seed); res.Caught > 3 || res.FlagOnly < 18 {
+		t.Errorf("reaction: time_to_damage found %d, flag-only %d of %d", res.Caught, res.FlagOnly, res.N)
+	}
+	promoted := analyzer.Defaults()
+	delete(promoted.Trial, analyzer.RuleReactionBaseline)
+	if res := RunCheat(reference, promoted, base, Reaction, 30, seed); res.CaughtAny < 18 {
+		t.Errorf("reaction, baseline rule promoted: found %d of %d", res.CaughtAny, res.N)
+	}
+	if h := RunHonest(reference, promoted, base, 40, seed); h.Any > 1 {
+		t.Errorf("baseline rule promoted: %d of %d honest player-matches flagged", h.Any, h.Players)
+	}
+}
+
+func TestWarmIsTheSameEveryTime(t *testing.T) {
+	s, _ := ScenarioNamed("reference")
+	a, b := Warm(s, analyzer.Defaults(), 6, 3), Warm(s, analyzer.Defaults(), 6, 3)
+	ap, ah := a.Size()
+	bp, bh := b.Size()
+	if ap != bp || ah != bh || ap == 0 || ah == 0 {
+		t.Fatalf("baselines of one seed: %d players and %d hits, %d and %d", ap, ah, bp, bh)
 	}
 }

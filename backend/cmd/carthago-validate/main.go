@@ -21,11 +21,14 @@ import (
 func main() {
 	matches := flag.Int("matches", 300, "matches per scenario with honest players only")
 	cheatMatches := flag.Int("cheat-matches", 200, "matches per scenario and tell, each with one player who has it")
+	warm := flag.Int("warm-matches", 100, "honest matches per scenario played first to fill the cross-match baseline; 0 measures a gateway that has just started and has none")
 	seed := flag.Uint64("seed", 1, "seed; the same seed gives the same tables")
 	only := flag.String("scenarios", "", "comma-separated scenarios to run (default: the whole suite)")
 	cheatIn := flag.String("cheat-scenarios", "reference,tick_128,tick_20", "comma-separated scenarios the tells are measured in")
 	prevalence := flag.Float64("prevalence", 0.02, "share of players with a tell that precision is worked out for; an assumption, stated with the result")
 	trial := flag.String("trial-rules", "", "comma-separated rules to run flag-only, as the gateway's flag of the same name")
+	promote := flag.String("promote-rules", "", "comma-separated rules that are flag-only by default to count instead, as the gateway's flag of the same name")
+	reaction := flag.String("reaction-rule", "time_to_damage", "the rule the reaction tells are scored against: time_to_damage (the lobby) or time_to_damage_baseline")
 	jsonOut := flag.String("json", "", "also write the counts to this file")
 	flag.Parse()
 
@@ -35,6 +38,10 @@ func main() {
 			cfg.Trial[r] = true
 		}
 	}
+	for _, r := range strings.Split(*promote, ",") {
+		delete(cfg.Trial, strings.TrimSpace(r))
+	}
+	validate.RuleFor[validate.Reaction], validate.RuleFor[validate.ReactionSubtle] = *reaction, *reaction
 	pick := func(list string, all []validate.Scenario) []validate.Scenario {
 		if list == "" {
 			return all
@@ -51,15 +58,25 @@ func main() {
 		return out
 	}
 
+	bases := map[string]*analyzer.Baseline{}
+	base := func(s validate.Scenario) *analyzer.Baseline {
+		if *warm <= 0 {
+			return nil
+		}
+		if bases[s.Name] == nil {
+			bases[s.Name] = validate.Warm(s, cfg, *warm, *seed)
+		}
+		return bases[s.Name]
+	}
 	var honest []validate.HonestResult
 	for _, s := range pick(*only, validate.Scenarios()) {
-		honest = append(honest, validate.RunHonest(s, cfg, *matches, *seed))
+		honest = append(honest, validate.RunHonest(s, cfg, base(s), *matches, *seed))
 	}
 	var cheats []validate.CheatResult
 	if *cheatMatches > 0 {
 		for _, s := range pick(*cheatIn, nil) {
 			for _, c := range validate.Cheats {
-				cheats = append(cheats, validate.RunCheat(s, cfg, c, *cheatMatches, *seed))
+				cheats = append(cheats, validate.RunCheat(s, cfg, base(s), c, *cheatMatches, *seed))
 			}
 		}
 	}
@@ -72,7 +89,12 @@ func main() {
 		return 0, 1
 	}
 
-	fmt.Printf("Synthetic matches, seed %d. Not a measurement on real players.\n\n", *seed)
+	fmt.Printf("Synthetic matches, seed %d. Not a measurement on real players.\n", *seed)
+	if *warm > 0 {
+		fmt.Printf("Cross-match baseline: filled from %d honest matches of the scenario before measuring.\n\n", *warm)
+	} else {
+		fmt.Print("Cross-match baseline: none (a gateway that has just started).\n\n")
+	}
 	fmt.Printf("Honest players, %d matches per scenario:\n\n", *matches)
 	validate.WriteHonest(os.Stdout, honest)
 	if len(cheats) > 0 {
