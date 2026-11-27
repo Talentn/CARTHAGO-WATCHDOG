@@ -75,19 +75,19 @@ the source.
 | ENF-08 | Medium | A reviewer can ban for good on no evidence; no audited override | Phase 2 | fixed 3d5e190 |
 | ENF-09 | Medium | An automatic ban labels 30 days of sessions as confirmed cheating | Phase 2 | fixed 3d5e190 |
 | ENF-10 | Medium | A lift needs no reason and the command line's lift bypasses the dashboard's rules | Phase 2 | fixed 3d5e190 |
-| ENF-11 | Low | `-auto-kick` acts on a single client finding | Phase 2 | open (set 2: documented) |
+| ENF-11 | Low | `-auto-kick` acts on a single client finding | Phase 2 | documented 4b60c1d (the behaviour is unchanged, off by default) |
 | ENF-12 | Medium | A device-key ban refuses every account on a shared PC, and a software key is replaced by deleting a file | Phase 5 | open |
-| CLT-01 | High | Scan failures never reach the gateway | Phase 2 | open |
-| CLT-02 | High | A client that reports no scanner state is treated as clean | Phase 2 | open |
-| CLT-03 | Medium | No heartbeat sequence above the frame layer; gaps and dropped analyses are invisible | Phase 2 | open |
-| CLT-04 | Medium | No staleness check; a backwards clock silently resets the clock rules | Phase 2 | open |
-| CLT-05 | Medium | Scanner health counts as risk against the player | Phase 2 | open |
-| CLT-06 | High | Transport authenticity and observation authenticity are not told apart | Phase 2 | open |
-| CLT-07 | High | The SDK does not check itself (user-mode limit) | Phase 2, set 2 (mitigations; the limit stays) | open (set 2) |
+| CLT-01 | High | Scan failures never reach the gateway | Phase 2 | fixed 294a9a4, 85d07be, 61e96a0 for a pass that could not observe at all; a pass that read some targets and not others still counts as complete (phase 4) |
+| CLT-02 | High | A client that reports no scanner state is treated as clean | Phase 2 | fixed 85d07be, 61e96a0 |
+| CLT-03 | Medium | No heartbeat sequence above the frame layer; gaps and dropped analyses are invisible | Phase 2 | fixed 85d07be, 61e96a0 |
+| CLT-04 | Medium | No staleness check; a backwards clock silently resets the clock rules | Phase 2 | fixed 85d07be, 61e96a0 |
+| CLT-05 | Medium | Scanner health counts as risk against the player | Phase 2 | fixed 3d5e190, 61e96a0 |
+| CLT-06 | High | Transport authenticity and observation authenticity are not told apart | Phase 2 | fixed 3d5e190, 61e96a0, 4b60c1d (the limit itself stays, section 14) |
+| CLT-07 | High | The SDK does not check itself (user-mode limit) | Phase 2, set 2 (mitigations; the limit stays) | mitigated 294a9a4, 85d07be, 61e96a0; the limit stays; Windows code not run |
 | CLT-08 | Medium | Test hooks reachable in shipped builds | Phase 4 | open |
-| CLT-09 | High | The game-server SDK does not bind a token to the player | Phase 2 | open |
+| CLT-09 | High | The game-server SDK does not bind a token to the player | Phase 2 | fixed 472a4a6 |
 | CLT-10 | Medium | The software device key is a plain file | Phase 4 | open |
-| CLT-11 | Low | The heartbeat rate limiter discards findings | Phase 4 | open |
+| CLT-11 | Low | The heartbeat rate limiter discards findings | Phase 4 | partly 61e96a0 (the dropped heartbeats are counted and shown; their findings are still lost) |
 | CLT-12 | Medium | The kick channel fails open | Phase 5 | open |
 | ATT-01 | High | Attestation never expires in a session; the token does not date it | Phase 2 | open |
 | ATT-02 | Medium | Trust levels do not say what they do not prove | Phase 2 | open |
@@ -103,7 +103,7 @@ the source.
 | DOC-04 | Medium | README states a 1 in 1,000 false-positive rate without saying it is synthetic | Phase 3 | open |
 | DOC-05 | Medium | `dashboard-security.md`: "one reviewer action so far" | Phase 4 | fixed 8656ab0 |
 | DOC-06 | Low | `dashboard-security.md`: "every form carries a token" | Phase 4 | open |
-| DOC-07 | Low | `proto/README.md` says the gateway checks the client timestamp | Phase 2 | open |
+| DOC-07 | Low | `proto/README.md` says the gateway checks the client timestamp | Phase 2 | fixed 4b60c1d |
 | DOC-08 | Low | Stale comments: dashboard "read-only", store "Postgres follows", session "obfuscated" key | Phase 4 | open |
 | DOC-09 | Medium | README: attestation "proves" boot state, with no word on what it leaves unproven | Phase 2 | partly 8656ab0 (README; the trust-level table is set 3) |
 | DET-01 | High | Time-to-damage baseline is the same lobby | Phase 3 | open |
@@ -156,7 +156,10 @@ the source.
 | OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | open |
 | OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | open |
 | CLT-13 | Medium | The process hardening a game can switch on itself is unfinished | Phase 2, set 3 if it fits | open |
-| CI-04 | Medium | gosec reports 301 findings; the job is red until they are triaged | Phase 4 | open |
+| CI-04 | Medium | gosec reports 301 findings (334 at checkpoint 2); the job is red until they are triaged | Phase 4 | open |
+| CLT-14 | Low | Scan challenges are authenticated by the session channel only; the kinds a client answers are fixed in the SDK, not a signed list | Phase 4 | open |
+| CLT-15 | Medium | Scan challenges cover the SDK's own module only, not the game's code; no honey values; the companion does not check the SDK from outside | Phase 4 | open |
+| CLT-16 | Medium | The limits of the health signals (staleness, challenge deadlines, stall time) are chosen, not measured on real PCs | Phase 3 | open |
 | CI-05 | Low | Documents and plans assume Microsoft's signing service, which does not accept Tunisia | Phase 5 | open |
 
 ## 4. Documents against code
@@ -345,6 +348,62 @@ under `%LOCALAPPDATA%` gives a new key. The ban row records which kind of key it
 all, and show sibling accounts before a device ban.
 
 ## 6. Client trust and telemetry (brief, section 2)
+
+**Status after checkpoint 2 (`b1e400f`).** CLT-01 to CLT-06 and CLT-09 are closed as far
+as user mode allows, and the three mitigations for CLT-07 are in. How it works now is in
+`docs/SECURITY-ARCHITECTURE.md` and `proto/README.md` ("Heartbeat continuity and
+freshness", "Scanner state", "Scan challenges"). In short:
+
+- A scan job reports a pass that could not observe apart from one that did, with a reason,
+  and whether it cannot work on the system at all. The heartbeat carries those counts and
+  the state of the scanner. The gateway derives a coverage level for every session (full,
+  degraded, none, unknown), stores it with the telemetry and shows it with its reasons on
+  the session page. A client that says nothing about its scanner is unknown, not clean.
+- Heartbeats are numbered per session and echo the gateway's latest timestamp. A gap, a
+  repeat, a stale or unknown echo, and heartbeats the gateway itself discarded are each
+  recorded. A stale or repeated heartbeat does not feed the clock and stall rules. A client
+  clock that goes back is recorded instead of being silently excused.
+- The SDK compares its own code sections and export directory with its file, and reads
+  the scan worker's suspend count from another thread. The gateway sends scan challenges
+  (run this job now; a keyed digest of this random range of the SDK's code) bound to a
+  fresh nonce and a deadline, and judges the answers against the heartbeat's own counters
+  and against the SDK build the studio registered.
+- Every one of these is evidence of class `health` at tier advisory. It adds no risk, is
+  not read by the ban policy, raises no notice and kicks nobody.
+  `TestScannerHealthNeverReachesEnforcement` runs every such signal under the most
+  aggressive policy the gateway has (enforce, one strong finding, kicks and notices on)
+  and checks that nothing is banned, proposed, kicked or told, with a control showing that
+  the same setup does ban on one strong integrity finding.
+- The game-server SDK has `verify_for_player`, which refuses a valid token issued to
+  another player; the stub and the C++ sample use it.
+
+What is left open, on purpose or for lack of means:
+
+- **None of the Windows client code of this set was run.** The scan jobs' failure
+  reports, the self-check job, the answers to challenges inside the game process and the
+  suspend-count read are type-checked for `x86_64-pc-windows-gnu` and linted, nothing
+  more. The digests are tested on Linux against a synthetic PE image on both sides
+  (`proto/testvectors/selfcheck.json`); that a real `carthago_sentinel.dll` loaded by
+  Windows gives the digest the gateway computes from its file is **untested**. If the
+  loader changes bytes this code does not undo (anything besides base relocations and the
+  import table), an honest client would be recorded as `scan_challenge_mismatch`. That is
+  a health note and cannot ban, and it would be visible on the first real run.
+- A cheat with the game's privilege defeats all of it (CLT-07, section 14).
+- A pass that could read some of its targets and not others still counts as a completed
+  pass (CLT-01, rest). The companion's scans (`external.rs`) report no failures yet.
+- CLT-14: a challenge is authenticated by the session channel, which is bound to the
+  pinned gateway identity. It is not signed by a key kept offline. Because a challenge is
+  data of two fixed kinds and the client executes nothing from the gateway, a stolen
+  gateway gains only the ability to ask those two questions.
+- CLT-15: the code challenge covers the SDK's module. Extending it to the game's own
+  executable needs reference hashes per game build from the studio. Honey values and a
+  check of the SDK by the companion from outside were not built.
+- CLT-16: the heartbeat timeout plus 10 s for staleness, 30 s and 2 min challenge
+  deadlines and 20 s for a stalled worker are choices. How often an honest PC under load
+  crosses them is not measured. The cost of a wrong one is a line on the session page.
+- CLT-08, CLT-10, CLT-12 and the rest of CLT-11 are unchanged.
+
+The findings below are kept as they were found at `1eabd3a`.
 
 **CLT-01 (High). Scan failures never reach the gateway.**
 *Files:* `client/crates/carthago-scan/src/jobs/*.rs`, `external.rs`, `win.rs` (errors end in `continue` or an early return); `client/crates/carthago-sched/src/job.rs` (a job can report a finding or nothing); `proto/carthago/v1/handshake.proto:377-382` (`JobCoverage` has runs, overruns, quarantined).
@@ -753,7 +812,19 @@ erase a player.
   `TestDuplicatesAndExpiryCountForNothing`, `TestEvidenceCountsOnce`,
   `TestEvidenceProvenanceAndDurableDedup`.
 - No test of a heartbeat with no scanner state, of a backwards clock inside a session,
-  or of a telemetry gap.
+  or of a telemetry gap. *Added at checkpoint 2:*
+  `TestAClientThatSaysNothingIsUnknownNotClean`, `TestScannerProblemsAreCoverageNotGuilt`,
+  `TestAClockThatGoesBackIsRecorded`, `TestAStaleHeartbeatDoesNotMoveTheCounters`,
+  `TestHeartbeatNumbering`, `TestHeartbeatFreshness`, `TestRunJobChallenge`,
+  `TestSelfCodeChallenge`, `TestChallengeNobodyAnswersIsMissed`, `TestChallengesOverTheWire`,
+  `TestHeartbeatAnswerLimits`, `TestScannerHealthNeverReachesEnforcement`,
+  `TestStaleHeartbeatsDoNotFeedTheClockRules`, `TestCoverageIsRecordedWithTheTelemetry`,
+  `TestHealthRulesAreAdviceInTheTable`, `TestSessionPageShowsScanCoverage`,
+  `TestSDKBuilds`, `TestSDKCommand`, the `sdkref` tests, and in Rust the scheduler's
+  `tests/coverage.rs`, `carthago-scan`'s `selfcheck` and `link` tests and
+  `binds_the_token_to_the_player`.
+- Still missing: any test of the Windows scan jobs themselves (they need Windows), and a
+  test of the code digest against a module loaded by the Windows loader.
 - No test of attestation age; no test that a missing TPM gives level 0 or 1 through the
   whole handshake with a P-256 software key labelled as TPM beyond
   `TestTPMKeyWithoutAttestationGetsTrustLevel1`.
@@ -767,7 +838,9 @@ erase a player.
 These follow from running in user mode and are to be documented, not papered over:
 
 - A cheat with the same or higher privilege than the game can lie to, suspend or patch
-  the scanner (CLT-07).
+  the scanner (CLT-07). The self-checks and scan challenges of checkpoint 2 raise what
+  that costs and make the simple ways visible; a cheat that keeps a clean copy of the
+  SDK's code, or leaves the worker running and hides from it, answers them correctly.
 - A valid signature on telemetry says who sent it, not that it is true (CLT-06).
 - TPM attestation says how a machine booted, not what runs in the game process, and it
   can be relayed from another machine (ATT-06).
@@ -833,3 +906,72 @@ workflow uses `actions/setup-go`, which installs it the normal way.
 - Anything with a physical TPM.
 - The new dashboard forms (confirm, proposals, appeals, admin override) in a browser.
   Their handlers are tested over HTTP in `backend/internal/dashboard`.
+
+### Checkpoint 2: client trust and telemetry (`b1e400f`)
+
+**Commits.** `294a9a4` scan jobs report what they could not observe, and the worker
+answers challenges; `7cc960a` the reference digests in Go; `85d07be` the wire fields and
+the client side; `61e96a0` the gateway's link layer, the health rules, coverage, the store
+of SDK builds and the dashboard; `472a4a6` a game server accepts a token only for the
+player it names; `338c3ea` the vector check in CI; `4b60c1d` documents; `b1e400f` two
+corrections found by the run below.
+
+**Fixed.** CLT-01 (for a pass that could not observe at all), CLT-02 to CLT-06, CLT-09,
+DOC-07; CLT-07 mitigated with all three measures (self-checks, scan challenges, coverage),
+the limit itself stays; ENF-11 documented; CLT-11 partly. New and open: CLT-14, CLT-15,
+CLT-16. See the index and the status paragraph of section 6.
+
+**Found by the run and corrected in `b1e400f`.**
+
+- `carthago-demo -exit` failed at `4b60c1d` (9 of 10 chapters): the simulated client
+  answered challenges only for its own five jobs, so a story that names other jobs drew a
+  `scan_challenge_declined` record that the last chapter did not expect. The simulated
+  client now answers for the jobs its heartbeat reports. No rule and no expectation of the
+  demo was changed.
+- The staleness limit was three heartbeat intervals plus 10 s, which is shorter than the
+  heartbeat timeout in a configuration with a short interval, so a client that was only
+  silent could be recorded as stale. The limit is now the larger of three intervals and
+  the heartbeat timeout, plus 10 s. With the defaults (15 s, 45 s) it is 55 s as before.
+
+**Run on Linux x86-64, Go 1.27.4, Rust 1.100.0.** At `b1e400f` unless the row says
+otherwise:
+
+| Command | Result |
+| --- | --- |
+| `gofmt -l .`, `go mod verify`, `go vet ./...`, `go build ./...` | clean |
+| `go test -count=1 ./...` | 29 packages pass, none fails; 525 tests and subtests pass, 1 skipped, 0 fail |
+| `go test -race -count=1 -timeout 30m ./...` at `4b60c1d` | all packages pass, no data race reported, 10 min 15 s |
+| `go test -race -count=1` for `internal/gateway`, `internal/analyzer`, `internal/sdkref` at `b1e400f` | pass, no data race reported |
+| `govulncheck ./...` | no vulnerability in code that is called |
+| `gosec -exclude-generated ./...` | **fails**: 334 findings (CI-04). The 33 new ones are in files of this set: integer conversions of enum values and of values checked against a limit first (G115), and paths the operator gives the command line (G703). None was judged a defect |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy` with the Linux exclusions, and for `--target x86_64-pc-windows-gnu`, `-D warnings` | clean |
+| `cargo test --workspace --locked` with the Linux exclusions | 113 pass, 0 fail |
+| `cargo audit` | no advisory |
+| golden vectors regenerated, `git diff --exit-code` | no change |
+| Go and Rust vector tests, with the new scan challenge vector on both sides | pass |
+| 5 migration tests, 4 restart tests | pass |
+| `tools/carthago-e2e.sh` | PASS |
+| `tools/carthago-oracle-check.sh` | PASS |
+| `carthago-cs16-bridge` built, `TestCSMatchesThroughTheBridge` | pass |
+| `carthago-demo -exit` | `RESULT: PASS, 10 of 10 chapters as expected, 17 of 17 dashboard pages show data` |
+| `carthago-econ-sim -exit` | `RESULT: 4 of 4 scenarios passed` |
+| `carthago-shadow-sim -exit` | `RESULT: 5 of 5 scenes passed` |
+
+The full race run was not repeated after `b1e400f`; that commit changes one comparison in
+`internal/gateway/link.go` and the simulated client.
+
+**Not run.**
+
+- Every part of this set that runs in the game process on Windows: the failure reports of
+  the scan jobs, the self-check job (code sections, exports, suspend count of the worker),
+  and the answers to challenges. That code is type-checked and linted for
+  `x86_64-pc-windows-gnu` and nothing more. In particular, the digest of a code range of a
+  module loaded by the real Windows loader has not been compared with the digest the
+  gateway computes from the file; the two are compared only on the synthetic image of the
+  test vector.
+- The workflows on GitHub Actions, the PowerShell scripts, the scripts that need Wine,
+  anything with a physical TPM: as at checkpoint 1.
+- The coverage block of the session page in a browser. It is tested over HTTP.
+- No measurement of how often the health signals fire for honest players on real PCs
+  (CLT-16).
