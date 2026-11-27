@@ -1,0 +1,176 @@
+# Running the gateway
+
+What an operator needs to run `carthago-gateway` as a service: how it reports its health,
+what it measures, how it stops and starts again, how its data is backed up and how long
+it is kept. The measurements behind the capacity figures are in
+[`load-testing.md`](load-testing.md).
+
+The store is SQLite: one file, `gateway.db`, in the data directory (`-data`), next to the
+gateway's keys. One gateway process owns a data directory.
+
+## Health
+
+| Path | Where | Answer |
+| --- | --- | --- |
+| `GET /healthz` | `-listen` and `-ops-listen` | `200 ok` while the process serves HTTP. It checks nothing else: use it as a liveness probe. |
+| `GET /readyz` | `-listen` and `-ops-listen` | `200 ready` when the store answers and the gateway is not stopping; otherwise `503` with the name of the check that failed (`store`, `shutting down`) and nothing else. Use it to decide whether to send players here. |
+
+`/readyz` turns `503` the moment a shutdown begins, before connections are closed, so a
+load balancer can stop sending new players first.
+
+## Metrics
+
+`-ops-listen ADDR` starts a second listener with `/metrics` in the Prometheus text
+format, and the two health paths. It is off by default.
+
+- On a loopback address it needs no token.
+- On any other address the gateway refuses to start without a bearer token of at least 16
+  characters: set `CARTHAGO_OPS_TOKEN` (preferred, it does not show in a process list) or
+  `-ops-token`. Scrapers send `Authorization: Bearer <token>`. The numbers say how many
+  players are online; keep the listener on a private network either way.
+
+No metric has a label taken from a request: label values come from fixed lists in the
+code, and a family holds at most 64 series. The registry is part of the gateway
+(`backend/internal/metrics`); no client library was added.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `carthago_sessions_active` | gauge | Sessions with a running heartbeat deadline. |
+| `carthago_sessions_started_total` | counter | Sessions issued by a completed handshake. |
+| `carthago_sessions_recovered_total` | counter | Sessions that were live when the last process stopped and were given a deadline at this start. |
+| `carthago_sessions_kicked_total{reason}` | counter | Sessions the gateway ended: `heartbeat_timeout`, `protocol_violation`, `banned`, `integrity_violation`, `other`. |
+| `carthago_session_store_errors_total{op}` | counter | Session rows the store refused to write. Anything above zero needs a look at the disk. |
+| `carthago_handshakes_total{result}` | counter | `ok`, `rejected` (the client's fault), `banned`, `busy` (the handshake limits), `shutting_down`, `error` (the gateway's fault). |
+| `carthago_handshake_duration_seconds` | histogram | First frame of a successful handshake to its session. |
+| `carthago_handshakes_in_progress` | gauge | Handshakes holding a slot of `-max-handshakes`. |
+| `carthago_heartbeats_total{result}` | counter | `accepted`, `rate_limited`, `not_analysed` (accepted, but the analysis queue was full), `invalid`. |
+| `carthago_client_connections`, `carthago_gameserver_connections`, `carthago_ingest_connections` | gauge | Open WebSockets by kind. |
+| `carthago_ingest_batches_total{result}` | counter | Gameplay batches: `accepted`, `duplicate`, `busy` (the game server retries), `invalid`, `error`. |
+| `carthago_gameserver_slow_closed_total` | counter | Game-server channels closed because the game server was not reading. |
+| `carthago_attestation_changes_total{change}` | counter | Sessions whose trust level changed mid-session: `expired`, `renewed`. |
+| `carthago_pipeline_queue_depth`, `_queue_capacity`, `carthago_pipeline_dropped_total` | gauge, gauge, counter | The analysis queue. A heartbeat that finds it full is acknowledged and not analysed; a gameplay batch is answered busy and sent again. |
+| `carthago_oracle_queue_depth`, `_queue_capacity`, `carthago_oracle_dropped_total` | gauge, gauge, counter | The Oracle's scoring queue, when the Oracle is on. |
+| `carthago_retention_runs_total{result}`, `carthago_retention_rows_pruned_total`, `carthago_retention_sessions_held` | counter, counter, gauge | Pruning (below), when `-retention-days` is set. |
+| `carthago_shutting_down` | gauge | 1 once a shutdown began. |
+| `carthago_uptime_seconds`, `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes` | gauge | The process. |
+
+What to alert on: `carthago_pipeline_dropped_total` or `carthago_oracle_dropped_total`
+rising (analysis is being skipped: raise `-analysis-queue` or add capacity),
+`carthago_session_store_errors_total` above zero, `carthago_handshakes_total{result="error"}`
+rising, `/readyz` not 200, and `carthago_sessions_kicked_total{reason="heartbeat_timeout"}`
+jumping without a restart (players are losing their connection).
+
+A drop is never silent: the counters above count each one and the log carries a warning
+with the total at most once a minute. The queue does not block instead, on purpose: a
+heartbeat that waited for analysis would run into its own deadline and the player would
+be kicked for the gateway's load.
+
+## Logs
+
+Logs go to standard error. `-log-format json` writes one JSON object per line for a log
+collector; the default is text. A line names a session id and a player's hashed id where
+it needs to, never a token, a key or a player's chat or report text. Player hashes are
+identifiers of people: keep the logs no longer than the data they describe (below), and
+restrict who reads them the same way.
+
+## Stopping and starting
+
+On `SIGTERM` or an interrupt the gateway stops in this order, within `-shutdown-timeout`
+(20 s by default):
+
+1. `/readyz` answers 503 and new WebSockets are refused with `503` and `Retry-After: 5`.
+2. Heartbeat deadlines stop, so no session is kicked for the shutdown itself.
+3. Every open WebSocket is closed with code 1001 ("gateway restarting"): clients, game
+   servers and gameplay streams. A peer that does not answer the close is cut after 5 s.
+4. The HTTP servers finish their requests, then the background loops and the ban
+   service's timers stop.
+5. The analysis queue is drained and the Oracle is closed.
+6. The store is closed last, and the process exits.
+
+Sessions that were live stay `active` in the store. The next process reads them back at
+its start, before it listens:
+
+- A recovered session cannot be continued: the keys of its encrypted channel lived in the
+  process that stopped. Its client signs in again, as it does after any lost connection,
+  and gets a new session.
+- The old session keeps a deadline of `-restart-grace` (default: `-hb-timeout`) from the
+  start. Game servers that watch it are told it is known. At the deadline it is kicked
+  with `heartbeat_timeout` and its watchers get the Kick, so a player who did not come
+  back is removed from the match as after any timeout. A ban ends it at once.
+- Deadlines of recovered sessions are a millisecond apart, over at most one more grace
+  period, so that thousands of them do not write to the store in the same instant.
+
+A ban that was waiting to take effect when the gateway stopped (a studio's delay for
+automatic bans) is armed again at the start, so it ends its player's sessions when its
+time comes, also sessions that began after the restart. The shadow pool's bans are swept
+every 15 seconds as before.
+
+What a restart costs a player is one reconnect. Measured figures are in
+`load-testing.md`. A gateway that is killed (`SIGKILL`) is recovered the same way: its
+sessions were written as active when they began.
+
+`-tls-dev-cert` (a self-signed certificate) is refused on an address other than loopback.
+The listener for players has HTTP limits: 10 s for request headers, 30 s for a request,
+60 s for an answer, 2 minutes idle, 64 KiB of headers; WebSockets have their own limits.
+
+## Backup and restore
+
+```
+carthago-gateway backup -data /var/lib/carthago -out /backups/carthago-2026-11-27
+```
+
+The command works while the gateway runs. It copies the database through SQLite as one
+consistent file (a plain file copy of a database in use can be torn), copies every other
+file of the data directory with its permissions, and opens and checks the copy before it
+reports success. The target directory must not exist; it is created readable by its owner
+only.
+
+A backup holds the gateway's private keys (`identity.key`, `token.key`, `review.key`, the
+dashboard's keys): whoever reads it can issue sessions and notices in the gateway's name.
+Store it encrypted and with the same access as the keys themselves.
+
+To restore: stop the gateway, put the backup directory in the data directory's place (or
+start with `-data` pointing at it), start the gateway. Sessions that were live at the
+time of the backup are treated like sessions after a restart. Everything written after
+the backup is gone, including bans: take backups at least daily, and before every
+upgrade (a newer gateway migrates the database forward; there is no way back except a
+backup).
+
+Try a restore before it is needed: `carthago-gateway bans list -data <backup> -tenant <id>`
+opens the copy without a gateway.
+
+## Retention
+
+By default nothing below is ever deleted. `-retention-days N` (at least 90) makes the
+gateway remove, a minute after its start and then every hour:
+
+- ended sessions older than N days, with their attestations, telemetry, evidence, driver
+  lists and Oracle scores;
+- evidence older than N days that names no session on record;
+- device keys not seen for N days that no remaining session, attestation or ban names.
+
+Held, whatever their age: the sessions and evidence of a player or device with a ban that
+is in force or ended less than N days ago, of a player with an open ban proposal, and
+sessions a person labelled. That is what an appeal or a review asks for. When the ban is
+lifted or has ended for N days, the next run removes them.
+
+Not touched by this: bans, proposals and appeals (the record of a decision), labels,
+review cases, the economy ledger, and the dashboard's accounts and audit log. Gameplay
+batches, match replays, chat findings and player reports have their own shorter periods
+and are pruned as before.
+
+90 days is the shortest period accepted because evidence counts toward a ban for up to 90
+days; removing it sooner would change what the ban policy sees.
+
+```
+carthago-gateway prune -data /var/lib/carthago -older-than-days 180 -dry-run
+carthago-gateway prune -data /var/lib/carthago -older-than-days 180
+```
+
+do one run by hand; `-dry-run` only counts. Deleted rows free pages inside the file; the
+file does not shrink by itself. A backup is written without the free pages.
+
+Pruning works in transactions of 200 sessions, so heartbeats are not held up behind it.
+
+There is no command yet that erases one player on request; see the open findings in the
+security audit.

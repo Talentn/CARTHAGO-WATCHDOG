@@ -274,7 +274,7 @@ func childEnv(env []string) []string {
 }
 
 func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- the model file the operator configured
 	if err != nil {
 		return "", err
 	}
@@ -308,14 +308,14 @@ func (r *Runtime) ensure(ctx context.Context) error {
 		return err
 	}
 	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
+	l.Close() // #nosec G104 -- the port is released for the child process; the listener was never used
 	var kb [24]byte
 	if _, err := rand.Read(kb[:]); err != nil {
 		return err
 	}
 	key := hex.EncodeToString(kb[:])
 	threads := strconv.Itoa(r.cfg.Threads)
-	cmd := exec.Command(r.server,
+	cmd := exec.Command(r.server, // #nosec G204 -- the model server and model the operator configured; no argument comes from a request
 		"-m", r.model, "--host", "127.0.0.1", "--port", strconv.Itoa(port),
 		"-c", strconv.Itoa(r.cfg.ContextTokens), "-t", threads, "-tb", threads,
 		// One slot and no cache of earlier prompts: memory stays at the model plus one
@@ -361,7 +361,7 @@ func (r *Runtime) ensure(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		resp.Body.Close()
+		resp.Body.Close() // #nosec G104 -- a health probe: only the status is read
 		if resp.StatusCode == http.StatusOK {
 			break
 		}

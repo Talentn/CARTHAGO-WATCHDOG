@@ -193,7 +193,7 @@ func Batches(spec Spec) []*pb.GameplayBatch {
 	}
 	enc := NewEncoder(spec)
 	var out []*pb.GameplayBatch
-	last := uint32(spec.Seconds) * spec.TickRate
+	last := uint32(spec.Seconds) * spec.TickRate // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 	Run(spec, func(f *Frame) {
 		enc.Frame(f)
 		if f.Tick%spec.TickRate == 0 || f.Tick == last {
@@ -288,7 +288,7 @@ func WriteScenario(w io.Writer, spec Spec) error {
 	bw := bufio.NewWriterSize(w, 1<<16)
 	g := YardGeometry()
 	fmt.Fprintln(bw, "carthago-scenario 1")
-	fmt.Fprintf(bw, "match %s %s %d %d\n", spec.MatchID, ModeName(spec.Mode), spec.TickRate, uint32(spec.Seconds)*spec.TickRate)
+	fmt.Fprintf(bw, "match %s %s %d %d\n", spec.MatchID, ModeName(spec.Mode), spec.TickRate, uint32(spec.Seconds)*spec.TickRate) // #nosec G115 -- synthetic match data: slots, counts and seconds are small numbers the generator chose
 	fmt.Fprintf(bw, "map %s %d %s\n", g.MapId, g.Version, ModeName(g.Mode))
 	for _, o := range g.Occluders {
 		fmt.Fprintf(bw, "occluder %d %d %s\n", o.ZMinCm, o.ZMaxCm, ints(o.XyCm))

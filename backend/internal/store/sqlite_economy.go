@@ -25,7 +25,7 @@ func (s *SQLite) ListEconomyEntries(ctx context.Context, tenant string, f Econom
 	q := `SELECT id, event_id, player_hash, currency, amount, source, counterparty, at_ms, received_ms, dirty, dirty_from FROM economy_entries WHERE tenant_id = ?`
 	args := []any{tenant}
 	add := func(cond string, v any) {
-		q += " AND " + cond
+		q += " AND " + cond // #nosec G202 -- cond is a constant of the callers below; every value is bound
 		args = append(args, v)
 	}
 	if f.PlayerHash != "" {

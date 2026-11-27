@@ -140,11 +140,11 @@ func (r *Ref) Answer(nonce []byte, rva, n uint32) (answer []byte, ok bool) {
 func (r *Ref) Pick(pick func(n uint32) uint32) (rva, n uint32) {
 	total := uint32(0)
 	for _, s := range r.Sections {
-		total += uint32(len(s.Data))
+		total += uint32(len(s.Data)) // #nosec G115 -- the sections of one registered build, bounded together by maxCode (64 MiB) when it was parsed
 	}
 	at := pick(total)
 	for _, s := range r.Sections {
-		size := uint32(len(s.Data))
+		size := uint32(len(s.Data)) // #nosec G115 -- the sections of one registered build, bounded together by maxCode (64 MiB) when it was parsed
 		if at >= size {
 			at -= size
 			continue
@@ -166,7 +166,7 @@ func RunJobAnswer(nonce []byte, id uint64, job string, runsCompleted uint64) []b
 	var b [8]byte
 	binary.LittleEndian.PutUint64(b[:], id)
 	m.Write(b[:])
-	binary.LittleEndian.PutUint32(b[:4], uint32(len(job)))
+	binary.LittleEndian.PutUint32(b[:4], uint32(len(job))) // #nosec G115 -- the name of a scanner job, a few bytes
 	m.Write(b[:4])
 	m.Write([]byte(job))
 	binary.LittleEndian.PutUint64(b[:], runsCompleted)
@@ -177,10 +177,10 @@ func RunJobAnswer(nonce []byte, id uint64, job string, runsCompleted uint64) []b
 // Encode is the stored form of a build: its sections, one after the other.
 func (r *Ref) Encode() []byte {
 	var out []byte
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(r.Sections)))
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(r.Sections))) // #nosec G115 -- the sections of one registered build, bounded together by maxCode (64 MiB) when it was parsed
 	for _, s := range r.Sections {
 		out = binary.LittleEndian.AppendUint32(out, s.RVA)
-		out = binary.LittleEndian.AppendUint32(out, uint32(len(s.Data)))
+		out = binary.LittleEndian.AppendUint32(out, uint32(len(s.Data))) // #nosec G115 -- the sections of one registered build, bounded together by maxCode (64 MiB) when it was parsed
 		out = append(out, s.Data...)
 	}
 	return out

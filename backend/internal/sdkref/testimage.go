@@ -14,7 +14,7 @@ func TestImage(code []byte, relocs []uint32) []byte {
 		characteristicsDLL = 0x2022
 	)
 	textSize := (len(code) + 0xfff) &^ 0xfff
-	edataRVA := uint32(textRVA + textSize)
+	edataRVA := uint32(textRVA + textSize) // #nosec G115 -- builds a test image from constants of this file
 	relocRVA := edataRVA + 0x1000
 	edataRaw := textRaw + textSize
 	relocRaw := edataRaw + sectionSize
@@ -38,7 +38,7 @@ func TestImage(code []byte, relocs []uint32) []byte {
 	le.PutUint32(f[opt+116:], sectionSize)
 	// One block of relocations per page that has any, each padded to four bytes.
 	var relocData []byte
-	for page := uint32(textRVA); page < uint32(textRVA+textSize); page += 0x1000 {
+	for page := uint32(textRVA); page < uint32(textRVA+textSize); page += 0x1000 { // #nosec G115 -- builds a test image from constants of this file
 		var entries []uint16
 		for _, r := range relocs {
 			if r&^0xfff == page {
@@ -52,7 +52,7 @@ func TestImage(code []byte, relocs []uint32) []byte {
 			entries = append(entries, 0)
 		}
 		relocData = le.AppendUint32(relocData, page)
-		relocData = le.AppendUint32(relocData, uint32(8+2*len(entries)))
+		relocData = le.AppendUint32(relocData, uint32(8+2*len(entries))) // #nosec G115 -- builds a test image from constants of this file
 		for _, e := range entries {
 			relocData = le.AppendUint16(relocData, e)
 		}
@@ -61,15 +61,15 @@ func TestImage(code []byte, relocs []uint32) []byte {
 		panic("sdkref: too many relocations for the test image")
 	}
 	le.PutUint32(f[opt+112+5*8:], relocRVA)
-	le.PutUint32(f[opt+116+5*8:], uint32(len(relocData)))
+	le.PutUint32(f[opt+116+5*8:], uint32(len(relocData))) // #nosec G115 -- builds a test image from constants of this file
 	for i, s := range []struct {
 		name            string
 		va, raw, size   uint32
 		characteristics uint32
 	}{
-		{".text", textRVA, textRaw, uint32(textSize), 0x60000020},
-		{".edata", edataRVA, uint32(edataRaw), sectionSize, 0x40000040},
-		{".reloc", relocRVA, uint32(relocRaw), sectionSize, 0x42000040},
+		{".text", textRVA, textRaw, uint32(textSize), 0x60000020},       // #nosec G115 -- builds a test image from constants of this file
+		{".edata", edataRVA, uint32(edataRaw), sectionSize, 0x40000040}, // #nosec G115 -- builds a test image from constants of this file
+		{".reloc", relocRVA, uint32(relocRaw), sectionSize, 0x42000040}, // #nosec G115 -- builds a test image from constants of this file
 	} {
 		at := opt + optSize + i*40
 		copy(f[at:], s.name)

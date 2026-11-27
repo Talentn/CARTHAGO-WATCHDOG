@@ -181,7 +181,7 @@ func NewPseudonymiser(key []byte) *Pseudonymiser { return &Pseudonymiser{key: ke
 func (p *Pseudonymiser) name(prefix string, parts ...string) string {
 	h := hmac.New(sha256.New, p.key)
 	for _, s := range parts {
-		h.Write([]byte{byte(len(s) >> 8), byte(len(s))})
+		h.Write([]byte{byte(len(s) >> 8), byte(len(s))}) // #nosec G115 -- a two-byte length prefix inside a MAC; the parts are identifiers of a few dozen bytes
 		h.Write([]byte(s))
 	}
 	return prefix + hex.EncodeToString(h.Sum(nil)[:5])

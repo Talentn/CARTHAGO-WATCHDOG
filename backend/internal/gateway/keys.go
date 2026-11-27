@@ -41,7 +41,7 @@ type PublicKeys struct {
 }
 
 func loadOrCreateSeed(path string) (ed25519.PrivateKey, error) {
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- a key file in the data directory the operator named
 		seed, err := hex.DecodeString(strings.TrimSpace(string(b)))
 		if err != nil || len(seed) != ed25519.SeedSize {
 			return nil, fmt.Errorf("%s: want a %d-byte hex seed", path, ed25519.SeedSize)
@@ -95,5 +95,5 @@ func (k *Keys) WritePublic(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return os.WriteFile(path, append(b, '\n'), 0o644) // #nosec G306 -- public-keys.json holds public keys only and is handed to studios
 }

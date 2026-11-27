@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"sort"
 	"sync"
 )
 
@@ -52,6 +53,23 @@ func (m *Memory) UpsertDevice(_ context.Context, d *Device) error {
 	m.devices[d.DeviceID] = *d
 	return nil
 }
+
+// ActiveSessions returns every session held as active, oldest first.
+func (m *Memory) ActiveSessions(_ context.Context) ([]Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Session
+	for _, s := range m.sessions {
+		if s.State == SessionActive {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+// Ping always succeeds: the memory store has nothing that can stop answering.
+func (m *Memory) Ping(context.Context) error { return nil }
 
 func (m *Memory) PutSession(_ context.Context, s *Session) error {
 	m.mu.Lock()

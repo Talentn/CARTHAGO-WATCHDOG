@@ -33,7 +33,7 @@ func main() {
 	must(err)
 	self, err := sdkref.BuildVector()
 	must(err)
-	must(os.MkdirAll(*out, 0o755))
+	must(os.MkdirAll(*out, 0o755)) // #nosec G301 -- test vectors are public and committed to the repository
 	write(*out, "token.json", tok)
 	write(*out, "handshake.json", hs)
 	write(*out, "aead.json", aead)
@@ -44,7 +44,7 @@ func main() {
 func write(dir, name string, v any) {
 	b, err := json.MarshalIndent(v, "", "  ")
 	must(err)
-	must(os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o644))
+	must(os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o644)) // #nosec G306 -- test vectors are public and committed to the repository
 	log.Printf("wrote %s", filepath.Join(dir, name))
 }
 

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"sort"
 	"time"
 
@@ -42,6 +43,11 @@ const (
 
 	// MaxMapID is the longest map name kept with a recording, in bytes.
 	MaxMapID = 128
+	// MaxTimeMs is the latest match time a recording holds, a little under 25 days: its
+	// times are 32-bit. A game server that reports a later tick has that part left out and
+	// the recording marked truncated, where the conversions below would wrap it into a
+	// time before the start of the match.
+	MaxTimeMs = math.MaxInt32
 	// gapSteps: a player whose next position is more than this many steps away is not in
 	// play in between (dead, left, not spawned). The dashboard's player uses the same.
 	gapSteps = 8
@@ -162,9 +168,13 @@ func (r *Recorder) Add(b *pb.GameplayBatch, at time.Time) {
 		var x, y int32
 		for i := 0; i < len(m.XCm) && i < len(m.YCm); i++ {
 			x, y = x+m.XCm[i], y+m.YCm[i]
-			t := r.ms(m.FirstTick + uint32(i)*stride)
+			t := r.ms(m.FirstTick + uint32(i)*stride) // #nosec G115 -- i is below the number of samples in one batch
+			if t > MaxTimeMs {
+				r.truncated = true
+				break
+			}
 			end = max(end, t)
-			step := int32(t / StepMs)
+			step := int32(t / StepMs) // #nosec G115 -- t is at most MaxTimeMs
 			if n := len(p.T); n > 0 && p.T[n-1] >= step {
 				if p.T[n-1] == step {
 					p.X[n-1], p.Y[n-1] = x, y
@@ -189,9 +199,13 @@ func (r *Recorder) Add(b *pb.GameplayBatch, at time.Time) {
 			continue
 		}
 		for i, yaw := range a.Yaw {
-			t := r.ms(a.FirstTick + uint32(i))
+			t := r.ms(a.FirstTick + uint32(i)) // #nosec G115 -- i is below the number of samples in one batch
+			if t > MaxTimeMs {
+				r.truncated = true
+				break
+			}
 			end = max(end, t)
-			step := int32(t / StepMs)
+			step := int32(t / StepMs) // #nosec G115 -- t is at most MaxTimeMs
 			// The view at the last tick of a step stands for the step, and for the steps
 			// after it until a newer one is known.
 			j := sort.Search(len(p.T), func(k int) bool { return p.T[k] >= step })
@@ -202,12 +216,16 @@ func (r *Recorder) Add(b *pb.GameplayBatch, at time.Time) {
 	}
 	for _, s := range b.Shots {
 		t := r.ms(s.Tick)
+		if t > MaxTimeMs {
+			r.truncated = true
+			continue
+		}
 		end = max(end, t)
 		if len(r.shots) >= MaxShots {
 			r.truncated = true
 			continue
 		}
-		shot := Shot{int32(t), int32(s.Slot), s.TargetSlot, 0, 0}
+		shot := Shot{int32(t), int32(s.Slot), s.TargetSlot, 0, 0} // #nosec G115 -- t is at most MaxTimeMs; the slot is a key, and one beyond 31 bits names no player of the recording
 		if s.Hit {
 			shot[3] = 1
 		}
@@ -218,7 +236,7 @@ func (r *Recorder) Add(b *pb.GameplayBatch, at time.Time) {
 	}
 	r.endMs = end
 	if len(r.batches) < maxBatches {
-		r.batches = append(r.batches, [3]int64{int64(b.BatchSeq), end, at.UnixMilli()})
+		r.batches = append(r.batches, [3]int64{int64(b.BatchSeq), end, at.UnixMilli()}) // #nosec G115 -- a batch number, counted from zero by the game server
 	}
 }
 

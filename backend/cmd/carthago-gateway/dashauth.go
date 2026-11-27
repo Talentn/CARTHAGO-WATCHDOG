@@ -86,7 +86,7 @@ const dashboardKeyFile = "dashboard-secret.key"
 // has to enrol their authenticator app again.
 func loadOrCreateDashboardKey(dir string) ([]byte, error) {
 	path := filepath.Join(dir, dashboardKeyFile)
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- the dashboard key file in the data directory the operator named
 		key, err := hex.DecodeString(strings.TrimSpace(string(b)))
 		if err != nil || len(key) < 32 {
 			return nil, fmt.Errorf("%s: want at least 64 hex characters", path)
@@ -102,12 +102,12 @@ func loadOrCreateDashboardKey(dir string) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- the dashboard key file in the data directory the operator named
 	if err != nil {
 		return nil, err
 	}
 	if _, err := f.WriteString(hex.EncodeToString(key) + "\n"); err != nil {
-		f.Close()
+		f.Close() // #nosec G104 -- already returning the error that matters
 		return nil, err
 	}
 	return key, f.Close()
@@ -185,7 +185,7 @@ func dashboardUserCommand(args []string, stdin io.Reader, stdout, stderr io.Writ
 	// The usual mistake is the wrong directory, and a new empty database there would take
 	// the account without a word while the running dashboard never sees it.
 	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil {
+	if _, err := os.Stat(dbPath); err != nil { // #nosec G703 -- the data directory the operator names on the command line
 		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with (it creates the database at its first start)", dbPath))
 	}
 	st, err := store.OpenSQLite(dbPath)

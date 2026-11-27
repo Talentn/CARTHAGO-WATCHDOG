@@ -98,7 +98,7 @@ func Fit(rows []Row, p Params) (*oracle.Model, error) {
 				bin[f][i] = -1
 				continue
 			}
-			bin[f][i] = int16(sort.Search(len(cuts[f]), func(k int) bool { return cuts[f][k] > x }))
+			bin[f][i] = int16(sort.Search(len(cuts[f]), func(k int) bool { return cuts[f][k] > x })) // #nosec G115 -- a bin index, at most the number of cuts of one feature (a few hundred)
 		}
 	}
 

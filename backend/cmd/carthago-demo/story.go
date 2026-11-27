@@ -68,15 +68,15 @@ func beat(n int, elapsed time.Duration) *pb.Heartbeat {
 	const boot = 3 * time.Hour
 	at := boot + elapsed
 	hb := &pb.Heartbeat{
-		Time: &pb.TimeSample{QpcNs: uint64(at), TickCountMs: uint64(at.Milliseconds()), InterruptTime_100Ns: uint64(at / 100)},
-		Sched: &pb.SchedSummary{WorkerCpuNs: uint64(float64(elapsed) * 0.0035), Slices: uint64(elapsed / (100 * time.Millisecond)), SliceCpuMaxNs: 410_000,
-			Frames: uint64(elapsed / (7 * time.Millisecond)), InputThreadCpuNs: uint64(float64(elapsed) * 0.0002)},
+		Time: &pb.TimeSample{QpcNs: uint64(at), TickCountMs: uint64(at.Milliseconds()), InterruptTime_100Ns: uint64(at / 100)}, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+		Sched: &pb.SchedSummary{WorkerCpuNs: uint64(float64(elapsed) * 0.0035), Slices: uint64(elapsed / (100 * time.Millisecond)), SliceCpuMaxNs: 410_000, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+			Frames: uint64(elapsed / (7 * time.Millisecond)), InputThreadCpuNs: uint64(float64(elapsed) * 0.0002)}, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	}
 	for i, j := range scanJobs {
-		hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: uint64(elapsed/time.Second) / uint64(2+i)})
+		hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: uint64(elapsed/time.Second) / uint64(2+i)}) // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	}
-	events := uint64(elapsed / (8 * time.Millisecond))
-	hb.Input = &pb.InputStats{MouseEvents: events, Injected: events / 500, FocusedMs: uint64(elapsed.Milliseconds())}
+	events := uint64(elapsed / (8 * time.Millisecond))                                                                // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+	hb.Input = &pb.InputStats{MouseEvents: events, Injected: events / 500, FocusedMs: uint64(elapsed.Milliseconds())} // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	if n == 0 {
 		hb.Findings = append(hb.Findings,
 			&pb.Finding{Job: "mitigations", Code: uint32(pb.FindingCode_FINDING_CODE_MITIGATIONS), A: 3},

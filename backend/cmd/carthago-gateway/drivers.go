@@ -70,10 +70,10 @@ func driversCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	set := cmd == "pool" && (*on || *off)
 	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil && !set {
+	if _, err := os.Stat(dbPath); err != nil && !set { // #nosec G703 -- the data directory the operator names on the command line
 		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
 	}
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+	if err := os.MkdirAll(*dataDir, 0o700); err != nil { // #nosec G703 -- the data directory the operator names on the command line
 		return fail(err)
 	}
 	st, err := store.OpenSQLite(dbPath)

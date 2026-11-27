@@ -348,5 +348,5 @@ func writeBench(w io.Writer, results []benchResult) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.1f\t%.1f\t%.1f\t%s\t%.0f/%.0f\n", r.Analyst, size, frac(r.Valid, r.Cases), frac(r.CheatRight, r.Cheat), frac(r.CheatExact, r.Cheat),
 			frac(r.CheatEscalate, r.Cheat), frac(r.FlaggedAccuse, r.Flagged), frac(r.FlaggedReview, r.Flagged), frac(r.CleanAccuse, r.Clean), r.MedianSeconds, r.P90Seconds, r.FirstSeconds, rss, r.TokensIn, r.TokensOut)
 	}
-	tw.Flush()
+	tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
 }

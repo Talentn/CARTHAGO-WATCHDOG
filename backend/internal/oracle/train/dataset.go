@@ -128,7 +128,7 @@ func (r *rng) next() uint64 {
 }
 func (r *rng) unit() float64                { return float64(r.next()>>11) / (1 << 53) }
 func (r *rng) between(a, b float64) float64 { return a + (b-a)*r.unit() }
-func (r *rng) intn(n int) int               { return int(r.next() % uint64(n)) }
+func (r *rng) intn(n int) int               { return int(r.next() % uint64(n)) } // #nosec G115 -- the remainder is below n, an int
 func (r *rng) chance(p float64) bool        { return r.unit() < p }
 func (r *rng) normal() float64 {
 	return math.Sqrt(-2*math.Log(1-r.unit())) * math.Cos(2*math.Pi*r.unit())
@@ -207,7 +207,7 @@ var honestRoles = []synth.Role{synth.RoleLegit, synth.RoleLegit, synth.RoleLegit
 var cheatWeights = []float64{1, 1.4, 1, 1, 1.4, 0.7, 0.8, 0.7, 0.8, 1, 0.6, 1}
 
 func finding(code pb.FindingCode, job string, a, b uint64, detail string) *pb.Finding {
-	return &pb.Finding{Job: job, Code: uint32(code), A: a, B: b, Detail: detail}
+	return &pb.Finding{Job: job, Code: uint32(code), A: a, B: b, Detail: detail} // #nosec G115 -- an enum constant of the protocol
 }
 
 func expectedHeadshot(mmr int32) float64 {
@@ -254,27 +254,27 @@ func honestPlay(r *rng, mmr int32) play {
 func tamperFindings(r *rng, n int) []*pb.Finding {
 	kinds := []func() *pb.Finding{
 		func() *pb.Finding {
-			return finding(pb.FindingCode_FINDING_CODE_UNBACKED_EXEC, "memory_region_walk", 0x1f00000+uint64(r.intn(4096))<<12,
+			return finding(pb.FindingCode_FINDING_CODE_UNBACKED_EXEC, "memory_region_walk", 0x1f00000+uint64(r.intn(4096))<<12, // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 				0x4000|uint64(pb.UnbackedFlags_UNBACKED_FLAGS_PRIVATE|pb.UnbackedFlags_UNBACKED_FLAGS_WRITABLE|pb.UnbackedFlags_UNBACKED_FLAGS_PE_SIGNATURE|pb.UnbackedFlags_UNBACKED_FLAGS_MZ_HEADER)<<48, "")
 		},
 		func() *pb.Finding {
-			return finding(pb.FindingCode_FINDING_CODE_UNBACKED_EXEC, "memory_region_walk", 0x2a00000+uint64(r.intn(4096))<<12,
+			return finding(pb.FindingCode_FINDING_CODE_UNBACKED_EXEC, "memory_region_walk", 0x2a00000+uint64(r.intn(4096))<<12, // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 				0x2000|uint64(pb.UnbackedFlags_UNBACKED_FLAGS_PRIVATE|pb.UnbackedFlags_UNBACKED_FLAGS_MZ_HEADER)<<48, "")
 		},
 		func() *pb.Finding {
-			return finding(pb.FindingCode_FINDING_CODE_IMAGE_NOT_IN_LOADER, "module_inventory", 0x7ff500000000+uint64(r.intn(256))<<16, 0, "module.dll")
+			return finding(pb.FindingCode_FINDING_CODE_IMAGE_NOT_IN_LOADER, "module_inventory", 0x7ff500000000+uint64(r.intn(256))<<16, 0, "module.dll") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		},
 		func() *pb.Finding {
-			return finding(pb.FindingCode_FINDING_CODE_THREAD_START_UNBACKED, "thread_starts", 0x1f10000+uint64(r.intn(256))<<12, 0, "")
+			return finding(pb.FindingCode_FINDING_CODE_THREAD_START_UNBACKED, "thread_starts", 0x1f10000+uint64(r.intn(256))<<12, 0, "") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		},
 		func() *pb.Finding {
-			return finding(pb.FindingCode_FINDING_CODE_API_HOOK, "api_hooks", uint64(r.intn(1<<20)), uint64(pb.WatchedApi_WATCHED_API_NTDLL_NT_QUERY_VIRTUAL_MEMORY), "")
+			return finding(pb.FindingCode_FINDING_CODE_API_HOOK, "api_hooks", uint64(r.intn(1<<20)), uint64(pb.WatchedApi_WATCHED_API_NTDLL_NT_QUERY_VIRTUAL_MEMORY), "") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		},
 		func() *pb.Finding {
-			return finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, "text_integrity", 0x7ffb20001000+uint64(r.intn(4096))<<4, 0, "d3d9.dll>?")
+			return finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, "text_integrity", 0x7ffb20001000+uint64(r.intn(4096))<<4, 0, "d3d9.dll>?") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		},
 		func() *pb.Finding {
-			return finding(pb.FindingCode_FINDING_CODE_MODULE_NOT_IMAGE, "module_inventory", 0x7ff510000000+uint64(r.intn(256))<<16, 0, "module.dll")
+			return finding(pb.FindingCode_FINDING_CODE_MODULE_NOT_IMAGE, "module_inventory", 0x7ff510000000+uint64(r.intn(256))<<16, 0, "module.dll") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		},
 		func() *pb.Finding {
 			return finding(pb.FindingCode_FINDING_CODE_DEBUGGER, "debugger", uint64(pb.DebugSignal_DEBUG_SIGNAL_DEBUG_OBJECT), 0, "")
@@ -294,9 +294,9 @@ func honestClient(r *rng) client {
 	env := func() *pb.Finding {
 		switch r.intn(6) {
 		case 0:
-			return finding(pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE, "external_handles", uint64(1000+r.intn(9000)), 0x1410, "tool.exe")
+			return finding(pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE, "external_handles", uint64(1000+r.intn(9000)), 0x1410, "tool.exe") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		case 1:
-			return finding(pb.FindingCode_FINDING_CODE_OVERLAY_WINDOW, "overlay_windows", uint64(1000+r.intn(9000)), 0x80020, "tool.exe")
+			return finding(pb.FindingCode_FINDING_CODE_OVERLAY_WINDOW, "overlay_windows", uint64(1000+r.intn(9000)), 0x80020, "tool.exe") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		case 2:
 			return finding(pb.FindingCode_FINDING_CODE_VULNERABLE_DRIVER, "drivers", 0, 0, "driver.sys")
 		case 3:
@@ -305,7 +305,7 @@ func honestClient(r *rng) client {
 		case 4:
 			return finding(pb.FindingCode_FINDING_CODE_DEBUGGER, "debugger", uint64(pb.DebugSignal_DEBUG_SIGNAL_PEB_BEING_DEBUGGED), 0, "")
 		}
-		return finding(pb.FindingCode_FINDING_CODE_UNBACKED_EXEC, "memory_region_walk", 0x3c00000+uint64(r.intn(4096))<<12, 0x1000|uint64(pb.UnbackedFlags_UNBACKED_FLAGS_PRIVATE)<<48, "")
+		return finding(pb.FindingCode_FINDING_CODE_UNBACKED_EXEC, "memory_region_walk", 0x3c00000+uint64(r.intn(4096))<<12, 0x1000|uint64(pb.UnbackedFlags_UNBACKED_FLAGS_PRIVATE)<<48, "") // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 	}
 	switch x := r.unit(); {
 	case x < 0.5:
@@ -332,7 +332,7 @@ func honestClient(r *rng) client {
 	// overlay tool the allowlist has never heard of patches a graphics DLL, or a signed
 	// file was updated in place.
 	if r.chance(0.006) {
-		c.findings = append(c.findings, finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, "text_integrity", 0x7ffb20002000+uint64(r.intn(4096))<<4, 0, "d3d9.dll>?"))
+		c.findings = append(c.findings, finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, "text_integrity", 0x7ffb20002000+uint64(r.intn(4096))<<4, 0, "d3d9.dll>?")) // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 	}
 	if r.chance(0.01) {
 		c.findings = append(c.findings, finding(pb.FindingCode_FINDING_CODE_MODULE_SIGNATURE, "module_signatures", 0,
@@ -350,9 +350,9 @@ func cheatClient(r *rng, visible float64) client {
 		c.findings = append(c.findings, tamperFindings(r, 1+r.intn(3))...)
 	case x < visible+0.25:
 		// An external tool: a handle to the game and, for ESP, a window over it.
-		c.findings = append(c.findings, finding(pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE, "external_handles", uint64(1000+r.intn(9000)), 0x1fffff, "tool.exe"))
+		c.findings = append(c.findings, finding(pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE, "external_handles", uint64(1000+r.intn(9000)), 0x1fffff, "tool.exe")) // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		if r.chance(0.5) {
-			c.findings = append(c.findings, finding(pb.FindingCode_FINDING_CODE_OVERLAY_WINDOW, "overlay_windows", uint64(1000+r.intn(9000)), 0x80020, "tool.exe"))
+			c.findings = append(c.findings, finding(pb.FindingCode_FINDING_CODE_OVERLAY_WINDOW, "overlay_windows", uint64(1000+r.intn(9000)), 0x80020, "tool.exe")) // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		}
 	}
 	return c
@@ -368,10 +368,10 @@ func draw(r *rng, profile string, inMatch bool) person {
 	p := person{profile: profile, inMatch: inMatch, mmr: int32(clamp(1500+300*r.normal(), 800, 2600))}
 	p.play = honestPlay(r, p.mmr)
 	if profile == Honest {
-		p.trust, p.client = uint32(r.pick(honestTrust)), honestClient(r)
+		p.trust, p.client = uint32(r.pick(honestTrust)), honestClient(r) // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 		return p
 	}
-	p.trust = uint32(r.pick(cheatTrust))
+	p.trust = uint32(r.pick(cheatTrust)) // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 	exp := expectedHeadshot(p.mmr)
 	aimSubtle := func() {
 		p.play.snapsPerMn = r.between(0, 0.45)
@@ -473,9 +473,9 @@ func overlay(r *rng, batches []*pb.GameplayBatch, slot uint32, p play, seconds i
 		for _, e := range evs {
 			if v := e.vis; v != nil {
 				if !v.Visible {
-					delete(open, int32(v.TargetSlot))
-				} else if _, ok := open[int32(v.TargetSlot)]; !ok {
-					open[int32(v.TargetSlot)] = v.Tick
+					delete(open, int32(v.TargetSlot)) // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
+				} else if _, ok := open[int32(v.TargetSlot)]; !ok { // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
+					open[int32(v.TargetSlot)] = v.Tick // #nosec G115 -- synthetic training data: slots, picks and addresses are small numbers the generator chose
 				}
 				continue
 			}
@@ -653,19 +653,19 @@ func (c *client) heartbeat(n int, elapsed time.Duration) *pb.Heartbeat {
 	const boot = 3 * time.Hour
 	local := boot + time.Duration(float64(elapsed)*c.machine)
 	hb := &pb.Heartbeat{
-		Time: &pb.TimeSample{QpcNs: uint64(boot + time.Duration(float64(elapsed)*c.machine*c.qpc)), TickCountMs: uint64(local.Milliseconds()), InterruptTime_100Ns: uint64(local / 100)},
-		Sched: &pb.SchedSummary{WorkerCpuNs: uint64(float64(elapsed) * 0.0035), Slices: uint64(elapsed / (100 * time.Millisecond)), SliceCpuMaxNs: 410_000,
-			Frames: uint64(elapsed / (7 * time.Millisecond)), InputThreadCpuNs: uint64(float64(elapsed) * 0.0002)},
+		Time: &pb.TimeSample{QpcNs: uint64(boot + time.Duration(float64(elapsed)*c.machine*c.qpc)), TickCountMs: uint64(local.Milliseconds()), InterruptTime_100Ns: uint64(local / 100)}, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+		Sched: &pb.SchedSummary{WorkerCpuNs: uint64(float64(elapsed) * 0.0035), Slices: uint64(elapsed / (100 * time.Millisecond)), SliceCpuMaxNs: 410_000, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+			Frames: uint64(elapsed / (7 * time.Millisecond)), InputThreadCpuNs: uint64(float64(elapsed) * 0.0002)}, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	}
 	for i, j := range []string{"module_inventory", "memory_region_walk", "text_integrity", "api_hooks"} {
-		hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: uint64(elapsed/time.Second) / uint64(2+i)})
+		hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: uint64(elapsed/time.Second) / uint64(2+i)}) // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	}
 	if c.stuckJob {
 		hb.Sched.JobsQuarantined = 1
 		hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: "drivers", Quarantined: true})
 	}
-	events := uint64(elapsed / (8 * time.Millisecond))
-	hb.Input = &pb.InputStats{MouseEvents: events, Injected: uint64(float64(events) * c.injected), FocusedMs: uint64(elapsed.Milliseconds())}
+	events := uint64(elapsed / (8 * time.Millisecond))                                                                                        // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+	hb.Input = &pb.InputStats{MouseEvents: events, Injected: uint64(float64(events) * c.injected), FocusedMs: uint64(elapsed.Milliseconds())} // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	if n == 0 {
 		hb.Findings = append(hb.Findings, finding(pb.FindingCode_FINDING_CODE_MITIGATIONS, "mitigations", 7&^c.mitFailed, c.mitFailed, ""))
 	}
@@ -689,7 +689,7 @@ func (c *collector) SessionActivity(store.Session, bool, time.Time) {}
 
 // simulate runs match idx and returns its sessions.
 func simulate(idx int, opt Options) ([]Row, error) {
-	r := &rng{s: opt.Seed*0x9e3779b97f4a7c15 + uint64(idx)*0xd1342543de82ef95 + 1}
+	r := &rng{s: opt.Seed*0x9e3779b97f4a7c15 + uint64(idx)*0xd1342543de82ef95 + 1} // #nosec G115 -- mixing a seed: wrapping around is intended
 	seconds := opt.MinSeconds + r.intn(opt.MaxSeconds-opt.MinSeconds+1)
 	mode := pb.GameMode_GAME_MODE_COMPETITIVE_SHOOTER
 	if r.chance(0.3) {
@@ -709,7 +709,7 @@ func simulate(idx int, opt Options) ([]Row, error) {
 		p := draw(r, profile, inMatch)
 		var id [16]byte
 		for j := range id {
-			id[j] = byte(r.next())
+			id[j] = byte(r.next()) // #nosec G115 -- takes the low byte of a random number on purpose
 		}
 		p.slot = uint32(i + 1)
 		at := time.Unix(1_800_000_000, 0).UTC()
@@ -754,7 +754,7 @@ func simulate(idx int, opt Options) ([]Row, error) {
 	}
 	for i := range players {
 		// Its own random stream, so that everything else in the match is drawn as before.
-		rc := &rng{s: opt.Seed*0xa0761d6478bd642f + uint64(idx)*0xe7037ed1a0b428db + uint64(players[i].Slot)*0x8ebc6af09c88c6e3 + 1}
+		rc := &rng{s: opt.Seed*0xa0761d6478bd642f + uint64(idx)*0xe7037ed1a0b428db + uint64(players[i].Slot)*0x8ebc6af09c88c6e3 + 1} // #nosec G115 -- mixing a seed: wrapping around is intended
 		crosshairs(rc, batches, players[i].Slot, people[i].play, people[i].profile == Trigger)
 	}
 	for _, b := range batches {

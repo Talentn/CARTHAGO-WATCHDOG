@@ -60,7 +60,7 @@ func (s *SQLite) PutTelemetry(ctx context.Context, t *Telemetry) error {
 }
 
 // i64 stores a counter in a BIGINT column; counters never approach 2^63.
-func i64(v uint64) int64 { return int64(v) }
+func i64(v uint64) int64 { return int64(v) } // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 
 func (s *SQLite) AdvanceMatch(ctx context.Context, tenant, matchID string, seq uint64, at time.Time, over bool) (bool, error) {
 	// The upsert only moves last_batch_seq forward; RowsAffected is 0 when seq is stale.
@@ -155,7 +155,7 @@ func (s *SQLite) ListSessions(ctx context.Context, tenant string, f SessionFilte
 			&r.EvidenceCount, &r.MaxSeverity); err != nil {
 			return nil, err
 		}
-		r.AttestFlags, r.Heartbeats, r.State = uint64(flags), uint64(hb), SessionState(state)
+		r.AttestFlags, r.Heartbeats, r.State = uint64(flags), uint64(hb), SessionState(state) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 		r.CreatedAt, r.ExpiresAt, r.LastHeartbeat = fromMS(created), fromMS(expires), fromMS(last)
 		out = append(out, r)
 	}
@@ -176,9 +176,9 @@ func (s *SQLite) GetTelemetry(ctx context.Context, tenant, sessionID string) (*T
 		return nil, err
 	}
 	t.UpdatedAt = fromMS(upd)
-	t.WorkerCPUNs, t.Slices, t.SliceCPUMaxNs, t.SliceOverruns, t.Frames = uint64(cpu), uint64(slices), uint64(smax), uint64(over), uint64(frames)
-	t.FindingsDropped, t.FindingsTotal, t.InputThreadCPUNs = uint64(dropped), uint64(total), uint64(icpu)
-	t.MouseEvents, t.InjectedEvents, t.MitigationsApplied, t.MitigationsFailed = uint64(mouse), uint64(inj), uint64(mapp), uint64(mfail)
+	t.WorkerCPUNs, t.Slices, t.SliceCPUMaxNs, t.SliceOverruns, t.Frames = uint64(cpu), uint64(slices), uint64(smax), uint64(over), uint64(frames) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
+	t.FindingsDropped, t.FindingsTotal, t.InputThreadCPUNs = uint64(dropped), uint64(total), uint64(icpu)                                         // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
+	t.MouseEvents, t.InjectedEvents, t.MitigationsApplied, t.MitigationsFailed = uint64(mouse), uint64(inj), uint64(mapp), uint64(mfail)          // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 	return &t, nil
 }
 
@@ -257,6 +257,7 @@ func (s *SQLite) ListPlayers(ctx context.Context, tenant string, f PlayerFilter)
 	if f.FlaggedOnly {
 		minRisk = FlaggedRisk
 	}
+	// #nosec G202 -- only constant fragments of this file are joined into the statement; every value is bound
 	rows, err := s.db.QueryContext(ctx, `
 		WITH s AS (SELECT player_hash, COUNT(*) AS n, MAX(created_ms) AS last FROM sessions WHERE tenant_id = ?1 GROUP BY player_hash),
 		     e AS (SELECT player_hash, COUNT(*) AS n, MAX(severity) AS maxsev, SUM(integrity) AS integ, MAX(observed_ms) AS last, MIN(bot) AS bot
@@ -283,7 +284,7 @@ func (s *SQLite) ListPlayers(ctx context.Context, tenant string, f PlayerFilter)
 		if err := rows.Scan(&r.PlayerHash, &r.Sessions, &last, &r.EvidenceCount, &r.MaxSeverity, &r.Integrity, &r.Risk, &r.Bot, &trust, &rule); err != nil {
 			return nil, err
 		}
-		r.LastSeen, r.TrustLevel, r.TopRule = fromMS(last), uint32(trust.Int64), rule.String
+		r.LastSeen, r.TrustLevel, r.TopRule = fromMS(last), uint32(trust.Int64), rule.String // #nosec G115 -- the trust level was stored from a uint32
 		out = append(out, r)
 	}
 	return out, rows.Err()

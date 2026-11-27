@@ -40,7 +40,7 @@ func runExport(args []string) error {
 	// never ran the Oracle has none yet; the export then makes the one the Oracle will
 	// find, so labels from bans can be exported before the Oracle is turned on.
 	keyPath := filepath.Join(*data, "oracle-pseudonym.key")
-	key, err := os.ReadFile(keyPath)
+	key, err := os.ReadFile(keyPath) // #nosec G304 -- a file the operator names on the command line
 	if errors.Is(err, os.ErrNotExist) {
 		key = make([]byte, 32)
 		if _, err = rand.Read(key); err == nil {
@@ -77,12 +77,12 @@ func runExport(args []string) error {
 		return err
 	}
 	write := func(name string, do func(f *os.File) error) error {
-		f, err := os.OpenFile(filepath.Join(*out, name), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		f, err := os.OpenFile(filepath.Join(*out, name), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304 -- a fixed file name inside the -out directory the operator named
 		if err != nil {
 			return err
 		}
 		if err := do(f); err != nil {
-			f.Close()
+			f.Close() // #nosec G104 -- already returning the error that matters
 			return err
 		}
 		return f.Close()

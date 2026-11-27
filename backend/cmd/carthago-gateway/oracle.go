@@ -80,6 +80,9 @@ func oracleFlagSet(fs *flag.FlagSet) *oracleFlags {
 	return f
 }
 
+// oracleStopWait is how long a shutdown waits for the Oracle engine to return.
+const oracleStopWait = 10 * time.Second
+
 // oracleStore is what the Oracle needs from the gateway's store.
 type oracleStore interface {
 	oracle.Store
@@ -89,7 +92,11 @@ type oracleStore interface {
 type runningOracle struct {
 	observer pipeline.Observer // nil when the Oracle is off
 	info     *dashboard.OracleInfo
-	close    func()
+	// queue is the engine's event queue for the metrics; nil when the Oracle is off.
+	queue queueStats
+	// close waits for the engine to stop (it stops with the process context) and then
+	// closes the analyst's provider. Call it before the store is closed.
+	close func()
 }
 
 // startOracle loads the bundle and starts the engine. The Oracle is optional: without a
@@ -143,7 +150,21 @@ func startOracle(ctx context.Context, f *oracleFlags, dataDir string, st oracleS
 		closeProvider()
 		return nil, err
 	}
-	go eng.Run(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		eng.Run(ctx)
+	}()
+	closeAll := func() {
+		// The engine ends with ctx; a case the analyst is working on is given up at
+		// once, so this wait is short. The limit is for a provider that ignores it.
+		select {
+		case <-stopped:
+		case <-time.After(oracleStopWait):
+			log.Warn("the Oracle engine did not stop in time; closing its provider anyway")
+		}
+		closeProvider()
+	}
 
 	s := eng.Status()
 	review := "after the session has ended"
@@ -166,7 +187,7 @@ func startOracle(ctx context.Context, f *oracleFlags, dataDir string, st oracleS
 	} else if provider.External() && len(f.external) == 0 {
 		log.Warn("the Oracle analyst is hosted outside this machine and no tenant has opted in (-oracle-external-tenant): no case will be sent")
 	}
-	return &runningOracle{observer: eng, close: closeProvider,
+	return &runningOracle{observer: eng, queue: eng, close: closeAll,
 		info: &dashboard.OracleInfo{BundleID: s.BundleID, ModelID: s.ModelID, Analyst: s.Analyst, AnalystModel: s.AnalystModel, PromptVersion: s.PromptVersion}}, nil
 }
 
@@ -224,7 +245,7 @@ func oracleProvider(f *oracleFlags, b *oracle.Bundle, log *slog.Logger) (analyst
 // on first use. It stays on the gateway: with it, a pseudonym can be tied back to a player;
 // without it, it cannot.
 func pseudonymKey(path string) ([]byte, error) {
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- the pseudonym key file in the data directory the operator named
 		if len(b) != 32 {
 			return nil, fmt.Errorf("%s: want 32 bytes", path)
 		}

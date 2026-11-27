@@ -67,7 +67,7 @@ func adoptPositioned(db *sql.DB, v int) (int, error) {
 			fmt.Sprintf(`PRAGMA user_version = %d`, v-1),
 		} {
 			if _, err := tx.Exec(q); err != nil {
-				tx.Rollback()
+				tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
 				return v, fmt.Errorf("taking over migration %04d_%s: %w", found.Number, found.Name, err)
 			}
 		}
@@ -101,13 +101,13 @@ func migrateNumbered(db *sql.DB) error {
 		var n int
 		var name string
 		if err := rows.Scan(&n, &name); err != nil {
-			rows.Close()
+			rows.Close() // #nosec G104 -- already returning the error that matters
 			return err
 		}
 		// As with user_version: a migration this gateway does not know means a newer gateway
 		// wrote the database.
 		if !known[n] {
-			rows.Close()
+			rows.Close() // #nosec G104 -- already returning the error that matters
 			return fmt.Errorf("database has migration %04d_%s, which is newer than this gateway understands; upgrade the gateway or restore a matching database", n, name)
 		}
 		applied[n] = true
@@ -124,11 +124,11 @@ func migrateNumbered(db *sql.DB) error {
 			return err
 		}
 		if _, err := tx.Exec(m.SQL); err != nil {
-			tx.Rollback()
+			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
 			return fmt.Errorf("migration %04d_%s: %w", m.Number, m.Name, err)
 		}
 		if _, err := tx.Exec(`INSERT INTO schema_migrations (number, name, applied_ms) VALUES (?, ?, ?)`, m.Number, m.Name, time.Now().UnixMilli()); err != nil {
-			tx.Rollback()
+			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
 			return err
 		}
 		if err := tx.Commit(); err != nil {

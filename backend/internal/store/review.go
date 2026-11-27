@@ -374,6 +374,7 @@ func (s *SQLite) AckReviewBadges(ctx context.Context, tenant, reviewer string, b
 	for _, b := range badges {
 		args = append(args, b)
 	}
+	// #nosec G202 -- only a run of placeholders, one per badge, is joined in; every value is bound
 	res, err := s.db.ExecContext(ctx, `UPDATE review_badges SET delivered_ms = ? WHERE tenant_id = ? AND reviewer = ? AND delivered_ms = 0
 		AND badge IN (?`+strings.Repeat(`, ?`, len(badges)-1)+`)`, args...)
 	if err != nil {

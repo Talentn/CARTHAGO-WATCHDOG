@@ -253,16 +253,16 @@ func Crossings(d *replay.Data, lines [][4]int32, max int) []Crossing {
 		if s[2] < 0 || s[1] < 0 || s[1] == s[2] {
 			continue
 		}
-		ax, ay, ok := d.Pose(uint32(s[1]), int64(s[0]))
+		ax, ay, ok := d.Pose(uint32(s[1]), int64(s[0])) // #nosec G115 -- shots with a negative slot were skipped above
 		if !ok {
 			continue
 		}
-		bx, by, ok := d.Pose(uint32(s[2]), int64(s[0]))
+		bx, by, ok := d.Pose(uint32(s[2]), int64(s[0])) // #nosec G115 -- shots with a negative slot were skipped above
 		if !ok {
 			continue
 		}
 		if crosses(ax, ay, bx, by, lines) {
-			out = append(out, Crossing{Shot: i, Ms: int64(s[0]), Slot: uint32(s[1]), Target: uint32(s[2]), Hit: s[3] != 0, Kill: s[4] != 0})
+			out = append(out, Crossing{Shot: i, Ms: int64(s[0]), Slot: uint32(s[1]), Target: uint32(s[2]), Hit: s[3] != 0, Kill: s[4] != 0}) // #nosec G115 -- shots with a negative slot were skipped above
 		}
 	}
 	return out

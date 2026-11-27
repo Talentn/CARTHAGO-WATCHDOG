@@ -28,7 +28,7 @@ type hit struct {
 func firstHits(batches []*pb.GameplayBatch, slot uint32, players []synth.PlayerSpec, n int) []hit {
 	name := map[int32]string{}
 	for _, p := range players {
-		name[int32(p.Slot)] = p.PlayerHash
+		name[int32(p.Slot)] = p.PlayerHash // #nosec G115 -- a slot of the demo's own match, a small number
 	}
 	var out []hit
 	seen := map[string]bool{}

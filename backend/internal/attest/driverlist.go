@@ -135,7 +135,7 @@ func CheckDriverPackage(pkg []byte, nonce [32]byte, key *rsa.PublicKey) (*Driver
 	}
 	le16 := func(off int) int { return int(binary.LittleEndian.Uint16(pkg[off:])) }
 	le32 := func(off int) int { return int(binary.LittleEndian.Uint32(pkg[off:])) }
-	if uint32(le32(0)) != driverPackageMagic {
+	if uint32(le32(0)) != driverPackageMagic { // #nosec G115 -- le32 read 32 bits two lines above; this is the same value
 		return nil, errors.New("not a Runtime Report Package (magic)")
 	}
 	if v := le16(4); v != 1 {

@@ -60,6 +60,36 @@ type Service struct {
 	// pool is held while an account joins the shadow pool through a device key, so two
 	// handshakes of one account make one entry.
 	pool sync.Mutex
+	// stopped is set by Stop; timers counts the timer callbacks that are running.
+	stopped bool
+	timers  sync.WaitGroup
+}
+
+// Stop is for the gateway's shutdown: the timers of bans that have not come due do
+// nothing from here on, and Stop returns once a callback that was already running is
+// done, so none of them touches a store that is about to close. Nothing is lost: a ban
+// that comes due while the gateway is down is applied by the handshake check and by
+// Sweep after the next start.
+func (s *Service) Stop() {
+	s.mu.Lock()
+	s.stopped = true
+	s.mu.Unlock()
+	s.timers.Wait()
+}
+
+// later runs f after d unless the service was stopped by then.
+func (s *Service) later(d time.Duration, f func()) {
+	time.AfterFunc(d, func() {
+		s.mu.Lock()
+		if s.stopped {
+			s.mu.Unlock()
+			return
+		}
+		s.timers.Add(1)
+		s.mu.Unlock()
+		defer s.timers.Done()
+		f()
+	})
 }
 
 // Hook is told about every ban made and every ban lifted: the economy ledger marks and
@@ -640,9 +670,9 @@ func (s *Service) made(b *store.Ban, pending time.Duration) {
 	switch {
 	case b.Shadow:
 		// Sweep also lands it: this timer does not outlive the gateway, a period of days does.
-		time.AfterFunc(pending, func() { s.landDue(b.TenantID, b.ID) })
+		s.later(pending, func() { s.landDue(b.TenantID, b.ID) })
 	case pending > 0:
-		time.AfterFunc(pending, func() { s.applyDue(b.TenantID, b.ID, b.PlayerHash, b.DeviceID) })
+		s.later(pending, func() { s.applyDue(b.TenantID, b.ID, b.PlayerHash, b.DeviceID) })
 	default:
 		s.endSessions(b)
 	}

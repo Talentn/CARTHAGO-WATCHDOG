@@ -24,7 +24,7 @@ import (
 // (carthago-cs16-bridge convert), which reads the map file from dir/maps. dir is scratch.
 func CSBatches(bridge, dir string, spec Spec) ([]*pb.GameplayBatch, error) {
 	maps := filepath.Join(dir, "maps")
-	if err := os.MkdirAll(maps, 0o755); err != nil {
+	if err := os.MkdirAll(maps, 0o755); err != nil { // #nosec G301 -- a scratch directory of the calibration run, holding a synthetic map
 		return nil, err
 	}
 	bsp := filepath.Join(maps, CSYardID+".bsp")
@@ -40,17 +40,17 @@ func CSBatches(bridge, dir string, spec Spec) ([]*pb.GameplayBatch, error) {
 	stream, out := filepath.Join(dir, spec.MatchID+".stream"), filepath.Join(dir, spec.MatchID+".batches")
 	defer os.Remove(stream)
 	defer os.Remove(out)
-	f, err := os.Create(stream)
+	f, err := os.Create(stream) // #nosec G304 -- a file this function made in the scratch directory its caller named
 	if err != nil {
 		return nil, err
 	}
 	if err := errors.Join(WriteCS16Stream(f, spec), f.Close()); err != nil {
 		return nil, err
 	}
-	if msg, err := exec.Command(bridge, "convert", stream, "--out", out, "--maps", maps).CombinedOutput(); err != nil {
+	if msg, err := exec.Command(bridge, "convert", stream, "--out", out, "--maps", maps).CombinedOutput(); err != nil { // #nosec G204 -- the bridge binary the developer running the calibration names; its arguments are paths made here
 		return nil, fmt.Errorf("%s convert: %w: %s", bridge, err, strings.TrimSpace(string(msg)))
 	}
-	raw, err := os.ReadFile(out)
+	raw, err := os.ReadFile(out) // #nosec G304 -- a file this function made in the scratch directory its caller named
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func CSCalibrate(bridge string, matches, seconds int, seed uint64, cfg knowledge
 			defer wg.Done()
 			for i := range jobs {
 				spec := Spec{MatchID: fmt.Sprintf("cscal-%d", i), Mode: pb.GameMode_GAME_MODE_ROUND_SHOOTER, Seconds: seconds,
-					Seed: seed + uint64(i)*7919, Players: CSPlayers(calibrationRoles[i%len(calibrationRoles)], bots), CS: true}
+					Seed: seed + uint64(i)*7919, Players: CSPlayers(calibrationRoles[i%len(calibrationRoles)], bots), CS: true} // #nosec G115 -- mixing a seed: wrapping around is intended
 				batches, err := CSBatches(bridge, dir, spec)
 				var run *CSRun
 				if err == nil {

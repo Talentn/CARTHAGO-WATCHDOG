@@ -79,14 +79,24 @@ func (g *Gateway) handleGameServer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown server key", http.StatusUnauthorized)
 		return
 	}
+	leave, ok := g.enter(connGameServer)
+	if !ok {
+		refuseDraining(w)
+		return
+	}
+	defer leave()
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer ws.CloseNow()
+	defer g.closeOnDrain(ws)()
+	// Watch, Unwatch and nothing else: far below the library's default, stated here.
+	ws.SetReadLimit(gsReadLimit)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	conn := &gsConn{tenant: tenant, out: make(chan []byte, 256), drop: func() {
+		g.met.gsSlow.With().Inc()
 		g.log.Warn("game server is not reading its control channel; closing it so it reconnects", "tenant", tenant, "remote", r.RemoteAddr)
 		cancel()
 	}}
@@ -115,7 +125,7 @@ func (g *Gateway) handleGameServer(w http.ResponseWriter, r *http.Request) {
 		}
 		var m pb.GsClientMsg
 		if proto.Unmarshal(data, &m) != nil {
-			ws.Close(websocket.StatusUnsupportedData, "bad message")
+			ws.Close(websocket.StatusUnsupportedData, "bad message") // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 			return
 		}
 		switch b := m.Body.(type) {

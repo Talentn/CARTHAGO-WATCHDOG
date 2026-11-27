@@ -93,7 +93,7 @@ func (s *story) openReview(link string, names []string) error {
 			return err
 		}
 		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		resp.Body.Close() // #nosec G104 -- the response was read; an error of closing it changes nothing
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("the review page%s: HTTP %d", path, resp.StatusCode)
 		}
@@ -126,7 +126,7 @@ func (s *story) giveVerdict(link, verdict string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	resp.Body.Close()
+	resp.Body.Close() // #nosec G104 -- the response was read; an error of closing it changes nothing
 	return resp.StatusCode, nil
 }
 

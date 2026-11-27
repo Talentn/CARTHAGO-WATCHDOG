@@ -10,7 +10,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -128,9 +130,17 @@ func randBytes(n int) []byte {
 }
 
 func (g *Gateway) handleClient(w http.ResponseWriter, r *http.Request) {
+	leave, ok := g.enter(connClient)
+	if !ok {
+		g.met.handshakes.With("shutting_down").Inc()
+		refuseDraining(w)
+		return
+	}
+	defer leave()
 	// Refuse before the upgrade when too many handshakes are already in progress.
 	ip := remoteIP(r.RemoteAddr)
 	if !g.handshakes.acquire(ip) {
+		g.met.handshakes.With("busy").Inc()
 		g.log.Warn("handshake refused: too many in progress", "remote", r.RemoteAddr)
 		http.Error(w, "too many handshakes in progress", http.StatusServiceUnavailable)
 		return
@@ -142,22 +152,34 @@ func (g *Gateway) handleClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.CloseNow()
+	defer g.closeOnDrain(ws)()
 	ws.SetReadLimit(helloReadLimit)
 	ctx := r.Context()
+	began := time.Now()
 	sc, hb, err := g.handshake(ctx, ws)
 	if err != nil {
+		if g.Draining() {
+			// closeOnDrain has told the client; it is not the client's handshake that failed.
+			g.met.handshakes.With("shutting_down").Inc()
+			return
+		}
 		var banned *banRefused
 		if errors.As(err, &banned) && sc != nil {
+			g.met.handshakes.With("banned").Inc()
 			g.log.Info("handshake refused: banned", "remote", r.RemoteAddr, "ban", banned.ref, "matched", banned.by)
 			_ = sc.send(ctx, &pb.ServerMsg{Body: &pb.ServerMsg_Banned{Banned: banned.refusal}})
-			ws.Close(websocket.StatusPolicyViolation, "banned")
+			ws.Close(websocket.StatusPolicyViolation, "banned") // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 			return
 		}
 		var re *rejectError
-		code, msg := "internal", "handshake failed"
+		code, msg, result := "internal", "handshake failed", "error"
 		if errors.As(err, &re) {
-			code, msg = re.code, re.msg
+			code, msg, result = re.code, re.msg, "rejected"
+		} else if isPeerGone(err) {
+			// The client went away or said nothing in time: not the gateway's fault.
+			result = "rejected"
 		}
+		g.met.handshakes.With(result).Inc()
 		g.log.Warn("handshake rejected", "remote", r.RemoteAddr, "code", code, "err", err)
 		if sc != nil {
 			_ = sc.send(ctx, &pb.ServerMsg{Body: &pb.ServerMsg_Error{Error: &pb.Error{Code: code, Message: msg}}})
@@ -166,12 +188,21 @@ func (g *Gateway) handleClient(w http.ResponseWriter, r *http.Request) {
 		if len(reason) > 120 {
 			reason = reason[:120]
 		}
-		ws.Close(websocket.StatusPolicyViolation, reason)
+		ws.Close(websocket.StatusPolicyViolation, reason) // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 		return
 	}
 	release()
+	g.met.handshakes.With("ok").Inc()
+	g.met.handshakeSeconds.Observe(time.Since(began).Seconds())
 	ws.SetReadLimit(sessionReadLimit)
 	g.serve(ctx, ws, sc, hb)
+}
+
+// isPeerGone reports whether a handshake ended because of the connection, not because
+// of something the gateway could not do: the peer closed it, or a read ran out of time.
+func isPeerGone(err error) bool {
+	return websocket.CloseStatus(err) != -1 || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
 
 type sessionCtx struct {
@@ -240,7 +271,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	if err != nil {
 		return nil, nil, err
 	}
-	deviceID := protocol.DeviceID(uint8(hello.DeviceKey.Alg), hello.DeviceKey.PublicKey)
+	deviceID := protocol.DeviceID(uint8(hello.DeviceKey.Alg), hello.DeviceKey.PublicKey) // #nosec G115 -- validateDeviceKey above accepted only the two known algorithms
 	isTPM := hello.DeviceKey.Alg == pb.DeviceKeyAlg_DEVICE_KEY_ALG_ECDSA_P256_TPM
 
 	dev, err := g.store.GetDevice(ctx, deviceID)
@@ -301,7 +332,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	body := &pb.ChallengeBody{
 		ServerNonce: randBytes(protocol.NonceLen), ServerEphPub: ephPub, SessionId: sid, ServerTsMs: uint64(now.UnixMilli()),
 		Attest:              attestReq,
-		HeartbeatIntervalMs: uint32(g.cfg.HeartbeatInterval.Milliseconds()), HeartbeatTimeoutMs: uint32(g.cfg.HeartbeatTimeout.Milliseconds()),
+		HeartbeatIntervalMs: uint32(g.cfg.HeartbeatInterval.Milliseconds()), HeartbeatTimeoutMs: uint32(g.cfg.HeartbeatTimeout.Milliseconds()), // #nosec G115 -- the configured heartbeat interval and timeout, seconds to minutes
 	}
 	bodyBytes, err := proto.Marshal(body)
 	if err != nil {
@@ -599,21 +630,23 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 				}
 			}
 			_ = sc.send(ctx, &pb.ServerMsg{Body: &pb.ServerMsg_Kicked{Kicked: &pb.Kicked{Reason: reason}}})
-			ws.Close(websocket.StatusPolicyViolation, "kicked: "+reason)
+			ws.Close(websocket.StatusPolicyViolation, "kicked: "+reason) // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 			return
 		case n := <-notices:
 			if err := sc.send(ctx, &pb.ServerMsg{Body: &pb.ServerMsg_EnforcementNotice{EnforcementNotice: n}}); err != nil {
 				return
 			}
 		case err := <-readErr:
-			g.log.Info("client disconnected; heartbeat deadline still running", "session", id, "err", err)
+			if !g.Draining() {
+				g.log.Info("client disconnected; heartbeat deadline still running", "session", id, "err", err)
+			}
 			return
 		case frame := <-frames:
 			m, err := sc.open(frame)
 			if err != nil {
 				g.log.Warn("bad client frame", "session", id, "err", err)
 				g.sessions.Kick(id, "protocol_violation")
-				ws.Close(websocket.StatusPolicyViolation, "protocol violation")
+				ws.Close(websocket.StatusPolicyViolation, "protocol violation") // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 				return
 			}
 			hbm := m.GetHeartbeat()
@@ -621,9 +654,10 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 				continue
 			}
 			if err := validateHeartbeat(hbm); err != nil {
+				g.met.heartbeats.With("invalid").Inc()
 				g.log.Warn("oversized heartbeat", "session", id, "err", err)
 				g.sessions.Kick(id, "protocol_violation")
-				ws.Close(websocket.StatusPolicyViolation, "protocol violation")
+				ws.Close(websocket.StatusPolicyViolation, "protocol violation") // #nosec G104 -- the connection is being dropped for cause; an error of the closing handshake changes nothing
 				return
 			}
 			// A heartbeat within the allowed rate refreshed the deadline moments ago, so an
@@ -631,6 +665,7 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 			// signature, no analysis.
 			repeated := link.received(hbm)
 			if !limiter.allow(g.cfg.Now()) {
+				g.met.heartbeats.With("rate_limited").Inc()
 				link.ignored++
 				if skipped++; skipped == 1 {
 					g.log.Warn("heartbeats arriving faster than negotiated; extra ones are ignored", "session", id)
@@ -646,6 +681,11 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 			attested, trustChanged := again.observe(hbm, ack, now)
 			again.apply(&sess.claims)
 			if trustChanged {
+				if again.expired {
+					g.met.reattest.With("expired").Inc()
+				} else {
+					g.met.reattest.With("renewed").Inc()
+				}
 				g.sessions.SetTrust(id, sess.claims.TrustLevel, sess.claims.AttestFlags, again.attestedAt)
 				g.log.Info("session attestation", "session", id, "expired", again.expired, "trust_level", sess.claims.TrustLevel,
 					"attest_flags", fmt.Sprintf("%#x", sess.claims.AttestFlags), "last_answer", again.attestedAt.UTC().Format(time.RFC3339))
@@ -666,12 +706,15 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 			}
 			seen := link.observe(ctx, sc, hbm, repeated, ack, now)
 			seen.Attest, seen.AttestExpired = attested, trustChanged && again.expired
+			result := "accepted"
 			if d := g.cfg.Detections; d != nil {
 				if rec, ok := g.sessions.Get(id); ok && !d.HeartbeatFrom(rec, hbm, seen) {
 					// Not analysed: the pipeline was busy. The next heartbeat says so.
 					link.ignored++
+					result = "not_analysed"
 				}
 			}
+			g.met.heartbeats.With(result).Inc()
 			if s := hbm.Sched; s != nil {
 				g.log.Debug("heartbeat", "session", id, "activity", hbm.Activity, "worker_cpu_ms", float64(s.WorkerCpuNs)/1e6,
 					"slices", s.Slices, "frames", s.Frames, "findings", len(hbm.Findings))

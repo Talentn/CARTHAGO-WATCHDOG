@@ -103,7 +103,7 @@ func (s *SQLite) UpdateDashUser(ctx context.Context, tenant string, id int64, ch
 		_, err := s.GetDashUser(ctx, tenant, id)
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE dashboard_users SET `+strings.Join(set, ", ")+` WHERE tenant_id = ? AND id = ?`, append(args, tenant, id)...)
+	res, err := s.db.ExecContext(ctx, `UPDATE dashboard_users SET `+strings.Join(set, ", ")+` WHERE tenant_id = ? AND id = ?`, append(args, tenant, id)...) // #nosec G202 -- only constant fragments of this file are joined into the statement; every value is bound
 	if err != nil {
 		return err
 	}
@@ -369,7 +369,7 @@ func (s *SQLite) ListAudit(ctx context.Context, tenant string, f AuditFilter) ([
 			ors = append(ors, `substr(action, 1, ?) = ?`)
 			args = append(args, len(p), p)
 		}
-		q += ` AND (` + strings.Join(ors, ` OR `) + `)`
+		q += ` AND (` + strings.Join(ors, ` OR `) + `)` // #nosec G202 -- only constant fragments of this file are joined into the statement; every value is bound
 	}
 	q += ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limitOr(f.Limit, 100))

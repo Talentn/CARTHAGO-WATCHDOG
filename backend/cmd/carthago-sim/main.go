@@ -193,7 +193,7 @@ func handshake(ctx context.Context, url, tenant, player string, identity ed25519
 }
 
 func finding(code pb.FindingCode, job string, a, b uint64, detail string) *pb.Finding {
-	return &pb.Finding{Job: job, Code: uint32(code), A: a, B: b, Detail: detail}
+	return &pb.Finding{Job: job, Code: uint32(code), A: a, B: b, Detail: detail} // #nosec G115 -- an enum constant of the protocol
 }
 
 // heartbeat builds beat n's synthetic telemetry for a profile, elapsed after the session began.
@@ -205,17 +205,17 @@ func heartbeat(profile string, n int, elapsed time.Duration) *pb.Heartbeat {
 	}
 	hb := &pb.Heartbeat{
 		Activity: 0,
-		Time:     &pb.TimeSample{QpcNs: uint64(qpc), TickCountMs: uint64((boot + elapsed).Milliseconds()), InterruptTime_100Ns: uint64((boot + elapsed) / 100)},
+		Time:     &pb.TimeSample{QpcNs: uint64(qpc), TickCountMs: uint64((boot + elapsed).Milliseconds()), InterruptTime_100Ns: uint64((boot + elapsed) / 100)}, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 		Sched: &pb.SchedSummary{
-			WorkerCpuNs: uint64(float64(elapsed) * 0.0035), Slices: uint64(elapsed / (100 * time.Millisecond)), SliceCpuMaxNs: 410_000,
-			Frames: uint64(elapsed / (7 * time.Millisecond)), InputThreadCpuNs: uint64(float64(elapsed) * 0.0002),
+			WorkerCpuNs: uint64(float64(elapsed) * 0.0035), Slices: uint64(elapsed / (100 * time.Millisecond)), SliceCpuMaxNs: 410_000, // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+			Frames: uint64(elapsed / (7 * time.Millisecond)), InputThreadCpuNs: uint64(float64(elapsed) * 0.0002), // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 		},
 	}
 	for i, j := range jobs {
-		hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: uint64(elapsed/time.Second) / uint64(2+i)})
+		hb.Coverage = append(hb.Coverage, &pb.JobCoverage{Job: j, RunsCompleted: uint64(elapsed/time.Second) / uint64(2+i)}) // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	}
-	events := uint64(elapsed / (8 * time.Millisecond))
-	hb.Input = &pb.InputStats{MouseEvents: events, Injected: events / 500, FocusedMs: uint64(elapsed.Milliseconds())}
+	events := uint64(elapsed / (8 * time.Millisecond))                                                                // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
+	hb.Input = &pb.InputStats{MouseEvents: events, Injected: events / 500, FocusedMs: uint64(elapsed.Milliseconds())} // #nosec G115 -- a made-up heartbeat: the durations are positive values chosen here
 	if profile == "input" {
 		hb.Input.Injected = events * 8 / 10
 	}
@@ -284,7 +284,7 @@ func run(ctx context.Context, url, tenant string, identity ed25519.PublicKey, p 
 		}
 		select {
 		case <-ctx.Done():
-			c.ws.Close(websocket.StatusNormalClosure, "simulation over")
+			c.ws.Close(websocket.StatusNormalClosure, "simulation over") // #nosec G104 -- the simulation is over; an error of the closing handshake changes nothing
 			return
 		case err := <-acks:
 			log.Printf("slot %d (%s): %v", p.slot, p.profile, err)
@@ -296,7 +296,7 @@ func run(ctx context.Context, url, tenant string, identity ed25519.PublicKey, p 
 
 func writeCS(stream, bsp, roles, matchID string, seconds int, seed uint64, bots bool) error {
 	if bsp != "" {
-		f, err := os.Create(bsp)
+		f, err := os.Create(bsp) // #nosec G304 -- an output file the operator names on the command line
 		if err != nil {
 			return err
 		}
@@ -319,7 +319,7 @@ func writeCS(stream, bsp, roles, matchID string, seconds int, seed uint64, bots 
 		matchID = fmt.Sprintf("cs-yard-%d", seed)
 	}
 	spec := synth.Spec{MatchID: matchID, Mode: pb.GameMode_GAME_MODE_ROUND_SHOOTER, Seconds: seconds, Seed: seed, Players: synth.CSPlayers(list, bots)}
-	f, err := os.Create(stream)
+	f, err := os.Create(stream) // #nosec G304 -- an output file the operator names on the command line
 	if err != nil {
 		return err
 	}
@@ -436,7 +436,7 @@ func main() {
 		lines = append(lines, fmt.Sprintf("%d %s %s %d", r.p.slot, r.sessionID, r.p.hash, r.p.mmr))
 	}
 	if *sessionsOut != "" {
-		if err := os.WriteFile(*sessionsOut, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(*sessionsOut, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil { // #nosec G306 -- simulated session ids for the next step of a demo script; nothing private
 			log.Fatal(err)
 		}
 	}
@@ -510,17 +510,17 @@ func writeScenario(path, modeName, roleList string, firstSlot int, matchID strin
 	if matchID == "" {
 		matchID = fmt.Sprintf("v2-%s-%d", modeName, seed)
 	}
-	players := synth.DefaultPlayers(mode, uint32(firstSlot), roles)
+	players := synth.DefaultPlayers(mode, uint32(firstSlot), roles) // #nosec G115 -- -first-slot of the simulator's command line, a small number
 	for i := range players {
-		players[i].MMR = int32(slotMMR(int(players[i].Slot)))
+		players[i].MMR = int32(slotMMR(int(players[i].Slot))) // #nosec G115 -- a rating of a few thousand
 	}
 	spec := synth.Spec{MatchID: matchID, Mode: mode, TickRate: 64, Seconds: seconds, Seed: seed, Players: players, Decoys: decoys}
-	f, err := os.Create(path)
+	f, err := os.Create(path) // #nosec G304 -- an output file the operator names on the command line
 	if err != nil {
 		return err
 	}
 	if err := synth.WriteScenario(f, spec); err != nil {
-		f.Close()
+		f.Close() // #nosec G104 -- already returning the error that matters
 		return err
 	}
 	if err := f.Close(); err != nil {

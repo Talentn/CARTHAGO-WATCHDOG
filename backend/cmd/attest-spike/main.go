@@ -23,7 +23,7 @@ func main() {
 	once := flag.Bool("once", false, "exit after the first attestation report")
 	flag.Parse()
 
-	if err := os.MkdirAll(*outDir, 0o755); err != nil {
+	if err := os.MkdirAll(*outDir, 0o755); err != nil { // #nosec G301 -- a development spike run by hand: reports about the developer's own TPM, in a directory the developer names
 		slog.Error("create out dir", "err", err)
 		os.Exit(1)
 	}
@@ -56,7 +56,7 @@ func main() {
 		}
 		name := filepath.Join(*outDir, fmt.Sprintf("report-%s-%s.json", time.Now().UTC().Format("20060102T150405Z"), rep.EnrollmentID))
 		if b, err := json.MarshalIndent(rep, "", "  "); err == nil {
-			_ = os.WriteFile(name, b, 0o644)
+			_ = os.WriteFile(name, b, 0o644) // #nosec G306 -- a development spike run by hand: reports about the developer's own TPM, in a directory the developer names
 		}
 		slog.Info("attested", "id", rep.EnrollmentID, "verdict", rep.Verdict, "ranked", rep.Policy.Ranked, "report", name)
 		select {

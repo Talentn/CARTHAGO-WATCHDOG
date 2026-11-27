@@ -27,7 +27,7 @@ func (s *story) browser() (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp.Body.Close()
+	resp.Body.Close() // #nosec G104 -- the response was read; an error of closing it changes nothing
 	if resp.StatusCode != http.StatusOK || resp.Request.URL.Path != "/" {
 		return nil, fmt.Errorf("the dashboard did not accept the demo login (HTTP %d at %s)", resp.StatusCode, resp.Request.URL.Path)
 	}

@@ -196,7 +196,7 @@ func ekCertURL(pub *rsa.PublicKey, manufacturer string) string {
 		h := sha256.New()
 		h.Write([]byte{0x00, 0x00, 0x22, 0x22})
 		e := make([]byte, 4)
-		binary.BigEndian.PutUint32(e, uint32(pub.E))
+		binary.BigEndian.PutUint32(e, uint32(pub.E)) // #nosec G115 -- the public exponent of an RSA key, which Go's crypto/rsa keeps below 2^31
 		h.Write(e)
 		h.Write(pub.N.Bytes())
 		return "https://ftpm.amd.com/pki/aia/" + url.QueryEscape(fmt.Sprintf("%X", h.Sum(nil)[0:16]))
