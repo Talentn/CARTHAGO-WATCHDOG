@@ -120,6 +120,8 @@ func main() {
 	banMinTier := flag.String("ban-min-tier", "corroborated", "the evidence tier the ban policy acts on: corroborated (strong evidence from two independent mechanisms), conclusive (corroborated, one of them a file on the list of known cheats) or strong (one strong observation; more wrong bans, not recommended)")
 	banDuration := flag.Duration("ban-duration", bans.DefaultDuration, "how long a ban the gateway makes by itself lasts under -ban-policy=enforce; at most 720h")
 	autoBan := flag.Bool("auto-ban", false, "kept for older scripts: -auto-ban is -ban-policy=enforce when -ban-policy is not given, and -auto-ban=false is the default")
+	reattestFlag := flag.Duration("reattest-every", 5*time.Minute, "how often a session with a TPM device key is asked to sign a fresh nonce with it (0 = never)")
+	attestMaxAge := flag.Duration("attest-max-age", 15*time.Minute, "how long a session keeps a trust level above 1 after its device key last answered (0 = for the whole session); at least twice -reattest-every")
 	scanChallenge := flag.Duration("scan-challenge-every", time.Minute, "how often a client that answers scan challenges is asked for one (0 = never); what comes of them is shown as scan coverage and never counts toward a ban")
 	testNotice := flag.Duration("test-notice-after", 0, "development: send every session a notice of category test this long after its client connected (0 = never)")
 	oracleCfg := oracleFlagSet(flag.CommandLine)
@@ -248,6 +250,11 @@ func main() {
 	// lifting it takes the labels away.
 	banning.AddHook(learning.NewLabeler(st, log))
 	// The gateway's own zero means its default; on the command line 0 switches them off.
+	reattestEvery, attestAge, err := attestRenewal(*reattestFlag, *attestMaxAge)
+	if err != nil {
+		log.Error(err.Error())
+		os.Exit(2)
+	}
 	challengeEvery := *scanChallenge
 	if challengeEvery <= 0 {
 		challengeEvery = -1
@@ -256,6 +263,7 @@ func main() {
 		Tenants: tenants, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
+		ReattestEvery: reattestEvery, AttestMaxAge: attestAge,
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())
@@ -526,4 +534,24 @@ func serveDashboard(ctx context.Context, addr string, keys map[string]string, se
 		}
 	}()
 	return nil
+}
+
+// attestRenewal checks -reattest-every and -attest-max-age and turns them into the
+// gateway's settings, where zero means the default and a negative value means off.
+func attestRenewal(every, maxAge time.Duration) (time.Duration, time.Duration, error) {
+	switch {
+	case every < 0 || maxAge < 0:
+		return 0, 0, errors.New("-reattest-every and -attest-max-age cannot be negative")
+	case maxAge > 0 && every == 0:
+		return 0, 0, errors.New("-attest-max-age needs -reattest-every: without requests every attested session would expire")
+	case maxAge > 0 && maxAge < 2*every:
+		return 0, 0, errors.New("-attest-max-age must be at least twice -reattest-every, so that one slow answer does not lower a session")
+	}
+	if every == 0 {
+		every = -1
+	}
+	if maxAge == 0 {
+		maxAge = -1
+	}
+	return every, maxAge, nil
 }

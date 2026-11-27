@@ -177,6 +177,8 @@ func (g *Gateway) handleClient(w http.ResponseWriter, r *http.Request) {
 type sessionCtx struct {
 	claims protocol.Claims
 	expiry time.Time
+	// devicePub is the device key the handshake verified, for the requests that follow.
+	devicePub any
 }
 
 func validateDeviceKey(k *pb.DeviceKey) (any, error) {
@@ -385,6 +387,10 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 		Iss: protocol.TokenIssuer, Tenant: hello.TenantId, PlayerHash: hello.PlayerIdHash, DeviceID: deviceID, SessionID: sc.sessionID,
 		Iat: protocol.FormatTime(now), Exp: protocol.FormatTime(expiry), TrustLevel: trust, AttestFlags: flags,
 	}
+	if isTPM {
+		// The device key signed this handshake's transcript a moment ago.
+		claims.AttestedAt = protocol.FormatTime(now)
+	}
 	token, err := protocol.SignToken(g.keys.Token, claims)
 	if err != nil {
 		return sc, nil, err
@@ -393,7 +399,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 		SessionID: sc.sessionID, TenantID: hello.TenantId, PlayerHash: hello.PlayerIdHash, DeviceID: deviceID,
 		TrustLevel: trust, AttestFlags: flags, CreatedAt: now, ExpiresAt: expiry, LastHeartbeat: now,
 	}
-	hb = &sessionCtx{claims: claims, expiry: expiry}
+	hb = &sessionCtx{claims: claims, expiry: expiry, devicePub: devicePub}
 	if err := g.sessions.Start(rec, g.cfg.HeartbeatTimeout); err != nil {
 		return sc, nil, err
 	}
@@ -438,22 +444,26 @@ func (g *Gateway) verifyAttestation(ctx context.Context, dev *store.Device, pend
 		notes = append(notes, "client: "+ev.Error)
 	}
 	akPub := dev.AKPublic
+	// seen is the device as this handshake's evidence describes it. A newly enrolled AK
+	// is written to the stored row only once it has also certified the device key, so an
+	// enrollment that fails halfway does not replace a binding that was proven.
+	seen := *dev
 	if pending != nil {
 		if err := pending.VerifyEKCertify(ev.EkCertifyAttest, ev.EkCertifySignature); err != nil {
 			return 0, nil, append(notes, "AK-to-EK binding failed: "+err.Error())
 		}
 		akPub = pending.AKPublic
-		dev.AKPublic, dev.BoundVia, dev.EKPublicSHA256, dev.EKCertMatches = pending.AKPublic, "ek-certify", pending.EKPublicSHA256, pending.EK.CertMatchesEK
-		dev.EKChain, dev.EKChainRoot = string(pending.EK.ChainStatus), pending.EK.Root
+		seen.AKPublic, seen.BoundVia, seen.EKPublicSHA256, seen.EKCertMatches = pending.AKPublic, "ek-certify", pending.EKPublicSHA256, pending.EK.CertMatchesEK
+		seen.EKChain, seen.EKChainRoot = string(pending.EK.ChainStatus), pending.EK.Root
 		notes = append(notes, pending.EK.Notes...)
 	}
 	if len(akPub) == 0 {
 		return 0, nil, append(notes, "no bound AK")
 	}
-	flags := protocol.FlagAKBoundToEK | ekChainFlags(dev)
-	switch ekroots.Status(dev.EKChain) {
+	flags := protocol.FlagAKBoundToEK | ekChainFlags(&seen)
+	switch ekroots.Status(seen.EKChain) {
 	case ekroots.StatusVerified:
-		notes = append(notes, "EK certificate chain verified to "+dev.EKChainRoot)
+		notes = append(notes, "EK certificate chain verified to "+seen.EKChainRoot)
 	case ekroots.StatusUnknownVendor:
 		notes = append(notes, "EK certificate does not chain to a bundled manufacturer root; trust capped at 1")
 	case ekroots.StatusInvalid:
@@ -465,8 +475,12 @@ func (g *Gateway) verifyAttestation(ctx context.Context, dev *store.Device, pend
 	}
 	if err := attest.VerifyDeviceKeyCertify(akPub, ev.DeviceKeyPublicArea, deviceSEC1, ev.DeviceKeyCertifyAttest, ev.DeviceKeyCertifySignature, nonce[:]); err != nil {
 		notes = append(notes, "device key not certified: "+err.Error())
+		if pending != nil {
+			notes = append(notes, "the new AK is not kept with the device")
+		}
 	} else {
 		flags |= protocol.FlagDeviceKeyCertified
+		*dev = seen
 	}
 	pcrs := make([]attest.PCRValue, 0, len(ev.Pcrs))
 	for _, p := range ev.Pcrs {
@@ -551,6 +565,7 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 	limiter := newHeartbeatLimiter(g.cfg.HeartbeatInterval, g.cfg.Now())
 	skipped := 0
 	link := g.newLink(sess.claims.Tenant, g.cfg.Now())
+	again := g.newReattest(sess, sc.sid, g.cfg.Now())
 	frames := make(chan []byte)
 	readErr := make(chan error, 1)
 	go func() {
@@ -628,7 +643,16 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 			ack := &pb.HeartbeatAck{}
 			var newExpiry time.Time
 			now := g.cfg.Now()
-			if sess.expiry.Sub(now) < g.cfg.RenewBefore {
+			attested, trustChanged := again.observe(hbm, ack, now)
+			again.apply(&sess.claims)
+			if trustChanged {
+				g.sessions.SetTrust(id, sess.claims.TrustLevel, sess.claims.AttestFlags, again.attestedAt)
+				g.log.Info("session attestation", "session", id, "expired", again.expired, "trust_level", sess.claims.TrustLevel,
+					"attest_flags", fmt.Sprintf("%#x", sess.claims.AttestFlags), "last_answer", again.attestedAt.UTC().Format(time.RFC3339))
+			}
+			// A token that says more than is true now is replaced at once, not when it
+			// is about to run out.
+			if trustChanged || sess.expiry.Sub(now) < g.cfg.RenewBefore {
 				c := sess.claims
 				newExpiry = now.Add(g.cfg.TokenTTL)
 				c.Iat, c.Exp = protocol.FormatTime(now), protocol.FormatTime(newExpiry)
@@ -641,6 +665,7 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 				continue // already kicked; the kicked channel delivers the notice
 			}
 			seen := link.observe(ctx, sc, hbm, repeated, ack, now)
+			seen.Attest, seen.AttestExpired = attested, trustChanged && again.expired
 			if d := g.cfg.Detections; d != nil {
 				if rec, ok := g.sessions.Get(id); ok && !d.HeartbeatFrom(rec, hbm, seen) {
 					// Not analysed: the pipeline was busy. The next heartbeat says so.

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/store"
 )
 
@@ -48,5 +49,45 @@ func TestSessionPageShowsScanCoverage(t *testing.T) {
 	}
 	if body := f.get(rev, "/sessions/aaaa1111").Body.String(); !strings.Contains(body, "<b>unknown</b>") || strings.Contains(body, "<b>full</b>") {
 		t.Error("a session without a recorded coverage level is not shown as unknown")
+	}
+}
+
+// A session whose attestation ran out says so where its trust is shown, with how often
+// the device key answered again, and level 3 is not described as a clean player.
+func TestSessionPageShowsAttestationRenewal(t *testing.T) {
+	f := newOracleFixture(t, testOracle)
+	ctx := context.Background()
+	f.addUser(t, "demo", "rev", store.RoleReviewer, goodPW)
+	rev := f.signIn(t, "demo", "rev", goodPW)
+	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+
+	ranked := f.get(rev, "/sessions/aaaa1111").Body.String()
+	for _, want := range []string{"says nothing about what runs since"} {
+		if !strings.Contains(ranked, want) {
+			t.Errorf("level 3: the page lacks %q", want)
+		}
+	}
+	if strings.Contains(ranked, "attestation expired") || strings.Contains(ranked, "<dt>Renewal</dt>") {
+		t.Error("a session that was never asked again shows a renewal")
+	}
+
+	sess, err := f.st.GetSession(ctx, "aaaa1111")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.TrustLevel, sess.AttestFlags = protocol.TrustTPMKey, sess.AttestFlags|protocol.FlagAttestationExpired
+	if err := f.st.PutSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.PutTelemetry(ctx, &store.Telemetry{SessionID: "aaaa1111", UpdatedAt: now, CoverageLevel: "full",
+		Link: `{"seq":41,"scanner":"running","reattested":3,"unattested":2,"attest_expired":true}`}); err != nil {
+		t.Fatal(err)
+	}
+	body := f.get(rev, "/sessions/aaaa1111").Body.String()
+	for _, want := range []string{"attestation expired", "<dt>Renewal</dt>", "device key answered again 3 time(s)", "2 request(s) not answered as expected",
+		`<b class="bad">expired</b>`, "attestation missing, failed or not renewed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expired: the page lacks %q", want)
+		}
 	}
 }

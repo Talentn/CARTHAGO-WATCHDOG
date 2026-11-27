@@ -244,6 +244,7 @@ func TestHealthRulesAreAdviceInTheTable(t *testing.T) {
 		"scanner_stalled", "scan_quarantined", "scan_coverage", "evidence_flood", "scanner_unavailable", "scanner_suspended", "scan_job_unavailable",
 		"scan_job_failing", "coverage_regressed", "telemetry_gap", "telemetry_dropped", "telemetry_replay", "telemetry_stale", "clock_restarted",
 		"scan_challenge_late", "scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_declined", "sdk_self_check", "sdk_unknown_build",
+		"attestation_expired", "reattest_failed",
 	} {
 		info, ok := ruleTable[rule]
 		if !ok || info.Class != ClassHealth || info.Tier != TierAdvisory {
@@ -251,7 +252,7 @@ func TestHealthRulesAreAdviceInTheTable(t *testing.T) {
 		}
 	}
 	for rule, info := range ruleTable {
-		if info.Mechanism == MechScanner || info.Mechanism == MechTelem {
+		if info.Mechanism == MechScanner || info.Mechanism == MechTelem || info.Mechanism == MechAttest {
 			if info.Class != ClassHealth || info.Tier != TierAdvisory {
 				t.Errorf("%s is about the scanner or the telemetry and is %s, %s", rule, info.Class, info.Tier)
 			}

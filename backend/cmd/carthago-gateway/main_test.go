@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckExposure(t *testing.T) {
@@ -99,5 +100,29 @@ func TestLoadMapPins(t *testing.T) {
 	}
 	if _, err := loadMapPins(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("a missing file must be an error")
+	}
+}
+
+// The renewal flags: zero switches a part off, and a combination that would lower every
+// attested session, or lower one for a single slow answer, is refused at start.
+func TestAttestRenewalFlags(t *testing.T) {
+	for _, c := range []struct {
+		every, maxAge         time.Duration
+		wantEvery, wantMaxAge time.Duration
+		refused               bool
+	}{
+		{every: 5 * time.Minute, maxAge: 15 * time.Minute, wantEvery: 5 * time.Minute, wantMaxAge: 15 * time.Minute},
+		{every: 5 * time.Minute, maxAge: 10 * time.Minute, wantEvery: 5 * time.Minute, wantMaxAge: 10 * time.Minute},
+		{every: 5 * time.Minute, maxAge: 0, wantEvery: 5 * time.Minute, wantMaxAge: -1},
+		{every: 0, maxAge: 0, wantEvery: -1, wantMaxAge: -1},
+		{every: 0, maxAge: 15 * time.Minute, refused: true},
+		{every: 5 * time.Minute, maxAge: 9 * time.Minute, refused: true},
+		{every: -time.Second, maxAge: 15 * time.Minute, refused: true},
+		{every: 5 * time.Minute, maxAge: -time.Second, refused: true},
+	} {
+		every, maxAge, err := attestRenewal(c.every, c.maxAge)
+		if (err != nil) != c.refused || every != c.wantEvery || maxAge != c.wantMaxAge {
+			t.Errorf("attestRenewal(%s, %s) = %s, %s, %v", c.every, c.maxAge, every, maxAge, err)
+		}
 	}
 }

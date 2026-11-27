@@ -483,6 +483,10 @@ type linkView struct {
 	Missed    int    `json:"missed"`
 	Mismatch  int    `json:"mismatch"`
 	Declined  int    `json:"declined"`
+	// Requests to the device key for a new signature during the session.
+	Reattested    int  `json:"reattested"`
+	Unattested    int  `json:"unattested"`
+	AttestExpired bool `json:"attest_expired"`
 }
 
 // Bad is the number of challenges that were not answered as expected.
@@ -679,11 +683,11 @@ func trustDesc(l uint32) string {
 	case protocol.TrustSoftware:
 		return "software device key, no TPM"
 	case protocol.TrustTPMKey:
-		return "TPM key claimed, attestation missing or failed"
+		return "TPM key claimed; attestation missing, failed or not renewed"
 	case protocol.TrustAttested:
-		return "TPM-resident key, AK bound to EK, quote verified"
+		return "TPM-resident key, AK bound to EK, quote verified; says nothing about the game process"
 	case protocol.TrustRankedBoot:
-		return "attested, and the boot state meets the ranked policy"
+		return "attested, and the PC booted to the ranked policy; says nothing about what runs since"
 	}
 	return ""
 }
@@ -742,6 +746,7 @@ var flagNames = []struct {
 	{protocol.FlagQuoteVerified, "quote verified"}, {protocol.FlagSecureBoot, "Secure Boot"}, {protocol.FlagHVCI, "HVCI"},
 	{protocol.FlagTestSigningOff, "test signing off"}, {protocol.FlagKernelDebugOff, "kernel debug off"}, {protocol.FlagBootDebugOff, "boot debug off"},
 	{protocol.FlagCodeIntegrity, "code integrity"}, {protocol.FlagEKCertMatches, "EK cert matches"}, {protocol.FlagEKChainVerified, "EK chain verified"},
+	{protocol.FlagAttestationExpired, "attestation expired"},
 }
 
 func attestFlags(f uint64) []string {

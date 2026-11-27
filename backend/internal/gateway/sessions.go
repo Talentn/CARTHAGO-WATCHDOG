@@ -80,6 +80,35 @@ func (m *Manager) Heartbeat(id string, newExpiry time.Time) bool {
 	return true
 }
 
+// SetTrust records a trust level that changed during the session, because its
+// attestation ran out or was renewed again, and tells the game servers watching it. The
+// token a game server already holds still says what was true when it was signed.
+func (m *Manager) SetTrust(id string, trust uint32, flags uint64, attestedAt time.Time) {
+	m.mu.Lock()
+	ls, ok := m.sessions[id]
+	if !ok || ls.rec.State != store.SessionActive {
+		m.mu.Unlock()
+		return
+	}
+	ls.rec.TrustLevel, ls.rec.AttestFlags = trust, flags
+	rec := ls.rec
+	var targets []*gsConn
+	for c := range m.watchers[id] {
+		targets = append(targets, c)
+	}
+	m.mu.Unlock()
+	if err := m.store.PutSession(context.Background(), &rec); err != nil {
+		m.log.Warn("persist trust level", "session", id, "err", err)
+	}
+	up := &pb.TrustUpdate{SessionId: id, TrustLevel: trust, AttestFlags: flags, AtMs: uint64(m.now().UnixMilli()), PlayerHash: rec.PlayerHash}
+	if !attestedAt.IsZero() {
+		up.AttestedAtMs = uint64(attestedAt.UnixMilli())
+	}
+	for _, c := range targets {
+		c.send(&pb.GsServerMsg{Body: &pb.GsServerMsg_Trust{Trust: up}})
+	}
+}
+
 // Attach sets the client connection's kick callback; false if the session is not active.
 func (m *Manager) Attach(id string, onKick func(reason string)) bool {
 	m.mu.Lock()

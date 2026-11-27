@@ -66,6 +66,10 @@ func TestScannerHealthNeverReachesEnforcement(t *testing.T) {
 		p.HeartbeatFrom(sess, scanner(pb.ScannerState_SCANNER_STATE_RUNNING, 3, failing), analyzer.Link{Echo: analyzer.EchoStale, EchoAge: time.Hour})
 		p.HeartbeatFrom(sess, scanner(pb.ScannerState_SCANNER_STATE_RUNNING, 1, &pb.JobCoverage{Job: "memory", RunsFailed: 1}), analyzer.Link{Echo: analyzer.EchoUnknown})
 		p.HeartbeatFrom(sess, scanner(pb.ScannerState_SCANNER_STATE_RUNNING, 1, &pb.JobCoverage{Job: "memory", RunsFailed: 1}), analyzer.Link{})
+		// A device key that answers the gateway's new request wrongly, and an attestation
+		// that ran out.
+		p.HeartbeatFrom(sess, scanner(pb.ScannerState_SCANNER_STATE_RUNNING, 4, &pb.JobCoverage{Job: "memory", RunsFailed: 1}),
+			analyzer.Link{Attest: analyzer.AttestFailed, AttestExpired: true})
 		// And a client that stops reporting its scanner at all.
 		p.HeartbeatFrom(sess, &pb.Heartbeat{Seq: 9}, analyzer.Link{})
 		flush(p)
@@ -88,7 +92,8 @@ func TestScannerHealthNeverReachesEnforcement(t *testing.T) {
 	}
 	for _, rule := range []string{"scanner_unavailable", "scanner_suspended", "scan_job_failing", "scan_job_unavailable", "sdk_self_check", "sdk_unknown_build",
 		"telemetry_gap", "telemetry_dropped", "telemetry_replay", "telemetry_stale", "coverage_regressed",
-		"scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_late", "scan_challenge_declined"} {
+		"scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_late", "scan_challenge_declined",
+		"attestation_expired", "reattest_failed"} {
 		if !want[rule] {
 			t.Errorf("the test did not produce %s", rule)
 		}
@@ -96,7 +101,8 @@ func TestScannerHealthNeverReachesEnforcement(t *testing.T) {
 	// Who saw it is recorded: the gateway saw the gaps and judged the challenges, the
 	// client said the rest.
 	for _, e := range rows {
-		gateway := e.Rule == "telemetry_gap" || e.Rule == "scan_challenge_mismatch" || e.Rule == "sdk_unknown_build"
+		gateway := e.Rule == "telemetry_gap" || e.Rule == "scan_challenge_mismatch" || e.Rule == "sdk_unknown_build" ||
+			e.Rule == "attestation_expired" || e.Rule == "reattest_failed"
 		client := e.Rule == "scanner_unavailable" || e.Rule == "sdk_self_check" || e.Rule == "scan_job_failing"
 		if gateway && e.Observer != store.ObserverGateway || client && e.Observer != store.ObserverClient {
 			t.Errorf("%s observed by %q", e.Rule, e.Observer)

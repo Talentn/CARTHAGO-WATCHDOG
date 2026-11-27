@@ -8,6 +8,7 @@ import (
 	"time"
 
 	pb "carthago/backend/gen/carthago/v1"
+	"carthago/backend/internal/protocol"
 )
 
 // Bounds on what one client connection may send. Everything here is read before or
@@ -209,6 +210,11 @@ func validateHeartbeat(hb *pb.Heartbeat) error {
 	for _, a := range hb.Answers {
 		if len(a.GetDigest()) > maxAnswerDigest {
 			return fmt.Errorf("scan answer with a %d-byte digest", len(a.GetDigest()))
+		}
+	}
+	if a := hb.Reattest; a != nil {
+		if len(a.Nonce) > protocol.NonceLen || len(a.DeviceSig) > maxDeviceSig || len(a.Error) > maxReattestError {
+			return fmt.Errorf("re-attestation answer with a %d-byte nonce, a %d-byte signature and a %d-byte error", len(a.Nonce), len(a.DeviceSig), len(a.Error))
 		}
 	}
 	if n := len(hb.GetScanner().GetSdkCodeId()); n != 0 && n != sha256.Size {

@@ -95,7 +95,27 @@ type Link struct {
 	Asked      int
 	// SDKBuild: whether the build the client names is one the studio registered.
 	SDKBuild SDKBuild
+	// Attest is what became of the gateway's request for a new signature by the device
+	// key, if this heartbeat settled one. AttestExpired is set on the heartbeat with which
+	// the session's attestation ran out and its trust level was lowered.
+	Attest        AttestResult
+	AttestExpired bool
 }
+
+// AttestResult is how a request to the device key ended.
+type AttestResult int
+
+const (
+	AttestNone AttestResult = iota
+	// AttestRenewed: the device key signed the fresh nonce in time.
+	AttestRenewed
+	// AttestMissed: no answer by the deadline, or one that came after it.
+	AttestMissed
+	// AttestDeclined: the client said it could not sign.
+	AttestDeclined
+	// AttestFailed: a signature that is not the device key's over this request.
+	AttestFailed
+)
 
 // SDKBuild says whether the SDK build a client names is known.
 type SDKBuild int
@@ -154,6 +174,14 @@ func (c Config) Health(st *ClientState, hb *pb.Heartbeat, link Link, now time.Ti
 		out = append(out, health("telemetry_gap", SeverityLow, "",
 			fmt.Sprintf("%d heartbeat(s) the client numbered never arrived; what they reported is unknown", link.Missing)))
 		lower(CoverageDegraded, "heartbeats missing")
+	}
+	if link.Attest == AttestFailed {
+		out = append(out, health("reattest_failed", SeverityLow, "",
+			"asked to sign a fresh request, the client sent a signature that is not the session's device key's; whoever answered does not hold that key"))
+	}
+	if link.AttestExpired {
+		out = append(out, health("attestation_expired", SeverityInfo, "",
+			"the device key did not answer the gateway again in time; the session's trust level is capped at 1 until it does"))
 	}
 	if link.Ignored > 0 {
 		out = append(out, health("telemetry_dropped", SeverityInfo, "",

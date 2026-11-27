@@ -76,11 +76,11 @@ func TestTrustMark(t *testing.T) {
 	f := newFixture(t)
 	c := f.login(t, "demo", "demo-key")
 	for page, want := range map[string]string{
-		"/":                  `<span class="trust t3" title="attested, and the boot state meets the ranked policy">Ranked boot</span>`,
+		"/":                  `<span class="trust t3" title="attested, and the PC booted to the ranked policy; says nothing about what runs since">Ranked boot</span>`,
 		"/sessions":          `<span class="trust t0" title="software device key, no TPM">`,
 		"/sessions/aaaa1111": `<span class="trust t3">Ranked boot</span>`,
 		"/players":           `<span class="trust t0">`,
-		"/players/alice":     `<span class="trust t3">Ranked boot</span><small>attested, and the boot state meets the ranked policy</small>`,
+		"/players/alice":     `<span class="trust t3">Ranked boot</span><small>attested, and the PC booted to the ranked policy; says nothing about what runs since</small>`,
 	} {
 		if body := f.do("GET", page, c, nil, nil).Body.String(); !strings.Contains(body, want) {
 			t.Errorf("%s lacks %s", page, want)

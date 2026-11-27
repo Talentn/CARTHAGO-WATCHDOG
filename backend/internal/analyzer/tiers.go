@@ -106,20 +106,21 @@ func (c Class) Lifetime() time.Duration {
 // Mechanisms: evidence from the same mechanism shares a cause and counts once toward
 // corroboration, however many rules or rows it produced.
 const (
-	MechModules  = "modules"   // which files the game loaded, and their signatures and hashes
-	MechCode     = "code"      // executable code compared with the file it came from
-	MechMemory   = "memory"    // memory regions and threads of the game process
-	MechHandles  = "handles"   // other programs with access to the game process
-	MechWindows  = "windows"   // windows drawn over the game
-	MechDebug    = "debug"     // debugger signals
-	MechClock    = "clock"     // time sources
-	MechInput    = "input"     // input counters
-	MechDrivers  = "drivers"   // loaded kernel drivers
-	MechLedger   = "ledger"    // the economy ledger
-	MechGameplay = "gameplay"  // match telemetry from the game server
-	MechOracle   = "oracle"    // the Oracle
-	MechScanner  = "scanner"   // the scanner's own health and coverage
-	MechTelem    = "telemetry" // continuity and freshness of what the client sends
+	MechModules  = "modules"     // which files the game loaded, and their signatures and hashes
+	MechCode     = "code"        // executable code compared with the file it came from
+	MechMemory   = "memory"      // memory regions and threads of the game process
+	MechHandles  = "handles"     // other programs with access to the game process
+	MechWindows  = "windows"     // windows drawn over the game
+	MechDebug    = "debug"       // debugger signals
+	MechClock    = "clock"       // time sources
+	MechInput    = "input"       // input counters
+	MechDrivers  = "drivers"     // loaded kernel drivers
+	MechLedger   = "ledger"      // the economy ledger
+	MechGameplay = "gameplay"    // match telemetry from the game server
+	MechOracle   = "oracle"      // the Oracle
+	MechScanner  = "scanner"     // the scanner's own health and coverage
+	MechTelem    = "telemetry"   // continuity and freshness of what the client sends
+	MechAttest   = "attestation" // whether the device key still answers the gateway
 )
 
 // RuleInfo is what the table knows about a rule.
@@ -200,6 +201,10 @@ var ruleTable = map[string]RuleInfo{
 	"scan_challenge_late": {TierAdvisory, ClassHealth, MechScanner}, "scan_challenge_missed": {TierAdvisory, ClassHealth, MechScanner},
 	"scan_challenge_mismatch": {TierAdvisory, ClassHealth, MechScanner}, "scan_challenge_declined": {TierAdvisory, ClassHealth, MechScanner},
 	"sdk_self_check": {TierAdvisory, ClassHealth, MechScanner}, "sdk_unknown_build": {TierAdvisory, ClassHealth, MechScanner},
+	// The device key did not answer the gateway again in time, or answered wrongly. The
+	// session's trust level is lowered for it, which is the whole consequence: an SDK
+	// from before the request existed and a TPM that is slow or busy both do this.
+	"attestation_expired": {TierAdvisory, ClassHealth, MechAttest}, "reattest_failed": {TierAdvisory, ClassHealth, MechAttest},
 }
 
 // RuleKnownCheat is the rule of KnownCheat evidence.

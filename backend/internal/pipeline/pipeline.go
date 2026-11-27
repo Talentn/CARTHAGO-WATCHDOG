@@ -202,6 +202,12 @@ type linkTotals struct {
 	Missed   int    `json:"missed,omitempty"`
 	Mismatch int    `json:"mismatch,omitempty"`
 	Declined int    `json:"declined,omitempty"`
+	// Reattested counts the times the device key answered the gateway again; Unattested
+	// the requests it did not answer as expected. AttestExpired is the state as of the
+	// last heartbeat.
+	Reattested    int  `json:"reattested,omitempty"`
+	Unattested    int  `json:"unattested,omitempty"`
+	AttestExpired bool `json:"attest_expired,omitempty"`
 }
 
 func (t *linkTotals) add(hb *pb.Heartbeat, link analyzer.Link) {
@@ -215,6 +221,17 @@ func (t *linkTotals) add(hb *pb.Heartbeat, link analyzer.Link) {
 	}
 	if link.Echo == analyzer.EchoStale || link.Echo == analyzer.EchoUnknown {
 		t.Stale++
+	}
+	switch link.Attest {
+	case analyzer.AttestNone:
+	case analyzer.AttestRenewed:
+		t.Reattested++
+		t.AttestExpired = false
+	default:
+		t.Unattested++
+	}
+	if link.AttestExpired {
+		t.AttestExpired = true
 	}
 	t.Asked += link.Asked
 	for _, o := range link.Challenges {
@@ -582,7 +599,8 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 		observer = store.ObserverClient
 		switch e.Rule {
 		case "telemetry_gap", "telemetry_dropped", "telemetry_replay", "telemetry_stale",
-			"scan_challenge_late", "scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_declined", "sdk_unknown_build":
+			"scan_challenge_late", "scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_declined", "sdk_unknown_build",
+			"attestation_expired", "reattest_failed":
 			observer = store.ObserverGateway
 		}
 		add("h|"+e.Rule+"|"+e.Subject, e, "", nil)

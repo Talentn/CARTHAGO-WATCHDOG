@@ -15,7 +15,7 @@
     {{range bar $t}}{{if .Count}}<rect class="t{{.Level}}" x="{{.X}}" y="0" width="{{.W}}" height="6"><title>{{.Name}}: {{.Count}}</title></rect>{{end}}{{end}}
   </svg>
   <ul class="ladder">
-    {{range bar $t}}<li class="t{{.Level}}"><span class="trust t{{.Level}}">{{.Name}}</span><span><b>{{.Count}}</b> <span class="muted">{{.Percent}}</span></span><small class="muted">{{if eq .Level 0}}software device key, no TPM{{else if eq .Level 1}}TPM key claimed, attestation missing or failed{{else if eq .Level 2}}TPM-resident key, AK bound to EK, quote verified{{else}}attested, and the boot state meets the ranked policy{{end}}</small></li>
+    {{range bar $t}}<li class="t{{.Level}}"><span class="trust t{{.Level}}">{{.Name}}</span><span><b>{{.Count}}</b> <span class="muted">{{.Percent}}</span></span><small class="muted">{{if eq .Level 0}}software device key, no TPM{{else if eq .Level 1}}TPM key claimed; attestation missing, failed or not renewed{{else if eq .Level 2}}TPM-resident key, AK bound to EK, quote verified; says nothing about the game process{{else}}attested, and the PC booted to the ranked policy; says nothing about what runs since{{end}}</small></li>
     {{end}}
   </ul>
 </section>

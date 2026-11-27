@@ -91,6 +91,13 @@ type Config struct {
 	// asks about the SDK's own code; nil leaves the challenges to passes of scan jobs.
 	SDKBuilds SDKBuilds
 
+	// ReattestEvery is how often a session with a TPM device key is asked to sign a
+	// fresh nonce with it (reattest.go). Zero means every five minutes; negative, never.
+	ReattestEvery time.Duration
+	// AttestMaxAge is how long a session keeps a trust level above 1 after its device
+	// key last answered. Zero means fifteen minutes; negative, without limit.
+	AttestMaxAge time.Duration
+
 	Now func() time.Time
 }
 
@@ -111,6 +118,12 @@ type Detections interface {
 func (c *Config) defaults() {
 	if c.ScanChallengeEvery == 0 {
 		c.ScanChallengeEvery = time.Minute
+	}
+	if c.ReattestEvery == 0 {
+		c.ReattestEvery = 5 * time.Minute
+	}
+	if c.AttestMaxAge == 0 {
+		c.AttestMaxAge = 15 * time.Minute
 	}
 	if c.HeartbeatInterval == 0 {
 		c.HeartbeatInterval = 15 * time.Second
