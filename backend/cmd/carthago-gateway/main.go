@@ -221,7 +221,10 @@ func main() {
 		os.Exit(2)
 	}
 	banning := bans.New(st, log)
-	banning.SetPolicy(policy)
+	if err := banning.SetPolicy(policy); err != nil {
+		log.Error("ban policy", "err", err)
+		os.Exit(2)
+	}
 	detections := pipeline.New(pcfg, st, st, kick, log)
 	defer detections.Close()
 	// Strong evidence is put before the ban policy, and the policy decides: off by
