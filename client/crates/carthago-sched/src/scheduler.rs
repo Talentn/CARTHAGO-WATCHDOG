@@ -155,8 +155,12 @@ pub struct ActivityHandle {
 }
 
 impl ActivityHandle {
+    /// Wakes the worker only when the activity changed, so a game that sets the same
+    /// activity every frame pays one atomic swap and causes no wake-up.
     pub fn set(&self, a: Activity) {
-        self.shared.activity.store(a as u8, Relaxed);
+        if self.shared.activity.swap(a as u8, Relaxed) == a as u8 {
+            return;
+        }
         if let Some(w) = &self.worker {
             w.unpark();
         }
@@ -269,10 +273,7 @@ impl Scheduler {
     }
 
     pub fn set_activity(&self, a: Activity) {
-        self.shared.activity.store(a as u8, Relaxed);
-        if let Some(w) = &self.worker {
-            w.thread().unpark();
-        }
+        self.activity_handle().set(a);
     }
 
     /// A handle that sets the activity without the scheduler itself: an owner that keeps
