@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure Go, no cgo
@@ -13,7 +15,8 @@ import (
 )
 
 type SQLite struct {
-	db *sql.DB
+	db   *sql.DB
+	auth sqliteAuth
 }
 
 // OpenSQLite opens (creating if needed) a database file and applies the schema.
@@ -31,7 +34,21 @@ func OpenSQLite(path string) (*SQLite, error) {
 		db.Close() // #nosec G104 -- already returning the migration error
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	return &SQLite{db: db}, nil
+	s := &SQLite{db: db}
+	// Whoever writes to this database's audit log seals the entries, when the dashboard
+	// key is beside it: the gateway, its command-line tools and anything else that opens
+	// the file there. Otherwise a tool's entry would look like one written from outside.
+	if !strings.Contains(path, ":memory:") {
+		key, err := ReadDashboardKey(filepath.Dir(path))
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+		if key != nil {
+			s.SetAuditSeal(AuditSealFromKey(key))
+		}
+	}
+	return s, nil
 }
 
 // migrate applies the migrations newer than PRAGMA user_version. Databases created before

@@ -153,7 +153,7 @@ func (s *Server) setupConfirm(w http.ResponseWriter, r *http.Request, v Viewer) 
 		return
 	}
 	// The code that confirmed the enrolment is used up.
-	_, _ = s.au.AdvanceTOTPStep(ctx, u.ID, step)
+	_, _ = s.au.AdvanceTOTPStep(ctx, u.TenantID, u.ID, step)
 	codes, err := s.newRecoverySet(r, u)
 	if err != nil {
 		s.fail(w, err)
@@ -191,7 +191,7 @@ func (s *Server) newRecoverySet(r *http.Request, u *store.DashUser) ([]string, e
 	for i, c := range codes {
 		hashes[i] = s.box.recoveryHash(u.ID, c)
 	}
-	return codes, s.au.SetRecoveryCodes(r.Context(), u.ID, hashes)
+	return codes, s.au.SetRecoveryCodes(r.Context(), u.TenantID, u.ID, hashes)
 }
 
 type recoveryData struct {
@@ -206,14 +206,15 @@ func (s *Server) renderRecovery(w http.ResponseWriter, u *store.DashUser, codes 
 // reauth checks the current password and a current two-factor code on a form that weakens
 // or resets the account's second factor.
 func (s *Server) reauth(r *http.Request, u *store.DashUser) (bool, string) {
-	if ok, msg := s.confirmPassword(r, u, r.PostFormValue("password")); !ok {
+	if ok, msg := s.passwordHolds(r, u, r.PostFormValue("password")); !ok {
 		return false, msg
 	}
+	addr, acct := s.clientAddr(r), accountKey(u.TenantID, u.Name)
 	if _, ok := s.secondFactor(r.Context(), u, r.PostFormValue("code")); !ok {
-		addr, acct := s.clientAddr(r), accountKey(u.TenantID, u.Name)
 		s.loginFailed(r, u.TenantID, u.Name, addr, acct, "wrong two-factor code on an account form")
 		return false, "That two-factor code did not match"
 	}
+	s.lim.succeeded(addr, acct, s.now())
 	return true, ""
 }
 
@@ -243,7 +244,7 @@ func (s *Server) disableTwoFactor(w http.ResponseWriter, r *http.Request, v View
 		s.fail(w, err)
 		return
 	}
-	if err := s.au.SetRecoveryCodes(ctx, u.ID, nil); err != nil {
+	if err := s.au.SetRecoveryCodes(ctx, u.TenantID, u.ID, nil); err != nil {
 		s.fail(w, err)
 		return
 	}

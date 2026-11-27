@@ -10,7 +10,7 @@
 <section class="card">
   <dl class="kv">
     <dt>Role</dt><dd>{{roleLabel $u.Role}}</dd>
-    <dt>Two-factor sign-in</dt><dd>{{if $u.TOTPSecret}}<span class="mark mark-on">On</span>{{else}}<span class="mark mark-clear">Off</span>{{end}}</dd>
+    <dt>Two-factor sign-in</dt><dd>{{if or $u.TOTPSecret $d.Passkeys}}<span class="mark mark-on">On</span>{{else}}<span class="mark mark-clear">Off</span>{{end}}{{if $d.Passkeys}} <small class="muted">{{count $d.Passkeys "passkey" "passkeys"}}{{if $u.TOTPSecret}} and an authenticator app{{end}}</small>{{end}}</dd>
     <dt>Signed-in browsers</dt><dd class="mono">{{$d.Sessions}}</dd>
     <dt>Last sign-in</dt><dd>{{if gt $u.LastLoginAt.Unix 0}}{{when $u.LastLoginAt}} <small class="muted">({{ago $u.LastLoginAt}})</small>{{else}}<span class="muted">never</span>{{end}}</dd>
     <dt>Password changed</dt><dd>{{when $u.PasswordChangedAt}}</dd>
@@ -39,9 +39,9 @@
       <div><p>Password reset link</p><p class="hint">A one-time link, valid 24 hours, with which the user chooses a new password. The current password keeps working until then</p></div>
       <form method="post" action="/users/{{$u.ID}}/reset-password"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">Make reset link</button></form>
     </div>
-    {{if $u.TOTPSecret}}
+    {{if or $u.TOTPSecret $d.Passkeys}}
     <div class="row">
-      <div><p>Reset two-factor sign-in</p><p class="hint">For a lost phone. Removes the authenticator app and the recovery codes; check first that it is really them asking</p></div>
+      <div><p>Reset two-factor sign-in</p><p class="hint">For a lost phone or passkey. Removes the authenticator app, the recovery codes and the passkeys; check first that it is really them asking</p></div>
       <form method="post" action="/users/{{$u.ID}}/reset-two-factor"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="secondary">Reset two-factor</button></form>
     </div>
     {{end}}

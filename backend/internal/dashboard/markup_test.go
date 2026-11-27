@@ -61,6 +61,11 @@ func TestTemplateClassesAreStyled(t *testing.T) {
 		if file == "templates/match.html" {
 			body = strings.Replace(body, `<script src="/static/replay.js" defer></script>`, "", 1)
 		}
+		// The pages that can use a passkey load the passkey script file, and only it.
+		switch file {
+		case "templates/code.html", "templates/confirm.html", "templates/passkey.html":
+			body = strings.Replace(body, `<script src="/static/passkey.js" defer></script>`, "", 1)
+		}
 		if strings.Contains(body, "style=") || strings.Contains(body, "<script") || strings.Contains(body, "<style") {
 			t.Errorf("%s: inline style or script, which the CSP blocks", file)
 		}

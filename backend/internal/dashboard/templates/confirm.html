@@ -1,0 +1,26 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="head"><h1>Confirm it is you</h1></div>
+<section class="card narrow">
+  {{with $d.Error}}<p class="alert">{{.}}</p>{{end}}
+  <p class="note">Changing something needs your password again when you last gave it more than {{$d.Window}} ago.{{if $d.Upload}} A file cannot be kept across this step, so choose it again afterwards.{{end}}</p>
+  <form method="post" action="{{$d.Action}}" class="stack form"{{if $d.Passkey}} data-passkey="get" data-passkey-options="{{$d.Passkey}}"{{if not $d.Code}} data-passkey-only{{end}}{{end}}>
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="reauth" value="1">
+    {{with $d.Next}}<input type="hidden" name="next" value="{{.}}">{{end}}
+    {{range $d.Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+    {{end}}
+    <input class="pm-user" type="text" name="username" value="{{$d.User}}" autocomplete="username" readonly>
+    <label>Password<input name="reauth_password" type="password" autocomplete="current-password" required autofocus data-passkey-needs></label>
+    {{if $d.Code}}<label>Code from your authenticator app<input name="reauth_code" class="otp" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="24"{{if not $d.Passkey}} required{{end}}></label>
+    <button type="submit" class="primary">Confirm</button>{{end}}
+    {{if $d.Passkey}}<input type="hidden" name="reauth_passkey" data-passkey-answer>
+    <button type="button" class="{{if $d.Code}}secondary tall{{else}}primary{{end}}" data-passkey-button hidden>Confirm with your passkey</button>
+    <p class="hint" data-passkey-note hidden></p>
+    <noscript><p class="hint">A passkey needs JavaScript, which this browser has turned off</p></noscript>
+    {{else if not $d.Code}}<button type="submit" class="primary">Confirm</button>{{end}}
+  </form>
+  <p class="foot-note"><a href="{{$d.Back}}">Cancel</a></p>
+</section>
+{{if $d.Passkey}}<script src="/static/passkey.js" defer></script>{{end}}
+{{end}}

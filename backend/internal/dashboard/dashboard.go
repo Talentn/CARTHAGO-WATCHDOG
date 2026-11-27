@@ -1,16 +1,19 @@
-// Package dashboard is the Carthago Watchdog studio dashboard (plan Phase 1): a web UI served
-// by the gateway on its own listener, where a studio sees live sessions, trust levels,
-// flagged players, the evidence behind each flag and what Carthago Oracle makes of it. It is
-// read-only apart from one thing: a reviewer can label a session, which is a note for the
-// studio and changes nothing about the player.
+// Package dashboard is the Carthago Watchdog studio dashboard: a web UI served by the
+// gateway on its own listener, where a studio sees live sessions, trust levels, flagged
+// players, the evidence behind each flag and what Carthago Oracle makes of it, and acts on
+// it: labels, bans and appeals, the shadow pool, the known-cheat list, community review,
+// economy limits, maps, and the accounts of its own people.
 //
-// People sign in with an account of their studio (user name, password, optionally a
-// two-factor code) and only ever see that studio's rows: the tenant id comes from a
-// server-side session and every store query is scoped by it. Each account has a role, and
-// what it does is written to an audit log. Pages are rendered server-side with
-// html/template (contextual escaping of everything a client or game server sent us) and
-// served with a strict Content-Security-Policy. No page runs a script, except the match
-// replay page, which runs the dashboard's own static/replay.js and nothing else (match.go).
+// People sign in with an account of their studio (user name, password, and a passkey or an
+// authenticator code when the account has one) and only ever see that studio's rows: the
+// tenant id comes from a server-side session and every store query is scoped by it. Each
+// account has a role, a change needs a recently typed password (reauth.go), and what is
+// done is written to an audit log that is sealed and copied outside the database
+// (auditjournal.go). Pages are rendered server-side with html/template (contextual
+// escaping of everything a client or game server sent us) and served with a strict
+// Content-Security-Policy. No page runs a script, except the match replay page, which runs
+// the dashboard's own static/replay.js (match.go), and the pages that ask the browser for
+// a passkey, which run static/passkey.js (passkeys.go); nothing else, and nothing inline.
 package dashboard
 
 import (

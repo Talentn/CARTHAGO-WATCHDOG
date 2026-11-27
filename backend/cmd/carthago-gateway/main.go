@@ -92,6 +92,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "dashboard-user" {
 		os.Exit(dashboardUserCommand(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "dashboard-audit" {
+		os.Exit(dashboardAuditCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	tenants := tenantFlag{}
 	listen := flag.String("listen", "127.0.0.1:8750", "listen address")
 	dataDir := flag.String("data", "gateway-data", "directory for keys, public-keys.json and the SQLite database")
@@ -543,8 +546,8 @@ func checkExposure(listen, dashListen string, tenants, dashKeys map[string]strin
 }
 
 // dashboardHosts returns the Host names the dashboard answers to: the loopback names for a
-// loopback listener plus any configured ones. An empty result disables the check (a
-// non-loopback listener without -dashboard-host).
+// loopback listener plus any configured ones. An empty result (a non-loopback listener
+// without -dashboard-host) is refused when the dashboard is configured.
 func dashboardHosts(dashListen, extra string) []string {
 	var hosts []string
 	if gateway.IsLoopbackListen(dashListen) {

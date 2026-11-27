@@ -54,6 +54,11 @@ func (s *Server) authRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /account/two-factor/setup", s.stage(s.setupConfirm, store.DashSessionFull, store.DashSessionEnrol))
 	mux.HandleFunc("POST /account/two-factor/disable", s.require(RoleReadOnly, s.disableTwoFactor))
 	mux.HandleFunc("POST /account/recovery-codes", s.require(RoleReadOnly, s.regenerateRecovery))
+	mux.HandleFunc("GET /account/confirm", s.require(RoleReadOnly, s.confirmPage))
+	mux.HandleFunc("POST /account/confirm", s.require(RoleReadOnly, s.confirmSubmit))
+	mux.HandleFunc("GET /account/passkeys/new", s.require(RoleReadOnly, s.newPasskeyPage))
+	mux.HandleFunc("POST /account/passkeys", s.require(RoleReadOnly, s.addPasskey))
+	mux.HandleFunc("POST /account/passkeys/remove", s.require(RoleReadOnly, s.removePasskey))
 
 	mux.HandleFunc("GET /users", s.require(RoleAdmin, s.users))
 	mux.HandleFunc("POST /users/invite", s.require(RoleAdmin, s.inviteUser))
@@ -62,6 +67,7 @@ func (s *Server) authRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /users/{id}", s.require(RoleAdmin, s.user))
 	mux.HandleFunc("POST /users/{id}/{action}", s.require(RoleAdmin, s.userAction))
 	mux.HandleFunc("GET /audit", s.require(RoleAdmin, s.auditPage))
+	mux.HandleFunc("POST /audit/export", s.require(RoleAdmin, s.auditExport))
 }
 
 // stage wraps the pages of a sign-in that is still under way. kinds are the session kinds
@@ -116,10 +122,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.accountLogin(w, r)
 }
 
-// keyLogin is the demo login with the shared studio key. It has no form token so that the
-// test scripts can post to it; it is open on loopback only and closes for a studio once
-// that studio has an account (see demoAllowed).
+// keyLogin is the demo login with the shared studio key. It is open on loopback only and
+// closes for a studio once that studio has an account (see demoAllowed). The page's form
+// carries a token like every other; a test script may leave it out, but then has to say
+// outright that the request is same-origin, which a browser sent here by another site
+// cannot. A request that says nothing about where it comes from is refused.
 func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.preOK(r) && !saysSameOrigin(r) {
+		http.Error(w, "cross-site request", http.StatusForbidden)
+		return
+	}
 	tenant, key := strings.TrimSpace(r.PostFormValue("tenant")), r.PostFormValue("key")
 	addr, acct, now := s.clientAddr(r), accountKey(tenant, "\x00studio key"), s.now()
 	if s.lim.blocked(addr, acct, now) {
@@ -131,7 +143,7 @@ func (s *Server) keyLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusUnauthorized, loginData{Error: msgBadKey})
 		return
 	}
-	s.lim.succeeded(acct)
+	s.lim.succeeded(addr, acct, s.now())
 	if _, err := s.startSession(w, r, tenant, 0, store.DashSessionFull); err != nil {
 		s.fail(w, err)
 		return
@@ -244,7 +256,7 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusUnauthorized, back)
 		return
 	}
-	s.lim.succeeded(acct)
+	s.lim.succeeded(addr, acct, s.now())
 	if params != s.argon {
 		// The cost settings changed since this hash was made: replace it now that the
 		// password is at hand. PasswordChangedAt stays, the password did not change.
@@ -257,8 +269,13 @@ func (s *Server) accountLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	keys, err := s.au.ListPasskeys(ctx, u.TenantID, u.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	switch {
-	case len(u.TOTPSecret) > 0:
+	case len(u.TOTPSecret) > 0 || len(keys) > 0:
 		if _, err := s.startSession(w, r, u.TenantID, u.ID, store.DashSessionCode); err != nil {
 			s.fail(w, err)
 			return
@@ -285,6 +302,8 @@ func (s *Server) completeLogin(w http.ResponseWriter, r *http.Request, u *store.
 	if err := s.au.UpdateDashUser(r.Context(), u.TenantID, u.ID, store.DashUserChange{LastLoginAt: &now}); err != nil {
 		s.log.Warn("dashboard last login", "err", err)
 	}
+	// From now on this is an address the account signs in from (see limits.go).
+	s.lim.signedIn(s.clientAddr(r), accountKey(u.TenantID, u.Name), now)
 	s.log.Info("dashboard login", "remote", s.clientAddr(r), "tenant", u.TenantID, "user", u.Name)
 	s.auditAs(r, u.TenantID, u.ID, u.Name, "login.ok", "", how)
 	if next != "" {
@@ -295,10 +314,38 @@ func (s *Server) completeLogin(w http.ResponseWriter, r *http.Request, u *store.
 type codeData struct {
 	Error string
 	Name  string
+	// Code: the account has an authenticator app. Passkey: the request for the browser
+	// when the account has a passkey that works under this address. PasskeyAt names the
+	// address the account's passkeys were made for when none works here.
+	Code      bool
+	Passkey   string
+	PasskeyAt string
 }
 
-func (s *Server) codePage(w http.ResponseWriter, r *http.Request, v Viewer) {
-	s.render(w, http.StatusOK, "code", page{Title: "Two-factor code", Data: codeData{Name: v.Name}})
+// renderCode shows the second step of a sign-in: a passkey, an authenticator code, or
+// whichever of the two the account has.
+func (s *Server) renderCode(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
+	st := stateOf(r)
+	f, err := s.factorsOf(r, st.user)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := codeData{Error: errMsg, Name: st.user.Name, Code: f.TOTP}
+	if d.Passkey, err = s.passkeyRequest(r, st, f); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Passkey != "" {
+		w.Header().Set("Content-Security-Policy", passkeyCSP)
+	} else if len(f.Passkeys) > 0 {
+		d.PasskeyAt = f.Passkeys[0].RPID
+	}
+	s.render(w, status, "code", page{Title: "Second step", Data: d})
+}
+
+func (s *Server) codePage(w http.ResponseWriter, r *http.Request, _ Viewer) {
+	s.renderCode(w, r, http.StatusOK, "")
 }
 
 // secondFactor checks an authenticator code or a recovery code for u. An authenticator
@@ -306,8 +353,11 @@ func (s *Server) codePage(w http.ResponseWriter, r *http.Request, v Viewer) {
 // refused afterwards.
 func (s *Server) secondFactor(ctx context.Context, u *store.DashUser, input string) (how string, ok bool) {
 	if looksLikeRecoveryCode(input) {
-		used, err := s.au.UseRecoveryCode(ctx, u.ID, s.box.recoveryHash(u.ID, input))
+		used, err := s.au.UseRecoveryCode(ctx, u.TenantID, u.ID, s.box.recoveryHash(u.ID, input))
 		return "recovery code", err == nil && used
+	}
+	if len(u.TOTPSecret) == 0 {
+		return "", false
 	}
 	secret, err := s.box.open(u.TOTPSecret, totpSealName(u.TenantID, u.ID))
 	if err != nil {
@@ -318,7 +368,7 @@ func (s *Server) secondFactor(ctx context.Context, u *store.DashUser, input stri
 	if !ok {
 		return "", false
 	}
-	fresh, err := s.au.AdvanceTOTPStep(ctx, u.ID, step)
+	fresh, err := s.au.AdvanceTOTPStep(ctx, u.TenantID, u.ID, step)
 	return "authenticator code", err == nil && fresh
 }
 
@@ -336,16 +386,27 @@ func (s *Server) loginCode(w http.ResponseWriter, r *http.Request, v Viewer) {
 		end()
 		return
 	}
-	how, ok := s.secondFactor(r.Context(), u, r.PostFormValue("code"))
+	var how string
+	var ok bool
+	why, msg := "wrong two-factor code", "That code did not match"
+	if answer := r.PostFormValue("passkey"); answer != "" {
+		_, err := s.usePasskey(r, st, u, answer)
+		how, ok = "passkey", err == nil
+		if err != nil {
+			why, msg = "passkey refused: "+err.Error(), "The passkey did not check out. Try again"
+		}
+	} else {
+		how, ok = s.secondFactor(r.Context(), u, r.PostFormValue("code"))
+	}
 	if !ok {
-		if s.loginFailed(r, u.TenantID, u.Name, addr, acct, "wrong two-factor code") {
+		if s.loginFailed(r, u.TenantID, u.Name, addr, acct, why) {
 			end()
 			return
 		}
-		s.render(w, http.StatusUnauthorized, "code", page{Title: "Two-factor code", Data: codeData{Name: u.Name, Error: "That code did not match"}})
+		s.renderCode(w, r, http.StatusUnauthorized, msg)
 		return
 	}
-	s.lim.succeeded(acct)
+	s.lim.succeeded(addr, acct, s.now())
 	next := "/"
 	if how == "recovery code" {
 		s.auditAs(r, u.TenantID, u.ID, u.Name, "recovery.use", u.Name, "signed in with a recovery code")
@@ -381,6 +442,17 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 // signs in. Wrong guesses count like failed sign-ins, so a stolen session cannot be used to
 // try passwords without limit.
 func (s *Server) confirmPassword(r *http.Request, u *store.DashUser, pw string) (ok bool, msg string) {
+	if ok, msg := s.passwordHolds(r, u, pw); !ok {
+		return false, msg
+	}
+	s.lim.succeeded(s.clientAddr(r), accountKey(u.TenantID, u.Name), s.now())
+	return true, ""
+}
+
+// passwordHolds is confirmPassword for a form that checks a second factor next: the
+// count of wrong attempts stays, so that the right password does not buy a fresh run of
+// guesses at the code. The caller clears it (confirmed) once everything held.
+func (s *Server) passwordHolds(r *http.Request, u *store.DashUser, pw string) (ok bool, msg string) {
 	addr, acct := s.clientAddr(r), accountKey(u.TenantID, u.Name)
 	if s.lim.blocked(addr, acct, s.now()) {
 		return false, msgTooMany
@@ -389,6 +461,5 @@ func (s *Server) confirmPassword(r *http.Request, u *store.DashUser, pw string) 
 		s.loginFailed(r, u.TenantID, u.Name, addr, acct, "wrong current password on an account form")
 		return false, "The current password is wrong"
 	}
-	s.lim.succeeded(acct)
 	return true, ""
 }

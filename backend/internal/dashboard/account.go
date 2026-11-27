@@ -25,6 +25,12 @@ type accountData struct {
 	Required bool
 	Recovery int
 	Sessions []sessionLine
+	// Passkeys are the account's passkeys. PasskeysHere: this address can make and use
+	// them (a host name on HTTPS, or localhost).
+	Passkeys     []store.Passkey
+	PasskeysHere bool
+	// ReauthText says how long a confirmation lasts, in words.
+	ReauthText string
 	// IdleText and TTLText say when a session ends, in words.
 	IdleText, TTLText string
 	// Executable and DataDir, when known, complete the command the demo login's page prints.
@@ -57,6 +63,10 @@ func accountNotice(key string, recoveryLeft int) string {
 		return "Two-factor sign-in is off. Other browsers were signed out"
 	case "session":
 		return "That browser was signed out"
+	case "passkey":
+		return "Passkey added. Other browsers were signed out. From now on signing in takes your password and the passkey"
+	case "passkey-removed":
+		return "Passkey removed. Other browsers were signed out"
 	case "recovery":
 		return "You signed in with a recovery code. " + strconv.Itoa(recoveryLeft) + " left: make new ones if you are running low"
 	}
@@ -103,7 +113,8 @@ func browserName(ua string) string {
 func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status int, notice, errMsg string) {
 	st := stateOf(r)
 	ctx := r.Context()
-	d := accountData{Error: errMsg, User: st.user, IdleText: spanText(s.idleTTL), TTLText: spanText(s.sessionTTL), DataDir: s.dataDir, Executable: s.executable}
+	d := accountData{Error: errMsg, User: st.user, IdleText: spanText(s.idleTTL), TTLText: spanText(s.sessionTTL), ReauthText: spanText(s.reauthWindow), DataDir: s.dataDir, Executable: s.executable}
+	_, d.PasskeysHere = s.relyingParty(r)
 	if u := st.user; u != nil {
 		set, err := s.au.GetTenantSettings(ctx, u.TenantID)
 		if err != nil {
@@ -111,7 +122,11 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status in
 			return
 		}
 		d.Required = set.RequireTOTP
-		if d.Recovery, err = s.au.CountRecoveryCodes(ctx, u.ID); err != nil {
+		if d.Recovery, err = s.au.CountRecoveryCodes(ctx, u.TenantID, u.ID); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if d.Passkeys, err = s.au.ListPasskeys(ctx, u.TenantID, u.ID); err != nil {
 			s.fail(w, err)
 			return
 		}

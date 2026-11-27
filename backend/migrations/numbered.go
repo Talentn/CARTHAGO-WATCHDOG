@@ -72,6 +72,15 @@ var sqliteClientTrust string
 //go:embed sqlite/0040_retention.sql
 var sqliteRetention string
 
+//go:embed sqlite/0050_dashboard_reauth_passkeys.sql
+var sqliteDashboardReauthPasskeys string
+
+//go:embed sqlite/0051_dashboard_audit_seal.sql
+var sqliteDashboardAuditSeal string
+
+//go:embed sqlite/0052_dashboard_login_limits.sql
+var sqliteDashboardLoginLimits string
+
 // SQLiteNumbered lists the numbered migrations in ascending order. They run after every
 // migration in SQLite.
 var SQLiteNumbered = []Numbered{
@@ -92,4 +101,7 @@ var SQLiteNumbered = []Numbered{
 	{Number: 33, Name: "enforcement", SQL: sqliteEnforcement},
 	{Number: 34, Name: "client_trust", SQL: sqliteClientTrust},
 	{Number: 40, Name: "retention", SQL: sqliteRetention},
+	{Number: 50, Name: "dashboard_reauth_passkeys", SQL: sqliteDashboardReauthPasskeys},
+	{Number: 51, Name: "dashboard_audit_seal", SQL: sqliteDashboardAuditSeal},
+	{Number: 52, Name: "dashboard_login_limits", SQL: sqliteDashboardLoginLimits},
 }
