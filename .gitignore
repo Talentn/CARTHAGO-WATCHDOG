@@ -3,6 +3,16 @@
 client/target/
 *.exe
 *.pdb
+# Go binaries built in place with "go build ./cmd/..."
+/backend/attest-refclient
+/backend/attest-spike
+/backend/carthago-demo
+/backend/carthago-econ-sim
+/backend/carthago-gateway
+/backend/carthago-oracle
+/backend/carthago-shadow-sim
+/backend/carthago-sim
+/backend/gen-testvectors
 
 # Spike evidence (contains device-identifying EK/AK material and boot logs)
 /attest-out/
