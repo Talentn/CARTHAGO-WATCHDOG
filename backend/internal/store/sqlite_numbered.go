@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"time"
@@ -119,21 +120,30 @@ func migrateNumbered(db *sql.DB) error {
 		if applied[m.Number] {
 			continue
 		}
-		tx, err := db.Begin()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(m.SQL); err != nil {
-			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
-			return fmt.Errorf("migration %04d_%s: %w", m.Number, m.Name, err)
-		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (number, name, applied_ms) VALUES (?, ?, ?)`, m.Number, m.Name, time.Now().UnixMilli()); err != nil {
-			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		if err := applyNumbered(db, m); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// applyNumbered applies one numbered migration and records it, unless another process has
+// done so since the applied set was read (see underWriteLock).
+func applyNumbered(db *sql.DB, m migrations.Numbered) error {
+	return underWriteLock(db, func(ctx context.Context, c *sql.Conn) (bool, error) {
+		var n int
+		if err := c.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations WHERE number = ?`, m.Number).Scan(&n); err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return false, nil
+		}
+		if _, err := c.ExecContext(ctx, m.SQL); err != nil {
+			return false, fmt.Errorf("migration %04d_%s: %w", m.Number, m.Name, err)
+		}
+		if _, err := c.ExecContext(ctx, `INSERT INTO schema_migrations (number, name, applied_ms) VALUES (?, ?, ?)`, m.Number, m.Name, time.Now().UnixMilli()); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
 }

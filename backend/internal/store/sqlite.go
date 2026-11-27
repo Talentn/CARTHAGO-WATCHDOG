@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go, no cgo
+	"modernc.org/sqlite" // pure Go, no cgo
 
 	"carthago/backend/migrations"
 )
@@ -54,12 +54,11 @@ func OpenSQLite(path string) (*SQLite, error) {
 // migrate applies the migrations newer than PRAGMA user_version. Databases created before
 // versioning have user_version 0 and the idempotent 0001 schema.
 func migrate(db *sql.DB) error {
-	var v int
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+	v, err := schemaVersion(db)
+	if err != nil {
 		return err
 	}
 	if v > len(migrations.SQLite) {
-		var err error
 		if v, err = adoptPositioned(db, v); err != nil {
 			return err
 		}
@@ -73,23 +72,82 @@ func migrate(db *sql.DB) error {
 		if i < v {
 			continue
 		}
-		tx, err := db.Begin()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(m); err != nil {
-			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
-			return fmt.Errorf("migration %d: %w", i+1, err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
-			tx.Rollback() // #nosec G104 -- already returning the error that made the transaction fail
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		if err := applyPositioned(db, i, m); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// schemaVersion reads user_version with the connection's first statement, which is also
+// where a new file is switched to write-ahead logging. SQLite does not wait for that
+// switch: beside another process that is creating the same database it answers "locked"
+// at once, whatever the busy timeout. So the read is tried again for as long as any other
+// statement would have waited.
+func schemaVersion(db *sql.DB) (int, error) {
+	const wait, step = 5 * time.Second, 10 * time.Millisecond
+	for tried := time.Duration(0); ; tried += step {
+		var v int
+		err := db.QueryRow(`PRAGMA user_version`).Scan(&v)
+		var busy *sqlite.Error
+		if err == nil || tried >= wait || !errors.As(err, &busy) || busy.Code()&0xff != sqliteBusy {
+			return v, err
+		}
+		time.Sleep(step)
+	}
+}
+
+// sqliteBusy is SQLITE_BUSY, the primary result code of "database is locked".
+const sqliteBusy = 5
+
+// underWriteLock runs fn on one connection, in a transaction that holds the database's
+// write lock from its first statement. A transaction begun the usual way takes the lock
+// at its first write, which is too late for a migration: two processes that open a new
+// database at the same moment (a command-line tool beside a gateway at its first start)
+// would both find a step pending. fn says whether there is something to commit.
+func underWriteLock(db *sql.DB, fn func(ctx context.Context, c *sql.Conn) (bool, error)) error {
+	ctx := context.Background()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close() // #nosec G104 -- hands the connection back to the pool
+	if _, err := c.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	commit, err := fn(ctx, c)
+	if err != nil || !commit {
+		c.ExecContext(ctx, `ROLLBACK`) // #nosec G104 -- nothing to keep, and err is what matters
+		return err
+	}
+	if _, err := c.ExecContext(ctx, `COMMIT`); err != nil {
+		c.ExecContext(ctx, `ROLLBACK`) // #nosec G104 -- already returning the error of the commit
+		return err
+	}
+	return nil
+}
+
+// applyPositioned applies the migration at position i of the closed list, unless another
+// process has applied it since user_version was read. Without the second look the step
+// would run twice, and where its SQL can run twice the version would be written back to
+// i+1 over a later one, leaving a database every later start refuses.
+func applyPositioned(db *sql.DB, i int, m string) error {
+	return underWriteLock(db, func(ctx context.Context, c *sql.Conn) (bool, error) {
+		var v int
+		if err := c.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil {
+			return false, err
+		}
+		if v > i {
+			return false, nil
+		}
+		if _, err := c.ExecContext(ctx, m); err != nil {
+			return false, fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := c.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
 }
 
 func ms(t time.Time) int64 { return t.UnixMilli() }
