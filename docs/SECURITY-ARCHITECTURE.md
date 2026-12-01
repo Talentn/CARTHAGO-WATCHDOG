@@ -10,7 +10,7 @@ findings behind this document, with their status, are in
 
 | Part | Runs on | Trusted by the gateway for |
 | --- | --- | --- |
-| Gateway (Go, PostgreSQL + River) | the studio's server | everything it verifies itself: signatures, tokens, the ledger, its own clock |
+| Gateway (Go, PostgreSQL + River + optional Valkey) | the studio's server | everything it verifies itself: signatures, tokens, the ledger, its own clock |
 | Game server with the server SDK | the studio's server | match telemetry and economy events, authenticated with the tenant's server key |
 | Dashboard | the studio's server, used by reviewers | reviewers' decisions, under their accounts and roles |
 | Client SDK (Rust, inside the game process) | the player's PC | nothing by itself: it reports, and the gateway decides what a report is worth |
@@ -42,8 +42,9 @@ The gateway keeps the two apart:
   never trusted by itself. By default (`-player-tickets <studio>=required`), the gateway
   opens a session only with a single-use, short-lived player ticket signed by the studio's
   server key (or a `resume_token` from the same device's earlier bound session). Single-use
-  nonces are persisted in PostgreSQL (`spent_tickets`) until expiry so replays fail across
-  restarts. In opt-out `optional` mode, a session without a ticket is stored as
+  nonces are persisted in PostgreSQL (`spent_tickets`) in single-node mode or atomically
+  in Valkey (`SET ... NX PX`, requiring `maxmemory-policy noeviction`) in multi-node mode
+  until expiry so replays fail across restarts and across peer gateway nodes. In opt-out `optional` mode, a session without a ticket is stored as
   `unbound:<device_id>` (`player_bound = false`), produces no evidence or bans against any
   account, and is refused by game servers (`wrong_player`).
 - Every piece of evidence records who observed it (`client`, `gateway` or `game_server`),

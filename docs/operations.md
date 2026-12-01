@@ -22,6 +22,41 @@ schema. Durable jobs (Oracle analyst reviews and retries, delayed and shadow-poo
 enforcement, optional `-ban-webhook-url` notifications, and periodic retention and hygiene
 pruning) are inserted transactionally via River `InsertTx` and survive gateway restarts.
 
+### Multi-node shared hot state (Valkey)
+
+Single-node deployments run on PostgreSQL + River alone when Valkey is omitted. To run
+multiple `carthago-gateway` instances behind a load balancer, configure a shared Valkey
+instance via `CARTHAGO_VALKEY_URL`, `CARTHAGO_VALKEY_URL_FILE`, or `-valkey-url-file FILE`
+(mode `0600` enforced on Unix so passwords stay off argv; `-valkey-url` is accepted for
+local demos and warns off loopback when it embeds a password).
+
+When Valkey is configured, the gateway automatically moves all five hot-state seams onto
+Valkey (`backend/internal/hotstate`):
+
+1. **Single-use player tickets (`SET ... NX PX`)**: a studio-vouched handshake ticket
+   redeemed on one node is rejected as `ticket_replayed` on every other node until expiry.
+2. **Dashboard sign-in rate limits & lockouts**: account and IP lockouts are shared in real
+   time across dashboard instances.
+3. **Handshake concurrency & per-IP / per-studio rate limits**: lease-backed sorted sets
+   and token buckets bound cluster-wide handshakes and auto-reclaim slots if a node crashes.
+4. **Cross-node kick Pub/Sub**: kicking a session or banning a player on node A broadcasts
+   over Valkey Pub/Sub so peer nodes terminate matching local sessions via
+   `ApplyRemoteKick` (with per-node ID loop prevention and automatic reconnect).
+5. **Per-studio hourly ban caps & standing-ban read-through cache**: trailing-hour
+   automatic-ban and proposal caps are tracked atomically across nodes, and standing-ban
+   lookups use a bounded-TTL Valkey cache (split by player and device keys, invalidated
+   immediately on ban create/confirm/land/lift, with fail-safe fallback to PostgreSQL).
+
+**`noeviction` requirement:** Valkey backing Carthago **must** run with
+`maxmemory-policy noeviction` (as configured in `docker-compose.yml`). Under an eviction
+policy such as `allkeys-lru`, Valkey could silently evict a spent handshake ticket key
+before expiry and permit replay across nodes. On startup, the gateway inspects
+`CONFIG GET maxmemory-policy` and refuses to start if a different policy is active unless
+explicitly overridden with `-valkey-allow-eviction` (default `false`). Managed Valkey
+services that disable the `CONFIG` command are handled gracefully with a startup warning;
+operators on those services must verify `maxmemory-policy=noeviction` in the provider's
+parameter group.
+
 ## Server keys
 
 A studio's server key authenticates its game servers (`/v1/gs`, `/v1/ingest`, `/v1/economy`,
@@ -52,7 +87,7 @@ accepted in constant time. To replace a studio's server key without an outage:
 | Path | Where | Answer |
 | --- | --- | --- |
 | `GET /healthz` | `-listen` and `-ops-listen` | `200 ok` while the process serves HTTP. It checks nothing else: use it as a liveness probe. |
-| `GET /readyz` | `-listen` and `-ops-listen` | `200 ready` when the store answers and the gateway is not stopping; otherwise `503` with the name of the check that failed (`store`, `shutting down`) and nothing else. Use it to decide whether to send players here. |
+| `GET /readyz` | `-listen` and `-ops-listen` | `200 ready` when the store (and Valkey, when configured) answers and the gateway is not stopping; otherwise `503` with the name of the check that failed (`store`, `valkey`, `shutting_down`) and nothing else. Use it to decide whether to send players here. |
 
 `/readyz` turns `503` the moment a shutdown begins, before connections are closed, so a
 load balancer can stop sending new players first.
@@ -94,6 +129,9 @@ code, and a family holds at most 64 series. The registry is part of the gateway
 | `carthago_pipeline_findings_queue_depth`, `_findings_queue_capacity`, `carthago_pipeline_findings_dropped_total` | gauge, gauge, counter | Separate priority queue for heartbeats carrying security findings (or failed re-attestation / challenge mismatches). Drained ahead of the main queue; waits up to 2 s if full before dropping (logged at `ERROR`). |
 | `carthago_oracle_queue_depth`, `_queue_capacity`, `carthago_oracle_dropped_total` | gauge, gauge, counter | The Oracle's scoring queue, when the Oracle is on. |
 | `carthago_retention_runs_total{result}`, `carthago_retention_rows_pruned_total`, `carthago_retention_sessions_held` | counter, counter, gauge | Pruning (below), when `-retention-days` is set. |
+| `carthago_valkey_ops_total{op,result}`, `carthago_valkey_errors_total{op}` | counter | Valkey hot-state operations and errors by subsystem (`ping`, `ticket`, `login_limit`, `handshake`, `kick`, `cap`, `ban_cache`), when Valkey is configured. |
+| `carthago_valkey_ban_cache_total{result}` | counter | Standing-ban Valkey cache outcomes (`hit`, `miss`, `invalidate`, `fallback`). |
+| `carthago_valkey_remote_kicks_total{direction}` | counter | Cross-node kick Pub/Sub events (`published`, `received`, `ignored_self`, `error`). |
 | `carthago_shutting_down` | gauge | 1 once a shutdown began. |
 | `carthago_uptime_seconds`, `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes` | gauge | The process. |
 
@@ -130,10 +168,10 @@ On `SIGTERM` or an interrupt the gateway stops in this order, within `-shutdown-
 2. Heartbeat deadlines stop, so no session is kicked for the shutdown itself.
 3. Every open WebSocket is closed with code 1001 ("gateway restarting"): clients, game
    servers and gameplay streams. A peer that does not answer the close is cut after 5 s.
-4. The HTTP servers finish their requests, then the background loops and the ban
-   service's timers stop.
-5. The analysis queue is drained and the Oracle is closed.
-6. The store is closed last, and the process exits.
+4. The HTTP servers finish their requests, then the background loops (including the Valkey
+   kick Pub/Sub subscriber when configured) and the ban service's timers stop.
+5. The analysis queue is drained, the Oracle is closed, and River jobs finish draining.
+6. The Valkey client (when configured) and PostgreSQL store are closed last, and the process exits.
 
 Sessions that were live stay `active` in the store. The next process reads them back at
 its start, before it listens:

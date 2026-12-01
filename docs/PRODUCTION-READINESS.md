@@ -35,7 +35,7 @@ players are judged by this system.
 | 5 | Closed in code (`carthago-gateway player export` and atomic `carthago-gateway player erase`, preserving bans, ban appeals, and the sealed audit chain). | OPS-03 | Legal review of section 2.12 (confirming retention of ban records and immutable audit entries against erasure requests) |
 | 6 | Closed (`-tenant-keys FILE` with 0600 check, `CARTHAGO_TENANT_KEYS`, multi-key overlap per studio; `-tenant` warns off loopback). | OPS-05 | Use `-tenant-keys` or `CARTHAGO_TENANT_KEYS` in production |
 | 7 | The released binaries are not signed and there is no release pipeline. Microsoft's signing service does not accept an individual in Tunisia. | CI-05, section 2.13 | A code-signing certificate from an authority that does, and a release job |
-| 8 | PostgreSQL (`pgx/v5`) + River now replace SQLite as the durable store and background-job queue, with hot-state interfaces prepared for a shared cache/pubsub layer; however, multi-node gateway clustering (shared hot-state store and cross-node kick broadcast) is not implemented yet, so a single gateway process still owns live connections and a restart makes clients reconnect. | BE-14, section 2.5 | Accept single-node gateway for a pilot, or wire a shared hot-state/pubsub backend (e.g. Valkey) for multi-node gateways |
+| 8 | PostgreSQL (`pgx/v5`) + River and optional Valkey (`noeviction`) shared hot state (tickets, login limits, handshake rate/concurrency gates, hourly ban caps, standing-ban cache, and cross-node kick Pub/Sub) now support multi-node gateways; however, live client WebSocket AEAD keys remain process-local (restarting a node makes its clients reconnect to a peer), PostgreSQL/Valkey HA and PITR are operator-managed, and schema migrations have no down path. | BE-14, section 2.5 | Deploy PostgreSQL + Valkey (`maxmemory-policy noeviction`) with operator HA/backups, enable client reconnect (`reconnect_max_attempts`), and take a backup before every schema upgrade |
 
 Not blockers for a flag-only pilot, but open: everything marked open in the index of the
 audit. The ones an operator will meet first are in section 4.6.
@@ -144,11 +144,17 @@ restore unless WAL archiving is configured, bans included.
 
 Exists:
 
-- **Database & durable jobs.** PostgreSQL (`pgx/v5` + `pgxpool`) holds all durable state
-  and River (`river` + `riverpgxv5`) manages transactional background jobs (Oracle analyst
-  reviews/retries, delayed/shadow ban enforcement, optional ban webhooks, periodic
-  retention and hygiene pruning) in the same database so state transitions and job
-  enqueues commit atomically and survive restarts.
+- **Database, durable jobs & shared hot state.** PostgreSQL (`pgx/v5` + `pgxpool`) holds
+  all durable state and River (`river` + `riverpgxv5`) manages transactional background jobs
+  (Oracle analyst reviews/retries, delayed/shadow ban enforcement, optional ban webhooks,
+  periodic retention and hygiene pruning) in the same database so state transitions and job
+  enqueues commit atomically and survive restarts. When `CARTHAGO_VALKEY_URL` /
+  `-valkey-url-file` is configured, Valkey (`maxmemory-policy noeviction`, enforced at
+  startup unless `-valkey-allow-eviction` is passed) provides shared multi-node hot state:
+  atomic single-use ticket redemption, dashboard login rate limits, per-IP and per-studio
+  handshake limits, shared per-studio hourly ban caps, read-through standing-ban caching
+  with immediate invalidation and PostgreSQL fallback, and cross-node kick Pub/Sub.
+  Single-node deployments run on PostgreSQL + River alone when Valkey is omitted.
 - **Restart or crash.** Sessions that were open are read back at start and given
   `-restart-grace` to sign in again; bans that were waiting are armed again and River
   resumes pending jobs. A killed process recovers the same way. Tested with the gateway
@@ -170,8 +176,9 @@ Exists:
 Missing:
 
 - No restore drill on a second machine, and none with players connected.
-- No replication and no standby. The recovery time is the time to start one process on
-  the same or a restored data directory.
+- PostgreSQL replication/PITR and Valkey HA/Sentinel are left to the operator's
+  infrastructure; live WebSocket AEAD keys stay process-local, so restarting an individual
+  gateway node makes its connected clients reconnect to a peer.
 - No way back from a migration except a backup (BE-14).
 
 ### 2.6 Monitoring

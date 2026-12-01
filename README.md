@@ -71,7 +71,9 @@ players ranked by risk, and the latest detections with the finding behind each o
 │        │                                                                         │
 │        ▼                                                                         │
 │  pipeline (bounded queue) ──▶ analyzer rules ──▶ PostgreSQL + River jobs         │
-│                                                         │                        │
+│         ▲                                               │                        │
+│         └──────── optional Valkey (noeviction) ─────────┤  (multi-node hot state │
+│                   tickets · limits · ban cache · kicks  │   & kick pub/sub)      │
 │  dashboard listener (per-tenant login) ◀────────────────┘                        │
 └──────────────────────────────────────────────────────────────────────────────────┘
           ▲  offline token check · watch/kick              ▲  gameplay telemetry
@@ -116,6 +118,7 @@ players by verifying their token offline and removes them when the gateway sends
 | `backend/internal/oracle` | Carthago Oracle: behaviour model, bundle, scoring engine; `analyst` (case file, verdict checks, providers), `runtime` (local model life cycle), `train` (synthetic trainer), `tune` (label export) |
 | `backend/cmd/carthago-oracle` | Oracle tool: `train`, `eval`, `curve`, `bench`, `export`, `info`, `set` |
 | `backend/internal/store` | Store interface; PostgreSQL (`pgx/v5` + `pgxpool`) and in-memory |
+| `backend/internal/hotstate` | Optional shared multi-node hot state on Valkey (`noeviction`): single-use tickets, login limits, handshake rate/concurrency gates, hourly ban caps, standing-ban cache, and cross-node kick Pub/Sub |
 | `backend/internal/jobs` | Durable transactional background jobs on PostgreSQL via River (`river` + `riverpgxv5`): Oracle reviews/retries, delayed/shadow ban enforcement, ban webhooks, and periodic retention/hygiene pruning |
 | `backend/internal/dashboard` | Studio dashboard (server-rendered; one script, for the match replay) |
 | `backend/internal/toxicity` | Behaviour rules on game-server events, advisory only (`docs/toxicity.md`) |
@@ -139,7 +142,7 @@ players by verifying their token offline and removes them when the gateway sends
 
 ### Prerequisites
 
-- **Go 1.27+**, **Rust stable**, and **PostgreSQL 16+** (a local `docker-compose.yml` is included for development and tests).
+- **Go 1.27+**, **Rust stable**, **PostgreSQL 16+**, and **Valkey 8+** (optional for single-node gateways, required for multi-node shared hot state and Valkey integration tests; `docker-compose.yml` provides both PostgreSQL 16 and Valkey 8 with `--maxmemory-policy noeviction`).
 - **Windows** client builds: MSVC toolchain, CMake for the C++ sample, and a TPM 2.0 for
   attested trust levels (the SDK falls back to a software key without one).
 - **Linux** works for the backend, the game-server SDK, the SDK's session and reconnect code
@@ -148,8 +151,9 @@ players by verifying their token offline and removes them when the gateway sends
 ### Build and test
 
 ```bash
-docker compose up -d                                # starts local PostgreSQL 16 on 127.0.0.1:5432
+docker compose up -d                                # starts PostgreSQL 16 (:5432) and Valkey 8 noeviction (:6379)
 export CARTHAGO_DATABASE_URL="postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable"
+export CARTHAGO_TEST_VALKEY_URL="valkey://127.0.0.1:6379/0"
 cd backend && go test ./... && go build -o bin/carthago-gateway ./cmd/carthago-gateway
 cd client  && cargo build --workspace          # on Windows: the full workspace
 cd client  && cargo test --workspace --exclude sched-spike --exclude carthago-attest \
@@ -163,10 +167,12 @@ cd client  && cargo clippy --workspace --all-targets --target x86_64-pc-windows-
 docker compose up -d
 cd backend
 CARTHAGO_DATABASE_URL="postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable" \
+  CARTHAGO_VALKEY_URL="valkey://127.0.0.1:6379/0" \
   go run ./cmd/carthago-gateway -data gateway-data
 #   client and game-server endpoints   ws://127.0.0.1:8750   (/v1/client, /v1/gs, /v1/ingest; loopback only)
 #   dashboard                           http://127.0.0.1:8751
 #   demo login (this PC only)           studio "demo", key "demo-dashboard-key"
+# Omit CARTHAGO_VALKEY_URL to run in single-node PostgreSQL-only mode.
 ```
 
 #### Dashboard accounts

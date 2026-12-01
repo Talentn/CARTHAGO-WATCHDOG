@@ -1361,5 +1361,32 @@ Commits on top of `f730e66`:
     clean hot-state interfaces (`store.TicketStore`, `store.LoginLimitStore`,
     `gateway.HandshakeLimiter`, `gateway.KickDispatcher`, `bans.HourlyCapCounter`,
     `bans.StandingBanLookup`) ready for a future shared cache/pubsub backend.
-  - Note: database replication/standby is now delegated to PostgreSQL, while multi-node
-    gateway clustering (shared hot-state/pubsub) remains open for a subsequent phase.
+  - Note: database replication/standby is now delegated to PostgreSQL; multi-node gateway
+    hot state and cross-node kick pub/sub follow in the Valkey checkpoint below.
+- Valkey (`noeviction`) shared multi-node hot state (`backend/internal/hotstate`):
+  - Added `github.com/valkey-io/valkey-go` implementing all five multi-node hot-state seams:
+    1. `store.TicketStore`: atomic `SET <key> 1 NX PX <ttl>` ticket redemption rejecting
+       cross-node replays.
+    2. `store.LoginLimitStore`: real-time shared dashboard login rate limits and lockouts
+       across dashboard instances (`dashboard.AuthConfig.LoginLimits`).
+    3. `gateway.HandshakeLimiter`: atomic Lua lease-backed cluster-wide/per-IP concurrency
+       and per-IP/per-studio start-rate limits with automatic lease expiry and local fallback.
+    4. `gateway.KickDispatcher`: Valkey Pub/Sub cross-node session/player kick fan-out into
+       `Manager.ApplyRemoteKick` with per-node ID loop prevention, exponential reconnect
+       backoff, and clean shutdown.
+    5. `bans.HourlyCapCounter` & `bans.StandingBanLookup`: trailing-hour atomic ZSET ban and
+       proposal caps (hydrated from PostgreSQL on cold start, with fail-safe fallback) and
+       independent player/device read-through standing-ban cache with bounded TTL, immediate
+       invalidation on create/confirm/land/lift, and PostgreSQL fallback on error.
+  - Startup enforces `CONFIG GET maxmemory-policy == noeviction` by default
+    (`-valkey-allow-eviction=false`) so spent handshake tickets cannot be evicted before
+    expiry; managed Valkey instances with `CONFIG` disabled log a clear warning.
+  - Added `-valkey-url`, `CARTHAGO_VALKEY_URL`, `CARTHAGO_VALKEY_URL_FILE`, and
+    `-valkey-url-file` (0600 enforced on Unix, matching `OPS-05`), `/readyz` `valkey` check,
+    Prometheus metrics (`carthago_valkey_*`), `docker-compose.yml` Valkey service
+    (`valkey/valkey:8-alpine` with `--maxmemory-policy noeviction`), and CI Valkey services
+    in `.github/workflows/{go,integration}.yml`. Single-node PostgreSQL-only mode continues
+    working unchanged when Valkey is omitted.
+  - Still open: PostgreSQL HA/replication & PITR configuration (operator-managed), migration
+    down-paths (`BE-14`), and client reconnection on individual gateway node restarts (live
+    AEAD session keys remain process-local).
