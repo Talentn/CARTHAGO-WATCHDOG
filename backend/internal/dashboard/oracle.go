@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"carthago/backend/internal/oracle"
 	"carthago/backend/internal/store"
 )
 
@@ -33,6 +34,10 @@ type oracleView struct {
 	Percent int
 	Signals []signalRow
 	Verdict *verdictView
+	// Brief is the deterministic structured case brief for this session. It is nil and
+	// BriefHidden is true while an AI opinion is hidden pending blind human review.
+	Brief       *oracle.EvidenceBrief
+	BriefHidden bool
 	// Waiting explains why a flagged session has no analyst opinion yet.
 	Waiting string
 }
@@ -118,7 +123,7 @@ func ruleFlagged(evidence []store.Evidence) bool {
 	return false
 }
 
-func (s *Server) oracleFor(ctx context.Context, tenant string, sess *store.Session, evidence []store.Evidence) (*oracleView, error) {
+func (s *Server) oracleFor(ctx context.Context, tenant string, sess *store.Session, evidence []store.Evidence, tel *store.Telemetry) (*oracleView, error) {
 	v := &oracleView{Engine: s.oracle}
 	sc, err := s.st.GetOracleScore(ctx, tenant, sess.SessionID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -165,6 +170,24 @@ func (s *Server) oracleFor(ctx context.Context, tenant string, sess *store.Sessi
 	}
 	if v.Score == nil && v.Verdict == nil && s.oracle == nil {
 		return nil, nil // the engine is off and never saw this session: no card
+	}
+	// Synthesise the structured EvidenceBrief when blind review permits it. When an AI
+	// opinion is hidden waiting for a human label, keep the brief hidden too so the first
+	// decision is never steered.
+	if v.Verdict != nil && v.Verdict.Hidden {
+		v.BriefHidden = true
+	} else if v.Score != nil || v.Verdict != nil || len(evidence) > 0 {
+		traj, _ := s.playerTrajectoryFor(ctx, tenant, sess.PlayerHash)
+		br := oracle.BuildEvidenceBrief(oracle.BriefInput{
+			Session:        *sess,
+			Score:          sc,
+			Evidence:       evidence,
+			Telemetry:      tel,
+			Trajectory:     traj,
+			Verdict:        vd,
+			IncludeAnalyst: v.Verdict != nil && v.Verdict.OK && !v.Verdict.Hidden,
+		})
+		v.Brief = &br
 	}
 	return v, nil
 }
@@ -404,8 +427,9 @@ type playerOracleRow struct {
 }
 
 type playerOracle struct {
-	Engine *OracleInfo
-	Rows   []playerOracleRow
+	Engine     *OracleInfo
+	Trajectory *oracle.PlayerTrajectory
+	Rows       []playerOracleRow
 	// Top is the highest-scoring session.
 	Top *playerOracleRow
 }
@@ -428,6 +452,9 @@ func (s *Server) playerOracleFor(ctx context.Context, tenant, hash string) (*pla
 		return nil, nil
 	}
 	p := &playerOracle{Engine: s.oracle}
+	if traj, err := s.playerTrajectoryFor(ctx, tenant, hash); err == nil {
+		p.Trajectory = traj
+	}
 	idx := map[string]int{}
 	row := func(id string) *playerOracleRow {
 		i, ok := idx[id]

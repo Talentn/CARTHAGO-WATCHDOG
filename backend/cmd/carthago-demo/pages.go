@@ -87,6 +87,7 @@ func (s *story) pages() (ok, total int) {
 		{"Overview", "/", []string{"zied", "renderer_replaced"}},
 		{"Sessions", "/sessions", []string{"amira", "tarek"}},
 		{"Players", "/players", []string{"Against own players", "nour", "omar"}},
+		{"Carthago Oracle", "/oracle", []string{"Priority triage queue", "nour", "omar", "Signal precision leaderboard", "Calibration"}},
 		{"Player nour", "/players/nour", []string{"far outside"}},
 		{"Bans", "/bans", []string{s.bannedRef, "wissem", "known_cheat"}},
 		{"Shadow pool", "/shadow", []string{"tarek"}},
@@ -135,7 +136,7 @@ func (s *story) pages() (ok, total int) {
 	for _, b := range bad {
 		s.say("FAIL: %s", b)
 	}
-	s.say("%d of %d pages opened with the demo login show the story's data: Overview, Sessions, Players, Bans,", ok, total)
+	s.say("%d of %d pages opened with the demo login show the story's data: Overview, Sessions, Players, Oracle, Bans,", ok, total)
 	s.say("Reports, Community review, Reviewers, Shadow pool, Known cheats, Economy, Maps, the replays of both matches,")
 	s.say("and the pages of two players, one session and one piece of evidence.")
 	return ok, total

@@ -48,6 +48,34 @@
       <p class="policy">{{if and .Verdict .Verdict.AI}}An AI opinion written by a language model{{else}}An opinion for the reviewer, written {{if and .Verdict (eq .Verdict.V.Provider "stub")}}by the built-in analyst, which works from fixed rules without a language model,{{else}}by the analyst{{end}}{{end}} from the pseudonymised evidence of this session. It is advisory: it never kicks, bans or changes a player's risk, and it can be wrong. Judge it against the evidence it cites.</p>
     </div>
   </div>
+  {{if .BriefHidden}}
+  <div class="brief-box">
+    <h3>Evidence brief</h3>
+    <p class="replay-note">The case brief and triage recommendation stay hidden alongside the AI opinion until you save a <a href="#label">reviewer label</a>, keeping your first judgement independent.</p>
+  </div>
+  {{else}}{{with .Brief}}
+  <div class="brief-box">
+    <div class="card-head">
+      <h3>Evidence brief</h3>
+      <span class="muted"><span class="tier tier-{{triageClass .TriageTier}}">{{triageName .TriageTier}}</span> · priority <span class="mono">{{.PriorityScore}}/100</span> · next: <b>{{nextActionName .RecommendedAction}}</b></span>
+    </div>
+    <p class="replay-note">{{.Headline}} {{.Corroboration}} {{.AttestationNote}}</p>
+    <div class="brief-grid">
+      <div>
+        <h3>Why flagged</h3>
+        {{if .WhyFlagged}}
+        <ul class="brief-list">{{range .WhyFlagged}}<li>{{.}}</li>{{end}}</ul>
+        {{else}}<p class="empty">No anomaly flagged in this session.</p>{{end}}
+      </div>
+      <div>
+        <h3>Counter-evidence &amp; caution notes</h3>
+        {{if .CautionNotes}}
+        <ul class="brief-list">{{range .CautionNotes}}<li>{{.}}</li>{{end}}</ul>
+        {{else}}<p class="empty">No special caution notes recorded.</p>{{end}}
+      </div>
+    </div>
+  </div>
+  {{end}}{{end}}
 </section>
 {{end}}
 
@@ -119,7 +147,16 @@
 
 {{define "playeroracle"}}
 <section class="card" id="oracle">
-  <div class="card-head"><h2>Carthago Oracle</h2><span class="muted">{{with .Engine}}engine <span class="mono">{{.BundleID}}</span>{{else}}engine off · showing stored results{{end}} · advisory</span></div>
+  <div class="card-head"><h2>Carthago Oracle</h2><span class="muted">{{with .Engine}}engine <span class="mono">{{.BundleID}}</span>{{else}}engine off · showing stored results{{end}} · advisory · <a href="/oracle">triage queue →</a></span></div>
+  {{with .Trajectory}}
+  <div class="traj-strip">
+    <span><span class="tier tier-{{triageClass .TriageTier}}">{{triageName .TriageTier}}</span> <span class="mono muted">{{.PriorityScore}}/100</span></span>
+    <span>{{if .ToggleDetected}}<span class="tag bad">{{patternName .Pattern}}</span>{{else}}<span class="tag">{{patternName .Pattern}}</span>{{end}}</span>
+    <span class="muted">{{.ElevatedSessions}} of {{.SessionCount}} elevated · delta <span class="mono">{{if .ToggleDetected}}+{{pct1 .ToggleDelta}}{{else}}{{deltaPts .ScoreDelta}}{{end}}</span></span>
+    <span class="muted">{{.DistinctMechanisms}} independent {{if eq .DistinctMechanisms 1}}mechanism{{else}}mechanisms{{end}}{{if .TrustDowngrade}} · <span class="bad">trust downgraded</span>{{end}}</span>
+    <span>Next: <b>{{nextActionName .RecommendedAction}}</b></span>
+  </div>
+  {{end}}
   <table>
     <thead><tr><th>Session</th><th class="num">Model score</th><th>Band</th><th>Analyst opinion</th><th class="num">Confidence</th><th>Reviewer label</th><th>Scored</th></tr></thead>
     <tbody>{{range .Rows}}{{$r := .}}<tr>

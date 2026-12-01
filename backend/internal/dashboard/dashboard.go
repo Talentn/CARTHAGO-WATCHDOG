@@ -40,6 +40,7 @@ import (
 	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/bans"
 	"carthago/backend/internal/economy"
+	"carthago/backend/internal/oracle"
 	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/replay"
 	"carthago/backend/internal/review"
@@ -181,17 +182,23 @@ func (s *Server) parse() error {
 				Player string
 			}{c, player}
 		},
-		"bar":        trustBar,
-		"leak":       parseLeak,
-		"decoy":      parseDecoy,
-		"fixed":      fixed,
-		"add2":       func(a, b float64) float64 { return a + b },
-		"pctOf":      func(f float64) float64 { return f * 100 },
-		"cheatName":  named(cheatNames),
-		"actionName": named(actionNames),
-		"labelName":  named(labelNames),
-		"reason":     named(unavailableReasons),
-		"auditName":  named(map[string]string{store.LabelSet: "Set", store.LabelAcceptSuggestion: "Accepted suggestion", store.LabelRemove: "Removed"}),
+		"bar":            trustBar,
+		"leak":           parseLeak,
+		"decoy":          parseDecoy,
+		"fixed":          fixed,
+		"add2":           func(a, b float64) float64 { return a + b },
+		"pctOf":          func(f float64) float64 { return f * 100 },
+		"cheatName":      named(cheatNames),
+		"actionName":     named(actionNames),
+		"labelName":      named(labelNames),
+		"reason":         named(unavailableReasons),
+		"auditName":      named(map[string]string{store.LabelSet: "Set", store.LabelAcceptSuggestion: "Accepted suggestion", store.LabelRemove: "Removed"}),
+		"triageName":     oracle.TriageTierName,
+		"nextActionName": oracle.NextActionName,
+		"patternName":    oracle.PatternName,
+		"triageClass":    triageClass,
+		"pct1":           func(f float64) string { return strconv.FormatFloat(f*100, 'f', 1, 64) + "%" },
+		"deltaPts":       func(f float64) string { return fmt.Sprintf("%+d pts", int(math.Round(100*f))) },
 	}
 	maps.Copy(funcs, authFuncs())
 	s.pages = map[string]*template.Template{}
@@ -248,6 +255,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /cheats/proposals/accounts", s.require(RoleAdmin, s.setProposalAccounts))
 	mux.HandleFunc("GET /players", s.auth(s.players))
 	mux.HandleFunc("GET /players/{hash}", s.auth(s.player))
+	mux.HandleFunc("GET /oracle", s.auth(s.oraclePage))
 	mux.HandleFunc("GET /evidence/{id}", s.auth(s.evidence))
 	mux.HandleFunc("GET /reports", s.auth(s.reportsPage))
 	mux.HandleFunc("POST /reports/{id}/state", s.require(RoleReviewer, s.setReportState))
@@ -529,7 +537,7 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request, tenant string) 
 		s.fail(w, err)
 		return
 	}
-	if d.Oracle, err = s.oracleFor(ctx, tenant, sess, d.Evidence); err != nil {
+	if d.Oracle, err = s.oracleFor(ctx, tenant, sess, d.Evidence, d.Telemetry); err != nil {
 		s.fail(w, err)
 		return
 	}
