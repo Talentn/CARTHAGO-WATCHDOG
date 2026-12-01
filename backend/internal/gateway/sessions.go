@@ -71,6 +71,10 @@ type liveSession struct {
 	rec     store.Session
 	timeout time.Duration
 	timer   *time.Timer
+	// persist serializes store writes for this session so an earlier Heartbeat or
+	// SetTrust cannot overwrite a later Kick with a stale SessionActive snapshot.
+	// Lock order is always persist -> Manager.mu.
+	persist sync.Mutex
 	// deadline is when the timer is meant to fire, on the process clock. A timer that
 	// fired just before a heartbeat pushed it out finds the deadline in the future and
 	// does nothing; the timer was armed again by that heartbeat.
@@ -204,6 +208,20 @@ func (m *Manager) Stop() int {
 	return m.active
 }
 
+// persist writes the session's latest state to the store, serialized per session so an
+// in-flight Heartbeat or SetTrust can never overwrite a subsequent Kick.
+func (m *Manager) persist(ls *liveSession, op string) {
+	ls.persist.Lock()
+	defer ls.persist.Unlock()
+	m.mu.Lock()
+	rec := ls.rec
+	m.mu.Unlock()
+	if err := m.store.PutSession(context.Background(), &rec); err != nil {
+		m.met.persist.With(op).Inc()
+		m.log.Warn("persist "+op, "session", rec.SessionID, "err", err)
+	}
+}
+
 // Heartbeat pushes the deadline out. It returns false if the session is no longer active.
 func (m *Manager) Heartbeat(id string, newExpiry time.Time) bool {
 	m.mu.Lock()
@@ -221,12 +239,8 @@ func (m *Manager) Heartbeat(id string, newExpiry time.Time) bool {
 	if !newExpiry.IsZero() {
 		ls.rec.ExpiresAt = newExpiry
 	}
-	rec := ls.rec
 	m.mu.Unlock()
-	if err := m.store.PutSession(context.Background(), &rec); err != nil {
-		m.met.persist.With("heartbeat").Inc()
-		m.log.Warn("persist heartbeat", "session", id, "err", err)
-	}
+	m.persist(ls, "heartbeat")
 	return true
 }
 
@@ -241,17 +255,14 @@ func (m *Manager) SetTrust(id string, trust uint32, flags uint64, attestedAt tim
 		return
 	}
 	ls.rec.TrustLevel, ls.rec.AttestFlags = trust, flags
-	rec := ls.rec
+	playerHash := ls.rec.PlayerHash
 	var targets []*gsConn
 	for c := range m.watchers[id] {
 		targets = append(targets, c)
 	}
 	m.mu.Unlock()
-	if err := m.store.PutSession(context.Background(), &rec); err != nil {
-		m.met.persist.With("trust").Inc()
-		m.log.Warn("persist trust level", "session", id, "err", err)
-	}
-	up := &pb.TrustUpdate{SessionId: id, TrustLevel: trust, AttestFlags: flags, AtMs: uint64(m.now().UnixMilli()), PlayerHash: rec.PlayerHash}
+	m.persist(ls, "trust")
+	up := &pb.TrustUpdate{SessionId: id, TrustLevel: trust, AttestFlags: flags, AtMs: uint64(m.now().UnixMilli()), PlayerHash: playerHash}
 	if !attestedAt.IsZero() {
 		up.AttestedAtMs = uint64(attestedAt.UnixMilli())
 	}
@@ -372,10 +383,7 @@ func (m *Manager) kick(id, reason string, deadline bool) {
 	}
 	m.mu.Unlock()
 
-	if err := m.store.PutSession(context.Background(), &rec); err != nil {
-		m.met.persist.With("kick").Inc()
-		m.log.Warn("persist kick", "session", id, "err", err)
-	}
+	m.persist(ls, "kick")
 	m.met.kicked.With(kickClass(reason)).Inc()
 	m.log.Info("session kicked", "session", id, "reason", reason, "player", rec.PlayerHash, "game_servers_notified", len(targets),
 		"heartbeats", rec.Heartbeats, "since_last_heartbeat", m.now().Sub(rec.LastHeartbeat).Round(time.Millisecond), "recovered_after_restart", recovered)
