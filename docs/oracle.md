@@ -46,16 +46,25 @@ go run ./cmd/carthago-oracle train -seed <a number of your own> -out ../oracle-b
 ../tools/carthago-oracle-fetch.sh                        # Linux
 powershell -ExecutionPolicy Bypass -File ..\tools\carthago-oracle-fetch.ps1   # Windows
 
-# 3. Run the gateway with the bundle.
+# 3. Run the gateway with the bundle (default analyst: the deterministic rule stub).
 go run ./cmd/carthago-gateway -oracle-dir ../oracle-bundle
-#   level=INFO msg="Carthago Oracle ready" bundle=cb-… behaviour_model=cob-… analyst=local …
+#   level=INFO msg="Carthago Oracle ready" bundle=cb-… behaviour_model=cob-… analyst=stub …
+
+# To opt in to the local language model instead:
+go run ./cmd/carthago-gateway -oracle-dir ../oracle-bundle -oracle-analyst local
 ```
 
 Without a bundle the gateway runs exactly as before and logs `Carthago Oracle off: no
-bundle`. With a bundle but without the fetched runtime it scores sessions and logs `Carthago
-Oracle analyst off: sessions are scored, no opinions are written`, with the reason.
-`-oracle-analyst stub` gives a deterministic rule-based analyst that needs no model and no
-network; the tests and the check script use it.
+bundle`. With a bundle the default analyst is `stub`, a deterministic rule-based analyst that
+needs no model and no network; it stays the default even when a local model is installed on
+the machine. The local language model is opt-in (`-oracle-analyst local`). On the synthetic
+evaluation below, the rule stub beat every small local model on classification, accuracy on
+flagged honest sessions, and speed, so a language model is only worth enabling if a studio
+wants prose summaries — and when a language model writes an opinion, the dashboard labels it
+as an **AI opinion** and hides it until a reviewer saves their own label, so it cannot steer
+the first decision. With `-oracle-analyst local` and no fetched runtime, sessions are still
+scored and the gateway logs `Carthago Oracle analyst off: sessions are scored, no opinions
+are written`, with the reason.
 
 `tools/carthago-oracle-check.sh` runs the whole thing end to end on Linux with synthetic
 traffic (about three minutes; add `--local` to use the fetched model instead of the stub).
@@ -83,7 +92,8 @@ powershell -ExecutionPolicy Bypass -File tools\carthago-cs16.ps1 -NoPlugin -Orac
   Oracle even when a bundle exists; `-OracleSeed` and `-OracleMatches` are passed to the
   training.
 - The other `CARTHAGO_ORACLE_*` variables reach the gateway unchanged, for example
-  `set CARTHAGO_ORACLE_ANALYST=stub` for the rule-based stand-in analyst.
+  `set CARTHAGO_ORACLE_ANALYST=local` to opt in to the local language model (the default is
+  the deterministic rule stub).
 
 The score appears on the session's page while the game runs. The analyst reviews a flagged
 session after the game has closed, which takes a few minutes with the local model; the script
@@ -111,9 +121,12 @@ stand-in game under Wine.
    (The gateway records a session whose client stopped sending heartbeats as "kicked" with
    the reason `heartbeat_timeout`. That is its ordinary end-of-session record and was there
    before the Oracle; it is not an Oracle action.)
-5. Cases are reviewed one at a time. The verdict is checked, stored and shown on the
-   session page as "Analyst opinion" with links to the evidence rows it cites. A case that
-   could not be judged is stored with the reason, and the evidence stands on its own.
+5. Waiting cases are kept in the database (`oracle_cases`), not in memory, so a restart
+   loses none of them. A timer sweeps due cases and reviews them one at a time. The verdict is
+   checked, stored and shown on the session page with links to the evidence rows it cites. A
+   case that could not be judged is stored with the reason, and the evidence stands on its
+   own; failed, timed-out, rate-limited and over-budget cases stay queued and are tried again
+   on the timer.
 
 ## The bundle
 
@@ -152,10 +165,12 @@ they can shade a score and never decide it, so a player without a TPM is not fla
 
 **Training.** `carthago-oracle train` simulates matches with the repository's simulator, runs
 them through the real pipeline, and fits the model by gradient boosting of one-cut trees
-(300 rounds). Sessions are split by match: three fifths to fit, one fifth to choose the
-thresholds, one fifth to test. The watch and review thresholds are the scores that 5% and
-0.5% of the held-out honest sessions reach. The same seed gives the same bundle bit for bit on
-the same CPU architecture.
+(300 rounds). Lobbies are split three fifths to fit, one fifth to choose the thresholds and
+one fifth to test. Because the gateway engine keeps the highest-scoring match of a session,
+calibration and test lobbies simulate multi-match sessions (`-session-matches`, default 4)
+with the same players and score each session by its worst match; the watch and review
+thresholds are the scores that 5% and 0.5% of the held-out multi-match honest sessions reach.
+The same seed gives the same bundle bit for bit on the same CPU architecture.
 
 **Evaluation of the reference model on synthetic data.** Every figure in this table comes
 from simulated sessions (seed 1, 500 synthetic matches, 6,000 sessions; the numbers are for
@@ -179,6 +194,23 @@ see "What these numbers do not show" below the table.
 Share of each cheating profile in the review band: blatant aim 100%, subtle aim 74%, trigger
 100%, information 100%, subtle information 89%, speed 100%, subtle speed 26%, macro 100%,
 subtle macro 69%, tampering 95%, clock 83%, mixed 100%.
+
+**Multi-match session calibration on synthetic data.** Because the engine keeps a session's
+highest-scoring match, thresholds chosen on single-match sessions understate the false-flag
+rate of players who stay connected across several matches. Calibrating and evaluating on
+4-match synthetic sessions (`carthago-oracle train -matches 160 -session-matches 4
+-min-seconds 300 -max-seconds 420 -seed 1`: 1,152 training sessions, 384 multi-match
+calibration sessions, 384 held-out test sessions — 257 honest and 127 cheating, of which 217
+honest and 103 cheating played matches) yields thresholds `watch 0.552`, `review 0.916` (AUC
+0.9861, Brier 0.0369, log loss 0.1477; all held-out honest in review: 0/257, 0.0%, 95% upper
+bound 1.17%; all cheating in review: 59.8%, watch+ 92.9%, review or rules 79.5%):
+
+| Matches in session | Honest in review (in-match) | Share | 95% upper bound | Honest watch+ | Honest rules | Cheating in review |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 / 217 | 0.0% | 1.38% | 3 / 217 (1.4%) | 7 / 217 (3.2%) | 49 / 103 (47.6%) |
+| 2 | 0 / 217 | 0.0% | 1.38% | 3 / 217 (1.4%) | 7 / 217 (3.2%) | 51 / 103 (49.5%) |
+| 3 | 0 / 217 | 0.0% | 1.38% | 4 / 217 (1.8%) | 7 / 217 (3.2%) | 53 / 103 (51.5%) |
+| 4 | 0 / 217 | 0.0% | 1.38% | 5 / 217 (2.3%) | 7 / 217 (3.2%) | 57 / 103 (55.3%) |
 
 **What these numbers do not show.** Every session above is synthetic. The honest players and
 the cheats are distributions written by hand in `internal/oracle/train/dataset.go`, and the
@@ -265,19 +297,25 @@ output is also constrained to the schema while it is generated.
 **Limits per studio.** 30 cases an hour, 200 cases a day and 400,000 tokens a day by default
 (`-oracle-cases-per-hour`, `-oracle-cases-per-day`, `-oracle-tokens-per-day`); two minutes per
 case (`-oracle-timeout`). A verdict is cached under the hash of the case, the prompt version
-and the model, so an unchanged session is never judged twice. A failed case is retried after
-ten minutes at the earliest.
+and the model, so an unchanged session is never judged twice. The analyst's case queue lives
+in the database (`oracle_cases`). A failed, timed-out, rate-limited or over-budget case stays
+queued and is retried on a timer — starting after ten minutes and doubling up to six hours,
+giving up after seven days — across restarts and without waiting for new session activity.
 
 **Providers** (`-oracle-analyst`):
 
 | Value | What runs | Data leaves the host |
 | --- | --- | --- |
-| `auto` (default) | `local` when the runtime and model are installed, otherwise off | No |
-| `local` | The fetched model under llama.cpp, started and stopped by the gateway | No |
-| `stub` | Deterministic rules over the case file; no model | No |
-| `openai` | Any OpenAI-compatible HTTP endpoint | Yes |
-| `anthropic` | The Anthropic Messages API | Yes |
+| `stub` (default; `auto` is an alias) | Deterministic rules over the case file; no model, even when a local model is installed | No |
+| `local` | Opt-in: the fetched model under llama.cpp, started and stopped by the gateway | No |
+| `openai` | Opt-in: any OpenAI-compatible HTTP endpoint | Yes |
+| `anthropic` | Opt-in: the Anthropic Messages API | Yes |
 | `off` | Nothing; sessions are still scored | No |
+
+Opinions from `local`, `openai` and `anthropic` are labelled as **AI opinion** / **AI summary**
+in the dashboard and are hidden on both the session page and the player page until a reviewer
+saves a label on the session (automatic ban labels do not reveal them). Stub opinions are
+deterministic summaries of the stored findings and are shown immediately.
 
 The hosted providers are off unless `CARTHAGO_ORACLE_API_KEY` is set, and the key, the
 endpoint (`CARTHAGO_ORACLE_ENDPOINT`) and the model name (`CARTHAGO_ORACLE_MODEL`) are read
@@ -485,6 +523,13 @@ writes two files, readable by the owner only:
   case file, and the verdict the label implies.
 
 It prints how many sessions of each class it found and what is still missing.
+
+**Reviewer disagreement.** `carthago-oracle disagreement -data <gateway data dir> -tenant <studio>`
+(add `-json` for machine-readable output) compares reviewers' own labels (excluding automatic
+ban labels) against the behaviour model's score bands (`clear`, `watch`, `review`) and
+against the analyst's opinions, split between the rule stub and language-model AI opinions.
+Use it during a trial period to check how often reviewers clear sessions in the review band
+or disagree with an AI summary before deciding whether to keep the language model turned on.
 
 **How many labels before retraining is worth it.** From the learning curves on synthetic
 sessions (`carthago-oracle curve`; honest and cheating sessions in the proportion 70:30,

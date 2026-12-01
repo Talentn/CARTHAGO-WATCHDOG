@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"sort"
+	"time"
 )
 
 type memOracle struct {
@@ -11,11 +12,12 @@ type memOracle struct {
 	usage    map[[2]string]OracleUsage
 	labels   map[[2]string]SessionLabel
 	audit    []LabelAudit
+	cases    map[[2]string]OracleCase
 }
 
 func (m *Memory) orc() *memOracle {
 	if m.oracle == nil {
-		m.oracle = &memOracle{scores: map[[2]string]OracleScore{}, verdicts: map[[2]string]OracleVerdict{}, usage: map[[2]string]OracleUsage{}, labels: map[[2]string]SessionLabel{}}
+		m.oracle = &memOracle{scores: map[[2]string]OracleScore{}, verdicts: map[[2]string]OracleVerdict{}, usage: map[[2]string]OracleUsage{}, labels: map[[2]string]SessionLabel{}, cases: map[[2]string]OracleCase{}}
 	}
 	return m.oracle
 }
@@ -56,6 +58,87 @@ func (m *Memory) ListOracleScores(_ context.Context, tenant string, f OracleFilt
 		out = out[:n]
 	}
 	return out, nil
+}
+
+func (m *Memory) QueueOracleCase(_ context.Context, c *OracleCase) (*OracleCase, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [2]string{c.TenantID, c.SessionID}
+	row := OracleCase{TenantID: c.TenantID, SessionID: c.SessionID, PlayerHash: c.PlayerHash, State: OracleCaseWaiting, DueAt: c.DueAt, CreatedAt: c.CreatedAt, UpdatedAt: c.CreatedAt}
+	if old, ok := m.orc().cases[k]; ok && old.State == OracleCaseWaiting {
+		row.CreatedAt, row.Attempts, row.Reason = old.CreatedAt, old.Attempts, old.Reason
+		if old.Attempts > 0 {
+			row.DueAt = old.DueAt
+		}
+	}
+	m.orc().cases[k] = row
+	return &row, nil
+}
+
+func (m *Memory) SetOracleCase(_ context.Context, c *OracleCase) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [2]string{c.TenantID, c.SessionID}
+	if row, ok := m.orc().cases[k]; ok {
+		row.State, row.Reason, row.Attempts, row.DueAt, row.UpdatedAt = c.State, c.Reason, c.Attempts, c.DueAt, c.UpdatedAt
+		m.orc().cases[k] = row
+	}
+	return nil
+}
+
+func (m *Memory) GetOracleCase(_ context.Context, tenant, sessionID string) (*OracleCase, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.orc().cases[[2]string{tenant, sessionID}]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &c, nil
+}
+
+func (m *Memory) DeleteOracleCase(_ context.Context, tenant, sessionID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.orc().cases, [2]string{tenant, sessionID})
+	return nil
+}
+
+func (m *Memory) DueOracleCases(_ context.Context, now time.Time, limit int) ([]OracleCase, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []OracleCase
+	for _, c := range m.orc().cases {
+		if c.State == OracleCaseWaiting && !c.DueAt.After(now) {
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].DueAt.Equal(out[j].DueAt) {
+			return out[i].DueAt.Before(out[j].DueAt)
+		}
+		if out[i].TenantID != out[j].TenantID {
+			return out[i].TenantID < out[j].TenantID
+		}
+		return out[i].SessionID < out[j].SessionID
+	})
+	if n := limitOr(limit, 64); len(out) > n {
+		out = out[:n]
+	}
+	return out, nil
+}
+
+func (m *Memory) CountOracleCases(_ context.Context) (waiting, retrying int, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.orc().cases {
+		if c.State == OracleCaseWaiting {
+			waiting++
+			if c.Attempts > 0 {
+				retrying++
+			}
+		}
+	}
+	return waiting, retrying, nil
 }
 
 func (m *Memory) PutOracleVerdict(_ context.Context, v *OracleVerdict) error {

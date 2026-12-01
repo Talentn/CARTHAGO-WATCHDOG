@@ -302,3 +302,103 @@ func TestHonestPriorsAreWide(t *testing.T) {
 		t.Errorf("honest command rates span %.4f to %.4f (1st to 99th percentile)", q(cmd, 0.01), q(cmd, 0.99))
 	}
 }
+
+// Multi-match calibration: taking each session's highest-scoring match across M matches
+// inflates the single-match honest-in-review rate; calibrating on multi-match sessions
+// raises the thresholds to keep M-match honest sessions within the target share, and
+// Evaluate reports the honest-in-review share for each match count 1..M.
+func TestMultiMatchCalibrationAndByMatchesReport(t *testing.T) {
+	rows := handRows(2400, 42)
+	r := &rng{s: 99}
+	const M = 4
+	for i := range rows {
+		if !rows[i].InMatch {
+			continue
+		}
+		rows[i].MatchVectors = make([]oracle.Vector, M)
+		rows[i].MatchRuleFlags = make([]bool, M)
+		rows[i].MatchVectors[0] = rows[i].Vector
+		rows[i].MatchRuleFlags[0] = rows[i].RuleFlag
+		for m := 1; m < M; m++ {
+			v := rows[i].Vector
+			v[oracle.FHeadshotZ] = r.normal()
+			v[oracle.FReactionMs] = 260 + 40*r.normal()
+			if rows[i].Cheating {
+				v[oracle.FHeadshotZ] += 2.5
+				v[oracle.FReactionMs] -= 90
+			}
+			rows[i].MatchVectors[m] = v
+			rows[i].MatchRuleFlags[m] = rows[i].MatchRuleFlags[m-1]
+		}
+	}
+	fit, calib, test := Split(rows)
+	m, err := Fit(fit, DefaultParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Compare single-match calibration (stripping MatchVectors) vs multi-match calibration.
+	calibSingle := make([]Row, len(calib))
+	copy(calibSingle, calib)
+	for i := range calibSingle {
+		calibSingle[i].MatchVectors = nil
+	}
+	thSingle := Thresholds(m, calibSingle, 0.05, 0.005)
+	thMulti := Thresholds(m, calib, 0.05, 0.005)
+	if thMulti.Review < thSingle.Review || thMulti.Watch < thSingle.Watch {
+		t.Fatalf("multi-match thresholds (%+v) should not be below single-match (%+v)", thMulti, thSingle)
+	}
+	// On the calibration set itself, M-match honest sessions must stay within target FPR.
+	honest, inReview := 0, 0
+	for i := range calib {
+		if !calib[i].Cheating {
+			honest++
+			if SessionScore(m, &calib[i], 0) >= thMulti.Review {
+				inReview++
+			}
+		}
+	}
+	if float64(inReview) > 0.005*float64(honest) {
+		t.Fatalf("multi-match calibration exceeded target review FPR: %d/%d", inReview, honest)
+	}
+	// Report includes ByMatches for k = 1..M, and honest-in-review is non-decreasing in k.
+	rep := Evaluate(m, thMulti, test)
+	if len(rep.ByMatches) != M {
+		t.Fatalf("ByMatches len = %d, want %d", len(rep.ByMatches), M)
+	}
+	for k := 1; k <= M; k++ {
+		mc := rep.ByMatches[k-1]
+		if mc.Matches != k || mc.Honest == 0 || mc.Cheating == 0 {
+			t.Fatalf("ByMatches[%d]: %+v", k-1, mc)
+		}
+		if k > 1 && mc.HonestReview < rep.ByMatches[k-2].HonestReview {
+			t.Fatalf("honest in review decreased from %d to %d matches: %d -> %d", k-1, k, rep.ByMatches[k-2].HonestReview, mc.HonestReview)
+		}
+	}
+	var buf bytes.Buffer
+	rep.Write(&buf)
+	if !bytes.Contains(buf.Bytes(), []byte("In-match sessions by matches played in one session")) {
+		t.Fatalf("report output missing multi-match table:\n%s", buf.String())
+	}
+
+	if testing.Short() {
+		return
+	}
+	// Simulator: CalibTestOnly leaves train lobbies (Match%5 < 3) at 1 match and gives
+	// calib/test lobbies (Match%5 >= 3) multi-match histories, deterministically.
+	simOpt := Options{Matches: 5, SessionMatches: 2, CalibTestOnly: true, MinSeconds: 60, MaxSeconds: 70, Seed: 19, Workers: 2}
+	simRows, err := Generate(simOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range simRows {
+		if row.Match%5 < 3 && len(row.MatchVectors) != 0 {
+			t.Fatalf("train lobby %d has MatchVectors len %d", row.Match, len(row.MatchVectors))
+		}
+		if row.Match%5 >= 3 && row.InMatch && len(row.MatchVectors) != 2 {
+			t.Fatalf("calib/test in-match lobby %d has MatchVectors len %d, want 2", row.Match, len(row.MatchVectors))
+		}
+		if !row.InMatch && len(row.MatchVectors) != 0 {
+			t.Fatalf("client-only row has MatchVectors len %d", len(row.MatchVectors))
+		}
+	}
+}

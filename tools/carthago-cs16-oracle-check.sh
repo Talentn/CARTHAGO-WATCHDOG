@@ -93,11 +93,11 @@ first=$(bundle_id "$bundle")
 [[ -n "$first" ]] || fail "the bundle has no id"
 grep -qF "Carthago Oracle: on, bundle $first from $bundle" "$run/b.log" || fail "the script does not report the Oracle as on with bundle $first"
 grep -q "msg=\"Carthago Oracle ready\" bundle=$first " "$(gwlog)" || fail "the gateway did not load bundle $first"
-grep -q 'analyst: off. Sessions are scored; no opinion is written.' "$run/b.log" || fail "the analyst is not reported as off"
+grep -q 'analyst: stub (built-in rules' "$run/b.log" || fail "the default analyst is not reported as stub"
 ! grep -q 'download' "$run/b.log" || fail "-OracleNoModel still talks about a download"
 [[ -s "$bundle-training-report.txt" ]] || fail "no training report beside the bundle"
 ! ls "$scratch"/logs/*/ | grep -qi 'report' || fail "the training report is in the logs folder"
-echo "ok   trained once, gateway started with bundle $first, analyst off"
+echo "ok   trained once, gateway started with bundle $first, stub analyst"
 
 step "-Oracle again: no training, the same bundle"
 ps1 -DashboardOnly -Oracle -OracleNoModel </dev/null >"$run/c.log" 2>&1 || { cat "$run/c.log"; fail "the second -Oracle run failed"; }
@@ -109,7 +109,7 @@ echo "ok"
 step "a bundle that exists is used without the switch; -NoOracle switches it off"
 ps1 -DashboardOnly </dev/null >"$run/d.log" 2>&1 || { cat "$run/d.log"; fail "run without the switch"; }
 grep -qF "Carthago Oracle: on, bundle $first" "$run/d.log" || { cat "$run/d.log"; fail "an existing bundle was not used"; }
-grep -q 'Run with -Oracle to download the language model' "$run/d.log" || fail "no hint about the missing language model"
+grep -q 'analyst: stub (built-in rules' "$run/d.log" || fail "existing bundle did not default to stub analyst"
 CARTHAGO_ORACLE_DIR="$bundle" ps1 -DashboardOnly -NoOracle </dev/null >"$run/e.log" 2>&1 || { cat "$run/e.log"; fail "-NoOracle"; }
 grep -qF 'Carthago Oracle: off (-NoOracle)' "$run/e.log" || { cat "$run/e.log"; fail "-NoOracle is not reported"; }
 grep -q 'msg="Carthago Oracle off: no bundle"' "$(gwlog)" && ! grep -q 'Carthago Oracle ready' "$(gwlog)" || fail "-NoOracle did not keep the gateway's Oracle off"

@@ -66,7 +66,7 @@ func envInt(name string, def int) int {
 func oracleFlagSet(fs *flag.FlagSet) *oracleFlags {
 	f := &oracleFlags{external: tenantSet{}}
 	f.dir = fs.String("oracle-dir", envOr("CARTHAGO_ORACLE_DIR", ""), "Carthago Oracle bundle directory (default <data>/oracle); the Oracle is off when it holds no bundle")
-	f.analyst = fs.String("oracle-analyst", envOr("CARTHAGO_ORACLE_ANALYST", "auto"), "Oracle analyst: auto (the local model when installed, else off) | local | stub | openai | anthropic | off")
+	f.analyst = fs.String("oracle-analyst", envOr("CARTHAGO_ORACLE_ANALYST", "stub"), "Oracle analyst: stub (default: deterministic rules over the case file) | local (opt-in local model) | openai | anthropic | off")
 	f.runtimeDir = fs.String("oracle-runtime-dir", envOr("CARTHAGO_ORACLE_RUNTIME_DIR", ""), "directory the Oracle fetch script installed the local analyst runtime into (default: per-user data directory)")
 	f.threads = fs.Int("oracle-threads", envInt("CARTHAGO_ORACLE_THREADS", 0), "CPU threads the local analyst may use (0 = half the CPUs, at most 4)")
 	f.reviewLive = fs.Bool("oracle-review-live", os.Getenv("CARTHAGO_ORACLE_REVIEW_LIVE") == "1", "let the analyst review sessions that are still connected (default: after the session has ended)")
@@ -231,9 +231,9 @@ func oracleProvider(f *oracleFlags, b *oracle.Bundle, log *slog.Logger) (analyst
 	switch *f.analyst {
 	case "off":
 		return nil, none, "switched off (-oracle-analyst off)"
-	case "stub":
+	case "stub", "auto", "":
 		return analyst.Stub{}, none, ""
-	case "auto", "local", "":
+	case "local":
 		return local()
 	case "openai", "anthropic":
 		return hosted(*f.analyst)

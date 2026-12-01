@@ -55,6 +55,27 @@ const (
 	OracleVerdictUnavailable = "unavailable"
 )
 
+// OracleCase is one session's place in the analyst's queue. It is kept in the store so
+// that a case which got no opinion is tried again on a timer, and so that a restart
+// loses no waiting case. Like everything of the Oracle's it is not evidence.
+type OracleCase struct {
+	TenantID   string
+	SessionID  string
+	PlayerHash string
+	State      string // OracleCaseWaiting, OracleCaseDone or OracleCaseGaveUp
+	Reason     string // why the last try gave no opinion, as a fixed word; empty before the first try and after an opinion
+	Attempts   int    // tries since the case was last queued
+	DueAt      time.Time
+	CreatedAt  time.Time // when the case was last queued
+	UpdatedAt  time.Time
+}
+
+const (
+	OracleCaseWaiting = "waiting"
+	OracleCaseDone    = "done"
+	OracleCaseGaveUp  = "gave_up"
+)
+
 // OracleUsage is one tenant's analyst use on one UTC day.
 type OracleUsage struct {
 	Cases  int64
@@ -142,6 +163,23 @@ type OracleStore interface {
 	PutOracleVerdict(ctx context.Context, v *OracleVerdict) error
 	GetOracleVerdict(ctx context.Context, tenant, sessionID string) (*OracleVerdict, error)
 	ListOracleVerdicts(ctx context.Context, tenant string, f OracleFilter) ([]OracleVerdict, error)
+	// QueueOracleCase puts a session's case in the analyst's queue, to be looked at at
+	// c.DueAt, and returns the row as it then is. A case that is already waiting after a
+	// failed try keeps its attempts and the time of its next try; one that was done or
+	// given up on starts again.
+	QueueOracleCase(ctx context.Context, c *OracleCase) (*OracleCase, error)
+	// SetOracleCase records a case's state, reason, attempts and next time. It changes
+	// nothing when the case is not queued.
+	SetOracleCase(ctx context.Context, c *OracleCase) error
+	GetOracleCase(ctx context.Context, tenant, sessionID string) (*OracleCase, error)
+	DeleteOracleCase(ctx context.Context, tenant, sessionID string) error
+	// DueOracleCases returns the waiting cases of every tenant that are due at now, the
+	// longest due first. It is the one Oracle read that is not tenant-scoped: the engine
+	// sweeps the whole queue.
+	DueOracleCases(ctx context.Context, now time.Time, limit int) ([]OracleCase, error)
+	// CountOracleCases returns how many cases are waiting, and how many of those have
+	// failed at least once.
+	CountOracleCases(ctx context.Context) (waiting, retrying int, err error)
 	// AddOracleUsage adds to a tenant's counters for a day and returns the new totals.
 	AddOracleUsage(ctx context.Context, tenant, day string, cases, tokens int64) (OracleUsage, error)
 

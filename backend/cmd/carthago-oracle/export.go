@@ -110,6 +110,9 @@ func runExport(args []string) error {
 	}
 	fmt.Printf("  sessions without a match (client evidence only): %d\n", stats.WithoutMatch)
 	fmt.Printf("  analyst examples: %d\n", stats.AnalystSamples)
+	if stats.Held > 0 {
+		fmt.Printf("  labels from bans left out because the ban was lifted, is not on record, or is the gateway's own on one observation without a reviewer's confirmation: %d\n", stats.Held)
+	}
 	if stats.Skipped > 0 {
 		fmt.Printf("  labels skipped because their session is no longer stored: %d\n", stats.Skipped)
 	}

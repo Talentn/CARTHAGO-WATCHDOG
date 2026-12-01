@@ -345,3 +345,79 @@ func TestUnreviewedBanOnOneObservationLabelsNothing(t *testing.T) {
 		t.Fatal("a ban on a reviewer's judgement alone labelled the session")
 	}
 }
+
+// One unbanned throwaway account, an unbanned cheater with integrity findings, or a tiny
+// share of established clean accounts within the ratio must not block a known-cheat
+// proposal, while a real game file loaded by established clean accounts stays excluded.
+func TestProposalsUseRatioOverEstablishedCleanAccounts(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const unsigned = 2
+	wall := strings.Repeat("1a", 32)
+	common := strings.Repeat("2b", 32)
+	borderline := strings.Repeat("3c", 32)
+
+	// 20 established clean accounts (each with EstablishedCleanSessions sessions, no high
+	// findings) all load common.dll.
+	for i := range 20 {
+		p := "clean-" + string(rune('a'+i))
+		for s := range EstablishedCleanSessions {
+			sid := p + "-" + string(rune('0'+s))
+			f.session(sid, p, time.Duration(s+1)*time.Hour)
+			f.module(sid, p, "common.dll", common, unsigned)
+		}
+	}
+	// 4 banned accounts load wall.dll, common.dll, and borderline.dll.
+	for _, p := range []string{"c1", "c2", "c3", "c4"} {
+		sess := f.session("s-"+p, p, time.Minute)
+		f.module("s-"+p, p, "wall.dll", wall, unsigned)
+		f.module("s-"+p, p, "common.dll", common, unsigned)
+		f.module("s-"+p, p, "border.dll", borderline, unsigned)
+		banstest.Found(t, f.st, f.bans, sess, "known_cheat")
+	}
+
+	// Attack 1: 5 fresh throwaway accounts (1 session each) load wall.dll to try to veto it.
+	for i := range 5 {
+		p := "throw-" + string(rune('0'+i))
+		f.session("s-"+p, p, time.Minute)
+		f.module("s-"+p, p, "wall.dll", wall, unsigned)
+	}
+	// Attack 2: an unbanned cheater with 5 sessions and a high-severity integrity finding
+	// also loads wall.dll.
+	for s := range EstablishedCleanSessions {
+		sid := "unbanned-cheat-" + string(rune('0'+s))
+		f.session(sid, "unbanned-cheat", time.Duration(s+1)*time.Hour)
+		f.module(sid, "unbanned-cheat", "wall.dll", wall, unsigned)
+	}
+	_ = f.st.AddEvidence(ctx, []store.Evidence{{
+		TenantID: "demo", PlayerHash: "unbanned-cheat", SessionID: "unbanned-cheat-0",
+		Source: store.SourceClient, Rule: "code_patch", Severity: 4, Score: 0.9, Integrity: true, ObservedAt: f.now,
+	}})
+
+	// 1 established clean account out of 20 (5% prevalence, 4/5 = 80% banned share) loads
+	// wall.dll: still within the ratio, so wall.dll is still proposed with CleanAccounts=1.
+	f.module("clean-a-0", "clean-a", "wall.dll", wall, unsigned)
+
+	// 2 established clean accounts out of 20 (10% > 5%, and 4/6 = 66.7% < 80%) load
+	// border.dll: must NOT be proposed.
+	f.module("clean-a-0", "clean-a", "border.dll", borderline, unsigned)
+	f.module("clean-b-0", "clean-b", "border.dll", borderline, unsigned)
+
+	props, err := FindProposals(ctx, f.st, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if props.EstablishedClean != 20 {
+		t.Fatalf("established clean = %d, want 20", props.EstablishedClean)
+	}
+	wp := props.Proposed(wall)
+	if wp == nil || wp.BannedAccounts != 4 || wp.CleanAccounts != 1 {
+		t.Fatalf("wall.dll should be proposed despite throwaways, unbanned cheater, and 1/20 clean: %+v", wp)
+	}
+	if props.Proposed(common) != nil {
+		t.Fatal("common.dll loaded by all 20 established clean accounts must not be proposed")
+	}
+	if props.Proposed(borderline) != nil {
+		t.Fatal("border.dll loaded by 2/20 established clean accounts (66.7% banned) must not be proposed")
+	}
+}

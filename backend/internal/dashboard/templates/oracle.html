@@ -25,22 +25,27 @@
       {{else}}<p class="empty">This session has not been scored</p>{{end}}
     </div>
     <div>
-      <h3>Analyst opinion</h3>
+      <h3>{{if and .Verdict .Verdict.AI}}AI opinion{{else}}Analyst opinion{{end}}</h3>
       {{with .Verdict}}{{$v := .V}}
       {{if .OK}}
+      {{if .Hidden}}
+      <p class="empty">AI opinion ready · hidden until you decide</p>
+      <p class="replay-note">An AI opinion is stored for this session and is shown only after a reviewer saves a <a href="#label">label</a>, so it does not steer the first decision.</p>
+      {{else}}
       <p class="lead olead">{{cheatName $v.CheatType}}</p>
       <dl class="kv okv">
-        <dt>Confidence</dt><dd><span class="mono">{{$v.Confidence}}%</span> <small class="muted">the analyst's own estimate</small></dd>
+        <dt>Confidence</dt><dd><span class="mono">{{$v.Confidence}}%</span> <small class="muted">{{if .AI}}the model's own estimate{{else}}the analyst's own estimate{{end}}</small></dd>
         <dt>Suggests</dt><dd>{{actionName $v.Action}}</dd>
-        <dt>Summary</dt><dd>{{$v.Summary}}</dd>
+        <dt>{{if .AI}}AI summary{{else}}Summary{{end}}</dt><dd>{{$v.Summary}}</dd>
         <dt>Cited evidence</dt><dd>{{if .Cited}}<span class="tags">{{range .Cited}}{{$c := .}}{{range .Evidence}}<a class="tag mono" href="/evidence/{{.}}">{{$c.ID}} · {{$c.Rule}} · #{{.}}</a>{{else}}<span class="tag mono">{{$c.ID}} · {{$c.Rule}}</span>{{end}}{{end}}</span>{{else}}<span class="muted">none</span>{{end}}</dd>
         <dt>Analyst</dt><dd><span class="mono">{{$v.Provider}}</span> <span class="mono muted">{{$v.AnalystModel}}</span> · prompt <span class="mono">{{$v.PromptVersion}}</span> · {{ago $v.CreatedAt}}</dd>
       </dl>
+      {{end}}
       {{else}}
-      <p class="empty">No opinion: {{reason $v.Reason}}. <span class="muted">Tried {{ago $v.CreatedAt}}; the evidence below stands on its own.</span></p>
+      <p class="empty">No opinion: {{reason $v.Reason}}. <span class="muted">Tried {{ago $v.CreatedAt}}{{if .Retrying}}; queued to try again{{end}}; the evidence below stands on its own.</span></p>
       {{end}}
       {{else}}<p class="empty">{{if .Waiting}}{{.Waiting}}{{else}}Not sent to the analyst: neither the rules nor the model flagged this session{{end}}</p>{{end}}
-      <p class="policy">An opinion for the reviewer, written {{if and .Verdict (eq .Verdict.V.Provider "stub")}}by the built-in analyst, which works from fixed rules without a language model,{{else}}by a language model{{end}} from the pseudonymised evidence of this session. It is advisory: it never kicks, bans or changes a player's risk, and it can be wrong. Judge it against the evidence it cites.</p>
+      <p class="policy">{{if and .Verdict .Verdict.AI}}An AI opinion written by a language model{{else}}An opinion for the reviewer, written {{if and .Verdict (eq .Verdict.V.Provider "stub")}}by the built-in analyst, which works from fixed rules without a language model,{{else}}by the analyst{{end}}{{end}} from the pseudonymised evidence of this session. It is advisory: it never kicks, bans or changes a player's risk, and it can be wrong. Judge it against the evidence it cites.</p>
     </div>
   </div>
 </section>
@@ -117,11 +122,11 @@
   <div class="card-head"><h2>Carthago Oracle</h2><span class="muted">{{with .Engine}}engine <span class="mono">{{.BundleID}}</span>{{else}}engine off · showing stored results{{end}} · advisory</span></div>
   <table>
     <thead><tr><th>Session</th><th class="num">Model score</th><th>Band</th><th>Analyst opinion</th><th class="num">Confidence</th><th>Reviewer label</th><th>Scored</th></tr></thead>
-    <tbody>{{range .Rows}}<tr>
+    <tbody>{{range .Rows}}{{$r := .}}<tr>
       <td><a class="mono" href="/sessions/{{path .SessionID}}#oracle">{{short .SessionID}}</a></td>
       {{if .Score}}<td class="num">{{.Percent}}</td>{{else}}<td class="num muted">—</td>{{end}}
       <td>{{with .Score}}<span class="tier tier-{{.Band}}">{{.Band}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
-      <td>{{with .Verdict}}{{cheatName .CheatType}}{{else}}<span class="muted">—</span>{{end}}</td>
+      <td>{{if .VerdictHidden}}<span class="muted">AI opinion · after label</span>{{else}}{{with .Verdict}}{{cheatName .CheatType}}{{if $r.AIOpinion}} <span class="muted">· AI opinion</span>{{end}}{{else}}<span class="muted">—</span>{{end}}{{end}}</td>
       <td class="num">{{with .Verdict}}{{.Confidence}}%{{else}}<span class="muted">—</span>{{end}}</td>
       <td>{{with .Label}}<span class="mark lbl-{{.Label}}">{{labelName .Label}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
       <td class="when">{{with .Score}}{{ago .UpdatedAt}}{{else}}<span class="muted">—</span>{{end}}</td>

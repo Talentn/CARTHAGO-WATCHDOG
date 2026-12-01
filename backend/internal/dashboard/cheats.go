@@ -126,7 +126,10 @@ func (s *Server) approveProposal(w http.ResponseWriter, r *http.Request, v Viewe
 		http.Error(w, "that file is not proposed any more", http.StatusConflict)
 		return
 	}
-	seen := "loaded by " + plural(p.BannedAccounts, "banned account", "banned accounts") + " and by no account that is not banned"
+	seen := "loaded by " + plural(p.BannedAccounts, "banned account", "banned accounts") + " and by no established clean account"
+	if p.CleanAccounts > 0 {
+		seen = "loaded by " + plural(p.BannedAccounts, "banned account", "banned accounts") + " and " + plural(p.CleanAccounts, "established clean account", "established clean accounts")
+	}
 	c := store.KnownCheat{TenantID: v.Tenant, SHA256: sum, Name: name, Note: "approved proposal: " + seen + "; seen as " + strings.Join(p.Names, ", "), AddedBy: bannedBy(v), AddedAt: s.now()}
 	if len(c.Note) > 280 {
 		c.Note = c.Note[:280]

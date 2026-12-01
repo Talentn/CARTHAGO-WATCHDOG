@@ -251,7 +251,7 @@ func runBench(args []string) error {
 	if err != nil {
 		return err
 	}
-	rows, _, err := dataFlags{file: dataset}.rows(true)
+	rows, _, err := dataFlags{file: dataset}.rows(true, false)
 	if err != nil {
 		return err
 	}

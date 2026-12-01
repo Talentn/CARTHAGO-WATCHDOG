@@ -85,7 +85,11 @@ var sameSiteHdr = map[string]string{"Sec-Fetch-Site": "same-origin"}
 
 func TestOracleCardOnSessionPage(t *testing.T) {
 	f := newOracleFixture(t, testOracle)
+	ctx := context.Background()
 	c := f.login(t, "demo", "demo-key")
+
+	// Before a reviewer decides, a language-model opinion is hidden on both the session
+	// page and the player page so it does not steer the first decision.
 	w := f.do("GET", "/sessions/bbbb2222", c, nil, nil)
 	body := w.Body.String()
 	if w.Code != 200 {
@@ -96,14 +100,54 @@ func TestOracleCardOnSessionPage(t *testing.T) {
 		`<div class="oscore"><b>87</b>`, `<span class="tier tier-review">review</span>`,
 		"Client integrity findings", "Device trust level", "Headshot rate above expectation",
 		`raises <span class="muted">strong</span>`, `lowers <span class="muted">weak</span>`, `<rect class="down"`,
-		`<p class="lead olead">Client tampering</p>`, `<span class="mono">82%</span>`, "Review by a person, first",
-		"The client reported patched game code &lt;b&gt;twice&lt;/b&gt;.",
-		`href="/evidence/` + itoa(int(f.bob)) + `">E1 · code_patch · #` + itoa(int(f.bob)) + `</a>`,
-		`<span class="mono">local</span>`, "oracle-analyst-test", "oracle-analyst-1",
+		"<h3>AI opinion</h3>", "AI opinion ready · hidden until you decide", `href="#label"`,
 		"It is advisory: it never kicks, bans or changes a player's risk", "from client evidence only, no match played",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("session page lacks %q", want)
+			t.Errorf("unlabelled session page lacks %q", want)
+		}
+	}
+	for _, secret := range []string{`<p class="lead olead">`, "The client reported patched game code", "Review by a person, first", `<span class="mono">82%</span>`} {
+		if strings.Contains(body, secret) {
+			t.Errorf("unlabelled session page leaked AI opinion (%q)", secret)
+		}
+	}
+	// The player page hides the unlabelled AI opinion too.
+	pbody := f.do("GET", "/players/bob", c, nil, nil).Body.String()
+	if !strings.Contains(pbody, "AI opinion · after label") || strings.Contains(pbody, "Client tampering") || strings.Contains(pbody, "82%") {
+		t.Errorf("unlabelled player page leaked AI opinion")
+	}
+
+	// An automatic ban label is not a reviewer's decision: the AI opinion stays hidden.
+	if err := f.st.SetSessionLabel(ctx, &store.SessionLabel{
+		TenantID: "demo", SessionID: "bbbb2222", PlayerHash: "bob",
+		Label: store.LabelConfirmedCheat, CheatType: "client_tampering",
+		Reviewer: "ban CW-1", Source: store.LabelSourceBan, BanRef: "CW-1", LabelledAt: f.now,
+	}, store.LabelSet, ""); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.do("GET", "/sessions/bbbb2222", c, nil, nil).Body.String(); !strings.Contains(b, "AI opinion ready · hidden until you decide") || strings.Contains(b, "patched game code") {
+		t.Errorf("ban-sourced label revealed the AI opinion before a reviewer decided")
+	}
+
+	// Once a reviewer saves their own label, the AI opinion appears, labelled as an AI
+	// opinion and AI summary.
+	tok := f.csrf(t, c, "bbbb2222")
+	if w := f.do("POST", "/sessions/bbbb2222/label", c, url.Values{"csrf": {tok}, "label": {"confirmed_cheat"}, "cheat_type": {"client_tampering"}, "reviewer": {"Ada"}}, sameSiteHdr); w.Code != http.StatusSeeOther {
+		t.Fatalf("save reviewer label: %d", w.Code)
+	}
+	w = f.do("GET", "/sessions/bbbb2222", c, nil, nil)
+	body = w.Body.String()
+	for _, want := range []string{
+		"<h3>AI opinion</h3>",
+		`<p class="lead olead">Client tampering</p>`, `<span class="mono">82%</span>`, "the model's own estimate", "Review by a person, first",
+		"<dt>AI summary</dt><dd>The client reported patched game code &lt;b&gt;twice&lt;/b&gt;.</dd>",
+		`href="/evidence/` + itoa(int(f.bob)) + `">E1 · code_patch · #` + itoa(int(f.bob)) + `</a>`,
+		`<span class="mono">local</span>`, "oracle-analyst-test", "oracle-analyst-1",
+		"An AI opinion written by a language model",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("labelled session page lacks %q", want)
 		}
 	}
 	// The page still obeys the dashboard's content policy: nothing inline, no scripts.
@@ -115,6 +159,28 @@ func TestOracleCardOnSessionPage(t *testing.T) {
 		if strings.Contains(body, bad) {
 			t.Errorf("session page contains %q", bad)
 		}
+	}
+
+	// Removing the reviewer's label hides the AI opinion again.
+	tok = f.csrf(t, c, "bbbb2222")
+	if w := f.do("POST", "/sessions/bbbb2222/label", c, url.Values{"csrf": {tok}, "label": {""}, "reviewer": {"Ada"}}, sameSiteHdr); w.Code != http.StatusSeeOther {
+		t.Fatalf("remove reviewer label: %d", w.Code)
+	}
+	if b := f.do("GET", "/sessions/bbbb2222", c, nil, nil).Body.String(); !strings.Contains(b, "AI opinion ready · hidden until you decide") || strings.Contains(b, "patched game code") {
+		t.Errorf("removing reviewer label did not hide the AI opinion again")
+	}
+
+	// The deterministic rule stub is shown at once without waiting for a label.
+	if err := f.st.PutOracleVerdict(ctx, &store.OracleVerdict{
+		TenantID: "demo", SessionID: "cccc3333", PlayerHash: "carol", CaseHash: "h-stub",
+		Status: store.OracleVerdictOK, Provider: "stub", AnalystModel: "carthago-oracle-stub-1",
+		PromptVersion: "oracle-analyst-1", CheatType: "aim_assistance", Confidence: 70, Action: "manual_review",
+		Summary: "Rule-based summary.", CreatedAt: f.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.do("GET", "/sessions/cccc3333", c, nil, nil).Body.String(); !strings.Contains(b, "<h3>Analyst opinion</h3>") || !strings.Contains(b, "<dt>Summary</dt><dd>Rule-based summary.</dd>") || strings.Contains(b, "hidden until you decide") {
+		t.Errorf("rule stub opinion was not shown right away")
 	}
 
 	// A clear session shows its score and says why there is no opinion.
@@ -355,9 +421,9 @@ func TestLabelSuggestionFromIntegrityEvidence(t *testing.T) {
 	if strings.Contains(body, "Suggested:") || !strings.Contains(body, "Accepted suggestion") {
 		t.Error("the accepted suggestion is still offered, or its history is missing")
 	}
-	// The player page lists the label beside the score and the opinion.
+	// The player page lists the label beside the score and the AI opinion once labelled.
 	body = f.do("GET", "/players/bob", c, nil, nil).Body.String()
-	for _, want := range []string{"<h2>Carthago Oracle</h2>", `<td class="num">87</td>`, "Client tampering", `<td class="num">82%</td>`, `<span class="mark lbl-confirmed_cheat">Confirmed cheat</span>`, "engine off · showing stored results"} {
+	for _, want := range []string{"<h2>Carthago Oracle</h2>", `<td class="num">87</td>`, "Client tampering", "AI opinion", `<td class="num">82%</td>`, `<span class="mark lbl-confirmed_cheat">Confirmed cheat</span>`, "engine off · showing stored results"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("player page lacks %q", want)
 		}

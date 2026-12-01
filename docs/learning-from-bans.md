@@ -38,21 +38,38 @@ many it used (here on a small trial run, `-matches 8`):
 real labels used: 6 (6 from bans, 0 from reviewers): 6 cheating, 0 clean, next to 96 synthetic sessions (behaviour.jsonl)
 ```
 
+The export checks every label that names a ban against that ban once more and leaves it
+out when the ban was lifted, is not on record, or is the gateway's own on one strong
+observation that no reviewer has confirmed. It prints how many it left out. That covers
+labels a gateway from before this rule wrote, and a label whose removal failed when its
+ban was lifted. `TestBanLabelsReachTrainingOnlyWithCorroborationOrReview` follows a ban
+through the export and through what `train -labelled` reads from it.
+
+A ban the gateway makes by itself on corroborated evidence still labels without a person.
+The evidence behind it comes from the client the account connected with, so it is as
+trustworthy as the gateway's proof of who that client is. A studio that wants a person
+behind every ban label runs its ban policy in review mode, where the gateway proposes and
+a reviewer bans.
+
 The bundle's manifest records the same. `carthago-oracle eval -labelled` checks a bundle on
 them. The export no longer needs the Oracle to have run first: if the data directory has no
 pseudonym key yet, it creates the one the Oracle will use.
 
 ## Proposed known cheats
 
-From the file hashes the sessions already report, the gateway works out which files only
-banned accounts load. A file is proposed when all of this holds:
+From the file hashes the sessions already report, the gateway works out which unsigned
+files banned accounts load far more often than established clean accounts. A file is proposed
+when all of this holds:
 
 - it is not validly signed (not signed, changed after signing, untrusted signer or expired
   certificate);
 - it is outside the Windows folder (files under it are not in this evidence at all);
 - at least N distinct accounts with a standing ban loaded it; N is the studio's setting,
   2 by default;
-- no account without a standing ban loaded it, in any session;
+- among banned accounts and established clean accounts (unbanned accounts with at least 5
+  sessions and no high-severity or integrity findings), banned accounts make up at least 80%
+  of the loaders and at most 5% of all established clean accounts loaded it (on a brand-new
+  studio with no 5-session accounts yet, all unbanned accounts are compared);
 - it is not on the list of known cheats and was not dismissed.
 
 Proposals are on the dashboard's Known cheats page under "Proposed", with the names the

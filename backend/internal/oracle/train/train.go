@@ -271,14 +271,50 @@ func Split(rows []Row) (train, calib, test []Row) {
 	return
 }
 
+// SessionScore returns a session's score under m after the first matches of its
+// multi-match history (0 means all matches). It matches the engine's rule: a session keeps
+// its highest-scoring match. For single-match or client-only rows it scores r.Vector.
+func SessionScore(m *oracle.Model, r *Row, matches int) float64 {
+	if len(r.MatchVectors) == 0 {
+		s, _ := m.Score(r.Vector)
+		return s
+	}
+	k := len(r.MatchVectors)
+	if matches > 0 && matches < k {
+		k = matches
+	}
+	best := -1.0
+	for i := range k {
+		s, _ := m.Score(r.MatchVectors[i])
+		if s > best {
+			best = s
+		}
+	}
+	return best
+}
+
+// SessionRuleFlag reports whether the rules flagged the session by the given match count
+// (0 means all matches played).
+func SessionRuleFlag(r *Row, matches int) bool {
+	if len(r.MatchRuleFlags) == 0 {
+		return r.RuleFlag
+	}
+	k := len(r.MatchRuleFlags)
+	if matches > 0 && matches < k {
+		k = matches
+	}
+	return r.MatchRuleFlags[k-1]
+}
+
 // Thresholds picks the watch and review thresholds from held-out honest sessions: the
-// lowest scores at which no more than the target share of them is at or above.
+// lowest scores at which no more than the target share of them is at or above. When calib
+// holds multi-match sessions, each session is scored by its worst match, matching the
+// gateway engine.
 func Thresholds(m *oracle.Model, calib []Row, watchFPR, reviewFPR float64) oracle.Thresholds {
 	var honest []float64
 	for i := range calib {
 		if !calib[i].Cheating {
-			s, _ := m.Score(calib[i].Vector)
-			honest = append(honest, s)
+			honest = append(honest, SessionScore(m, &calib[i], 0))
 		}
 	}
 	sort.Float64s(honest)

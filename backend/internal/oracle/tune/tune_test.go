@@ -37,6 +37,10 @@ func fixture(t *testing.T) (*store.Memory, *analyst.Pseudonymiser) {
 	features, _ := json.Marshal(v)
 	st.PutOracleScore(ctx, &store.OracleScore{TenantID: "studio", SessionID: "s-aim", PlayerHash: "player-s-aim", MatchID: "m1", ModelID: "cob-test", FeatureVersion: oracle.FeatureVersion,
 		Score: 0.9, Band: store.OracleBandReview, Signals: `[{"key":"aim_snap_rate","label":"x","family":"aim","effect":2.5}]`, Features: string(features), UpdatedAt: at})
+	// The ban the first label names: a reviewer's, standing.
+	if err := st.AddBan(ctx, &store.Ban{TenantID: "studio", Ref: "CW-TEST-TEST", PlayerHash: "player-s-tamper", SessionID: "s-tamper", BannedBy: "Ala Ghabi", BannedAt: at, EffectiveAt: at, Tier: 2}); err != nil {
+		t.Fatal(err)
+	}
 	for i, l := range []store.SessionLabel{
 		{SessionID: "s-tamper", Label: store.LabelConfirmedCheat, CheatType: "client_tampering", Note: "ban CW-TEST-TEST on code_patch", Reviewer: "ban CW-TEST-TEST",
 			Source: store.LabelSourceBan, BanRef: "CW-TEST-TEST"},

@@ -93,13 +93,12 @@ type Runtime struct {
 	server string
 	model  string
 
-	mu       sync.Mutex // held for the length of a request: one case at a time
-	cmd      *exec.Cmd
-	exited   chan struct{}
-	local    *analyst.OpenAI
-	verified bool
-	idle     *time.Timer
-	closed   bool
+	mu     sync.Mutex // held for the length of a request: one case at a time
+	cmd    *exec.Cmd
+	exited chan struct{}
+	local  *analyst.OpenAI
+	idle   *time.Timer
+	closed bool
 }
 
 var _ analyst.Provider = (*Runtime)(nil)
@@ -291,7 +290,7 @@ func (r *Runtime) ensure(ctx context.Context) error {
 	if r.running() {
 		return nil
 	}
-	if !r.verified && r.cfg.ModelSHA256 != "" {
+	if r.cfg.ModelSHA256 != "" {
 		got, err := fileSHA256(r.model)
 		if err != nil {
 			return err
@@ -300,7 +299,6 @@ func (r *Runtime) ensure(ctx context.Context) error {
 			return errors.New("the local model file does not match the hash in the bundle")
 		}
 	}
-	r.verified = true
 
 	// A free loopback port: taken, released and handed to the child.
 	l, err := net.Listen("tcp", "127.0.0.1:0")

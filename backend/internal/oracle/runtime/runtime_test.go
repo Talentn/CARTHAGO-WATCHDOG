@@ -341,3 +341,47 @@ func TestDefaults(t *testing.T) {
 		t.Fatalf("default directory %q", d)
 	}
 }
+
+// The model file's SHA-256 is verified before every start, not only the first: if the
+// file is altered after the server stops on idle, the next start must refuse it.
+func TestHashCheckedBeforeEveryStart(t *testing.T) {
+	dir, _ := install(t)
+	modelPath := filepath.Join(dir, "models", "model.gguf")
+	wantHash, err := fileSHA256(modelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_LLAMA_REPLY", `{"cheat_type":"none","confidence":10,"cited_evidence":[],"recommended_action":"no_action","summary":"ok"}`)
+	rt, err := New(Config{
+		Dir: dir, ModelFile: "model.gguf", ModelSHA256: wantHash,
+		IdleStop: 80 * time.Millisecond, StartTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	// First start succeeds.
+	if _, err := rt.Complete(context.Background(), analyst.Request{}); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	// Wait for the server to stop on idle.
+	deadline := time.Now().Add(3 * time.Second)
+	for rt.Pid() != 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if rt.Pid() != 0 {
+		t.Fatal("server did not stop on idle")
+	}
+
+	// Alter the model file before the second start: the runtime must refuse to start.
+	if err := os.WriteFile(modelPath, []byte("tampered model weights"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Complete(context.Background(), analyst.Request{}); err == nil || !strings.Contains(err.Error(), "does not match the hash") {
+		t.Fatalf("second start after model tamper: got err=%v, want hash mismatch", err)
+	}
+	if rt.Pid() != 0 {
+		t.Fatal("server started with a tampered model file")
+	}
+}

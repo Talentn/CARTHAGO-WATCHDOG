@@ -46,6 +46,20 @@ func NewLabeler(st Store, log *slog.Logger) *Labeler {
 	return &Labeler{st: st, log: log, Now: time.Now}
 }
 
+// Teaches reports whether a ban as it is on record may teach the training data: it has
+// not been lifted, and a person made it, or the gateway made it on corroborated evidence,
+// or a reviewer confirmed the gateway's ban on strong evidence. Both the labeler and the
+// export go by this rule.
+func Teaches(b *store.Ban) bool {
+	if b == nil || b.Lifted() {
+		return false
+	}
+	if !b.Automatic() {
+		return true
+	}
+	return analyzer.Tier(b.Tier) >= analyzer.TierCorroborated || (b.ConfirmedBy != "" && analyzer.Tier(b.Tier) >= analyzer.TierStrong)
+}
+
 // certain reports whether a ban is something to learn from. A ban the gateway made by
 // itself is, when its evidence was corroborated or better, or once a reviewer has
 // confirmed it: a ban on one strong observation that nobody has looked at teaches
@@ -56,7 +70,7 @@ func NewLabeler(st Store, log *slog.Logger) *Labeler {
 // hand.
 func (l *Labeler) certain(ctx context.Context, b *store.Ban) bool {
 	if b.Automatic() {
-		return analyzer.Tier(b.Tier) >= analyzer.TierCorroborated || (b.ConfirmedBy != "" && analyzer.Tier(b.Tier) >= analyzer.TierStrong)
+		return Teaches(b)
 	}
 	if analyzer.Tier(b.Tier) >= analyzer.TierStrong {
 		return true
@@ -210,17 +224,39 @@ type ProposalStore interface {
 	ListBans(ctx context.Context, tenant string, limit int) ([]store.Ban, error)
 }
 
-// Proposal is a file that only banned accounts were seen to load.
+// Proposal is a file that banned accounts were seen to load far more than established
+// clean accounts.
 type Proposal struct {
 	SHA256 string
 	// Names the file was loaded under, most seen first.
 	Names []string
 	// Signature says how the file is not validly signed.
 	Signature string
-	// BannedAccounts loaded the file; no account that is not banned did.
+	// BannedAccounts loaded the file.
 	BannedAccounts int
-	Sessions       int
-	LastSeen       time.Time
+	// CleanAccounts is how many established clean accounts also loaded it (within the
+	// allowed ratio; 0 when none did).
+	CleanAccounts int
+	Sessions      int
+	LastSeen      time.Time
+}
+
+// EstablishedCleanSessions is the fewest sessions an unbanned account must have played
+// without high-severity or integrity findings to count as an established clean account
+// when judging known-cheat proposals.
+const EstablishedCleanSessions = 5
+
+// ProposalMinBannedShare and ProposalMaxCleanPrevalence bound how many established clean
+// accounts may have loaded a file that is still proposed as a known cheat: banned accounts
+// must make up at least 80% of (banned + established clean) loaders, and at most 5% of all
+// established clean accounts may have loaded it.
+const (
+	ProposalMinBannedShare     = 0.80
+	ProposalMaxCleanPrevalence = 0.05
+)
+
+type playerLister interface {
+	ListPlayers(ctx context.Context, tenant string, f store.PlayerFilter) ([]store.PlayerRow, error)
 }
 
 // Proposals is the studio's list of proposed known cheats with what it was judged by.
@@ -231,6 +267,9 @@ type Proposals struct {
 	// Compared is how many accounts that are not banned have reported the files they
 	// load. With none, the game's own unsigned files cannot be told from a cheat's.
 	Compared int
+	// EstablishedClean is how many of those unbanned accounts are established clean
+	// accounts (at least EstablishedCleanSessions sessions and no high/integrity findings).
+	EstablishedClean int
 }
 
 const maxBans = 100000
@@ -244,8 +283,10 @@ var signatureWords = map[pb.ModuleSignature]string{
 
 // FindProposals works out the proposals from the files the studio's sessions reported: a
 // file that is not validly signed, sits outside the Windows folder, was loaded by at least
-// the studio's threshold of distinct accounts with a standing ban and by no account
-// without one, is not on the list of known cheats and was not dismissed.
+// the studio's threshold of distinct accounts with a standing ban, is not on the list of
+// known cheats and was not dismissed, and stays within the clean-account ratio over
+// established clean accounts (so one unbanned cheater or throwaway account cannot block a
+// proposal).
 func FindProposals(ctx context.Context, st ProposalStore, tenant string) (*Proposals, error) {
 	out := &Proposals{}
 	var err error
@@ -261,9 +302,12 @@ func FindProposals(ctx context.Context, st ProposalStore, tenant string) (*Propo
 		return nil, err
 	}
 	banned := map[string]bool{}
+	lifted := map[string]bool{}
 	for i := range bans {
 		if !bans[i].Lifted() {
 			banned[bans[i].PlayerHash] = true
+		} else {
+			lifted[bans[i].PlayerHash] = true
 		}
 	}
 	known, err := st.ListKnownCheats(ctx, tenant)
@@ -278,30 +322,54 @@ func FindProposals(ctx context.Context, st ProposalStore, tenant string) (*Propo
 		skip[k.SHA256] = true
 	}
 
+	// Gather session counts and integrity/high-severity flags per account so we can tell
+	// established clean accounts apart from fresh throwaways and unbanned cheaters.
+	accountSessions := map[string]int{}
+	accountSuspect := map[string]bool{}
+	if pl, ok := st.(playerLister); ok {
+		if rows, err := pl.ListPlayers(ctx, tenant, store.PlayerFilter{Limit: 1000}); err == nil {
+			for i := range rows {
+				r := &rows[i]
+				if r.Sessions > accountSessions[r.PlayerHash] {
+					accountSessions[r.PlayerHash] = r.Sessions
+				}
+				if !lifted[r.PlayerHash] && (r.Integrity > 0 || r.MaxSeverity >= int(analyzer.SeverityHigh)) {
+					accountSuspect[r.PlayerHash] = true
+				}
+			}
+		}
+	}
+
 	type file struct {
-		players   map[string]bool
+		banned    map[string]bool
+		unbanned  map[string]bool
 		names     map[string]int
 		signature string
 		valid     bool
-		clean     bool
 		sessions  int
 		last      time.Time
 	}
 	files := map[string]*file{}
 	compared := map[string]bool{}
 	for _, s := range sightings {
+		if s.Sessions > accountSessions[s.PlayerHash] {
+			accountSessions[s.PlayerHash] = s.Sessions
+		}
 		if !banned[s.PlayerHash] {
 			compared[s.PlayerHash] = true
 		}
 		f := files[s.SHA256]
 		if f == nil {
-			f = &file{players: map[string]bool{}, names: map[string]int{}}
+			f = &file{banned: map[string]bool{}, unbanned: map[string]bool{}, names: map[string]int{}}
 			files[s.SHA256] = f
 		}
-		f.players[s.PlayerHash] = true
+		if banned[s.PlayerHash] {
+			f.banned[s.PlayerHash] = true
+		} else {
+			f.unbanned[s.PlayerHash] = true
+		}
 		f.names[s.Module] += s.Sessions
 		f.sessions += s.Sessions
-		f.clean = f.clean || !banned[s.PlayerHash]
 		if s.LastSeen.After(f.last) {
 			f.last = s.LastSeen
 		}
@@ -312,11 +380,43 @@ func FindProposals(ctx context.Context, st ProposalStore, tenant string) (*Propo
 		}
 	}
 	out.Compared = len(compared)
+
+	// Established clean accounts among those that have reported module sightings.
+	established := map[string]bool{}
+	for p := range compared {
+		if !accountSuspect[p] && accountSessions[p] >= EstablishedCleanSessions {
+			established[p] = true
+		}
+	}
+	out.EstablishedClean = len(established)
+	// When the studio has established clean accounts, judge files only against them. On a
+	// brand-new studio with none yet, fall back to all unbanned accounts conservatively so
+	// the game's own unsigned files are never proposed.
+	cleanPool := established
+	if len(cleanPool) == 0 {
+		cleanPool = compared
+	}
+	poolSize := len(cleanPool)
+
 	for sum, f := range files {
-		if skip[sum] || f.clean || f.valid || f.signature == "" || len(f.players) < out.MinAccounts {
+		nb := len(f.banned)
+		if skip[sum] || f.valid || f.signature == "" || nb < out.MinAccounts {
 			continue
 		}
-		p := Proposal{SHA256: sum, Signature: f.signature, BannedAccounts: len(f.players), Sessions: f.sessions, LastSeen: f.last}
+		nc := 0
+		for p := range f.unbanned {
+			if cleanPool[p] {
+				nc++
+			}
+		}
+		if nc > 0 {
+			bannedShare := float64(nb) / float64(nb+nc)
+			cleanPrev := float64(nc) / float64(max(1, poolSize))
+			if bannedShare < ProposalMinBannedShare || cleanPrev > ProposalMaxCleanPrevalence {
+				continue
+			}
+		}
+		p := Proposal{SHA256: sum, Signature: f.signature, BannedAccounts: nb, CleanAccounts: nc, Sessions: f.sessions, LastSeen: f.last}
 		for n := range f.names {
 			p.Names = append(p.Names, n)
 		}

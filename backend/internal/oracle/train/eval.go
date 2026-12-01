@@ -28,6 +28,22 @@ type Report struct {
 	Reliability      []ReliabilityRow
 	// ClientOnly covers the sessions that played no match.
 	ClientOnly struct{ Honest, HonestReview, Cheating, CheatingReview int }
+	// ByMatches holds the honest-in-review share and cheating recall of in-match sessions
+	// after 1..M matches, populated when the evaluated rows carry multi-match histories.
+	ByMatches []MatchCountRow
+}
+
+// MatchCountRow evaluates in-match sessions after exactly Matches matches (taking each
+// session's highest-scoring match so far, as the engine does).
+type MatchCountRow struct {
+	Matches           int
+	Honest            int
+	HonestWatch       int
+	HonestReview      int
+	HonestReviewBound float64
+	HonestRules       int
+	Cheating          int
+	CheatingReview    int
 }
 
 // ProfileRow is one cheating profile: how many sessions the model sends to review or
@@ -57,9 +73,14 @@ func Evaluate(m *oracle.Model, t oracle.Thresholds, rows []Row) Report {
 	for i := range rel {
 		rel[i].Lo, rel[i].Hi = edges[i], math.Min(1, edges[i+1])
 	}
+	maxM := 0
 	for i := range rows {
 		r := &rows[i]
-		s, _ := m.Score(r.Vector)
+		if len(r.MatchVectors) > maxM {
+			maxM = len(r.MatchVectors)
+		}
+		s := SessionScore(m, r, 0)
+		ruleFlag := SessionRuleFlag(r, 0)
 		scores[i] = s
 		y := 0.0
 		if r.Cheating {
@@ -79,7 +100,7 @@ func Evaluate(m *oracle.Model, t oracle.Thresholds, rows []Row) Report {
 			rep.Honest++
 			rep.HonestReview += b2i(review)
 			rep.HonestWatch += b2i(watch)
-			rep.HonestRules += b2i(r.RuleFlag)
+			rep.HonestRules += b2i(ruleFlag)
 			if !r.InMatch {
 				rep.ClientOnly.Honest++
 				rep.ClientOnly.HonestReview += b2i(review)
@@ -100,8 +121,33 @@ func Evaluate(m *oracle.Model, t oracle.Thresholds, rows []Row) Report {
 		p.MeanScore += s
 		p.Review += b2i(review)
 		p.Watch += b2i(watch)
-		p.Rules += b2i(r.RuleFlag)
-		p.Either += b2i(review || r.RuleFlag)
+		p.Rules += b2i(ruleFlag)
+		p.Either += b2i(review || ruleFlag)
+	}
+	if maxM > 1 {
+		for k := 1; k <= maxM; k++ {
+			var mc MatchCountRow
+			mc.Matches = k
+			for i := range rows {
+				r := &rows[i]
+				if len(r.MatchVectors) < k {
+					continue
+				}
+				s := SessionScore(m, r, k)
+				review, watch := s >= t.Review, s >= t.Watch
+				if !r.Cheating {
+					mc.Honest++
+					mc.HonestWatch += b2i(watch)
+					mc.HonestReview += b2i(review)
+					mc.HonestRules += b2i(SessionRuleFlag(r, k))
+				} else {
+					mc.Cheating++
+					mc.CheatingReview += b2i(review)
+				}
+			}
+			mc.HonestReviewBound = synth.FPRBound(mc.HonestReview, mc.Honest)
+			rep.ByMatches = append(rep.ByMatches, mc)
+		}
 	}
 	if n := float64(len(rows)); n > 0 {
 		rep.Brier /= n
@@ -209,6 +255,20 @@ func (r Report) Write(w io.Writer) {
 	tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
 	fmt.Fprintf(w, "\nSessions without a match: honest in review %d/%d, cheating in review %d/%d\n\n",
 		r.ClientOnly.HonestReview, r.ClientOnly.Honest, r.ClientOnly.CheatingReview, r.ClientOnly.Cheating)
+	if len(r.ByMatches) > 0 {
+		fmt.Fprintln(w, "In-match sessions by matches played in one session (worst match kept):")
+		tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "Matches\thonest review\trate\t95% upper bound\thonest watch+\thonest rules\tcheating review")
+		for _, mc := range r.ByMatches {
+			fmt.Fprintf(tw, "%d\t%d/%d\t%s\t%.2f%%\t%d/%d (%s)\t%d/%d (%s)\t%d/%d (%s)\n",
+				mc.Matches, mc.HonestReview, mc.Honest, pct(mc.HonestReview, mc.Honest), 100*mc.HonestReviewBound,
+				mc.HonestWatch, mc.Honest, pct(mc.HonestWatch, mc.Honest),
+				mc.HonestRules, mc.Honest, pct(mc.HonestRules, mc.Honest),
+				mc.CheatingReview, mc.Cheating, pct(mc.CheatingReview, mc.Cheating))
+		}
+		tw.Flush() // #nosec G104 -- a table printed for a person; there is nothing to do about a failed write
+		fmt.Fprintln(w)
+	}
 	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "Score range\tsessions\tmean score\tshare cheating")
 	for _, b := range r.Reliability {

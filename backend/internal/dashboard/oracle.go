@@ -48,9 +48,24 @@ type signalRow struct {
 }
 
 type verdictView struct {
-	V     *store.OracleVerdict
-	Cited []citedRow
-	OK    bool
+	V        *store.OracleVerdict
+	Cited    []citedRow
+	OK       bool
+	Retrying bool
+	// AI is true when the verdict came from a language model (local or hosted) rather
+	// than the deterministic rule stub.
+	AI bool
+	// Hidden is true for an AI opinion before a reviewer has saved a label on the
+	// session: none of its summary or conclusion is rendered until then.
+	Hidden bool
+}
+
+func isAIOpinion(v *store.OracleVerdict) bool {
+	return v != nil && v.Provider != "" && v.Provider != "stub"
+}
+
+func reviewerDecided(l *store.SessionLabel) bool {
+	return l != nil && !store.LabelFromBan(l.Source)
 }
 
 type citedRow struct {
@@ -116,11 +131,30 @@ func (s *Server) oracleFor(ctx context.Context, tenant string, sess *store.Sessi
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
+	oc, err := s.st.GetOracleCase(ctx, tenant, sess.SessionID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	lbl, err := s.st.GetSessionLabel(ctx, tenant, sess.SessionID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
 	if vd != nil {
-		vv := &verdictView{V: vd, OK: vd.Status == store.OracleVerdictOK}
-		var cited []citedRow
-		if json.Unmarshal([]byte(vd.Cited), &cited) == nil {
-			vv.Cited = cited
+		ai := isAIOpinion(vd)
+		ok := vd.Status == store.OracleVerdictOK
+		hidden := ai && ok && !reviewerDecided(lbl)
+		vv := &verdictView{
+			V:        vd,
+			OK:       ok,
+			Retrying: !ok && oc != nil && oc.State == store.OracleCaseWaiting && oc.Attempts > 0,
+			AI:       ai,
+			Hidden:   hidden,
+		}
+		if !hidden {
+			var cited []citedRow
+			if json.Unmarshal([]byte(vd.Cited), &cited) == nil {
+				vv.Cited = cited
+			}
 		}
 		v.Verdict = vv
 	} else if sc != nil && (sc.Band == store.OracleBandReview || ruleFlagged(evidence)) && s.oracle != nil && s.oracle.Analyst != "off" {
@@ -360,11 +394,13 @@ func (s *Server) setLabel(w http.ResponseWriter, r *http.Request, v Viewer) {
 
 // playerOracleRow is one of a player's sessions as the Oracle and its reviewers see it.
 type playerOracleRow struct {
-	SessionID string
-	Score     *store.OracleScore
-	Percent   int
-	Verdict   *store.OracleVerdict
-	Label     *store.SessionLabel
+	SessionID     string
+	Score         *store.OracleScore
+	Percent       int
+	Verdict       *store.OracleVerdict
+	AIOpinion     bool
+	VerdictHidden bool
+	Label         *store.SessionLabel
 }
 
 type playerOracle struct {
@@ -415,7 +451,15 @@ func (s *Server) playerOracleFor(ctx context.Context, tenant, hash string) (*pla
 		row(labels[i].SessionID).Label = &labels[i]
 	}
 	for i := range p.Rows {
-		if r := &p.Rows[i]; r.Score != nil && (p.Top == nil || r.Score.Score > p.Top.Score.Score) {
+		r := &p.Rows[i]
+		if r.Verdict != nil && isAIOpinion(r.Verdict) {
+			r.AIOpinion = true
+			if !reviewerDecided(r.Label) {
+				r.VerdictHidden = true
+				r.Verdict = nil
+			}
+		}
+		if r.Score != nil && (p.Top == nil || r.Score.Score > p.Top.Score.Score) {
 			p.Top = r
 		}
 	}
