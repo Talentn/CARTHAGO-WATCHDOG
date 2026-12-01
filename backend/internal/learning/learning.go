@@ -46,6 +46,20 @@ func NewLabeler(st Store, log *slog.Logger) *Labeler {
 	return &Labeler{st: st, log: log, Now: time.Now}
 }
 
+// Teaches reports whether a ban as it is on record may teach the training data: it has
+// not been lifted, and a person made it, or the gateway made it on corroborated evidence,
+// or a reviewer confirmed the gateway's ban on strong evidence. Both the labeler and the
+// export go by this rule.
+func Teaches(b *store.Ban) bool {
+	if b == nil || b.Lifted() {
+		return false
+	}
+	if !b.Automatic() {
+		return true
+	}
+	return analyzer.Tier(b.Tier) >= analyzer.TierCorroborated || (b.ConfirmedBy != "" && analyzer.Tier(b.Tier) >= analyzer.TierStrong)
+}
+
 // certain reports whether a ban is something to learn from. A ban the gateway made by
 // itself is, when its evidence was corroborated or better, or once a reviewer has
 // confirmed it: a ban on one strong observation that nobody has looked at teaches
@@ -56,7 +70,7 @@ func NewLabeler(st Store, log *slog.Logger) *Labeler {
 // hand.
 func (l *Labeler) certain(ctx context.Context, b *store.Ban) bool {
 	if b.Automatic() {
-		return analyzer.Tier(b.Tier) >= analyzer.TierCorroborated || (b.ConfirmedBy != "" && analyzer.Tier(b.Tier) >= analyzer.TierStrong)
+		return Teaches(b)
 	}
 	if analyzer.Tier(b.Tier) >= analyzer.TierStrong {
 		return true

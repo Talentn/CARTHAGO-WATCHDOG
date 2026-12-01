@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"carthago/backend/internal/learning"
 	"carthago/backend/internal/oracle"
 	"carthago/backend/internal/oracle/analyst"
 	"carthago/backend/internal/oracle/train"
@@ -34,6 +35,7 @@ type Store interface {
 	GetOracleScore(ctx context.Context, tenant, sessionID string) (*store.OracleScore, error)
 	ListEvidence(ctx context.Context, tenant string, f store.EvidenceFilter) ([]store.Evidence, error)
 	GetTelemetry(ctx context.Context, tenant, sessionID string) (*store.Telemetry, error)
+	GetBanByRef(ctx context.Context, tenant, ref string) (*store.Ban, error)
 }
 
 // BehaviourRow is one labelled session for the behaviour model.
@@ -75,6 +77,9 @@ type Stats struct {
 	Skipped int
 	// FromBans counts the labels that came from bans, not from a reviewer.
 	FromBans int
+	// Held counts labels that name a ban and were left out: the ban is not on record,
+	// was lifted, or is the gateway's own on one observation that no reviewer confirmed.
+	Held int
 }
 
 // Used counts the real labelled sessions a training or evaluation run read.
@@ -134,7 +139,26 @@ func Export(ctx context.Context, st Store, p *analyst.Pseudonymiser, tenant stri
 	sort.SliceStable(labels, func(i, j int) bool { return labels[i].LabelledAt.Before(labels[j].LabelledAt) })
 	var rows []BehaviourRow
 	var chat []ChatExample
+	teaches := map[string]bool{}
 	for _, l := range labels {
+		if store.LabelFromBan(l.Source) {
+			// A ban's label is exported only while its ban may teach. The labeler holds
+			// to the same rule when it writes the label; asking again here covers labels
+			// an earlier gateway wrote and labels whose removal failed.
+			ok, seen := teaches[l.BanRef]
+			if !seen {
+				ban, err := st.GetBanByRef(ctx, tenant, l.BanRef)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return nil, nil, stats, err
+				}
+				ok = err == nil && learning.Teaches(ban)
+				teaches[l.BanRef] = ok
+			}
+			if !ok {
+				stats.Held++
+				continue
+			}
+		}
 		sess, err := st.GetSession(ctx, l.SessionID)
 		if errors.Is(err, store.ErrNotFound) || err == nil && sess.TenantID != tenant {
 			stats.Skipped++
