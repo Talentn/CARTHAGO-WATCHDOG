@@ -28,19 +28,20 @@ func init() {
 }
 
 type dataFlags struct {
-	matches, minSec, maxSec, workers *int
-	seed                             *uint64
-	file                             *string
+	matches, sessionMatches, minSec, maxSec, workers *int
+	seed                                             *uint64
+	file                                             *string
 }
 
-func addDataFlags(fs *flag.FlagSet, matches int, seed uint64) dataFlags {
+func addDataFlags(fs *flag.FlagSet, matches, sessionMatches int, seed uint64) dataFlags {
 	return dataFlags{
-		matches: fs.Int("matches", matches, "synthetic matches to simulate (12 sessions each)"),
-		minSec:  fs.Int("min-seconds", 480, "shortest simulated match"),
-		maxSec:  fs.Int("max-seconds", 1200, "longest simulated match"),
-		workers: fs.Int("workers", 0, "matches simulated at once (0 = one per CPU)"),
-		seed:    fs.Uint64("seed", seed, "seed of the simulation"),
-		file:    fs.String("dataset", "", "use sessions saved by `carthago-oracle dataset` instead of simulating"),
+		matches:        fs.Int("matches", matches, "synthetic lobbies to simulate (12 sessions each)"),
+		sessionMatches: fs.Int("session-matches", sessionMatches, "matches each in-match session plays for threshold calibration and evaluation"),
+		minSec:         fs.Int("min-seconds", 480, "shortest simulated match"),
+		maxSec:         fs.Int("max-seconds", 1200, "longest simulated match"),
+		workers:        fs.Int("workers", 0, "lobbies simulated at once (0 = one per CPU)"),
+		seed:           fs.Uint64("seed", seed, "seed of the simulation"),
+		file:           fs.String("dataset", "", "use sessions saved by `carthago-oracle dataset` instead of simulating"),
 	}
 }
 
@@ -49,11 +50,12 @@ type savedData struct {
 	Rows    []train.Row
 }
 
-func (d dataFlags) options() train.Options {
-	return train.Options{Matches: *d.matches, MinSeconds: *d.minSec, MaxSeconds: *d.maxSec, Seed: *d.seed, Workers: *d.workers}
+func (d dataFlags) options(calibTestOnly bool) train.Options {
+	return train.Options{Matches: *d.matches, SessionMatches: *d.sessionMatches, CalibTestOnly: calibTestOnly,
+		MinSeconds: *d.minSec, MaxSeconds: *d.maxSec, Seed: *d.seed, Workers: *d.workers}
 }
 
-func (d dataFlags) rows(keepEvidence bool) ([]train.Row, train.Options, error) {
+func (d dataFlags) rows(keepEvidence, calibTestOnly bool) ([]train.Row, train.Options, error) {
 	if *d.file != "" {
 		f, err := os.Open(*d.file)
 		if err != nil {
@@ -66,7 +68,7 @@ func (d dataFlags) rows(keepEvidence bool) ([]train.Row, train.Options, error) {
 		}
 		return s.Rows, s.Options, nil
 	}
-	opt := d.options()
+	opt := d.options(calibTestOnly)
 	opt.KeepEvidence = keepEvidence
 	start := time.Now()
 	last := time.Now()
@@ -83,14 +85,14 @@ func (d dataFlags) rows(keepEvidence bool) ([]train.Row, train.Options, error) {
 
 func runDataset(args []string) error {
 	fs := flag.NewFlagSet("dataset", flag.ExitOnError)
-	d := addDataFlags(fs, 320, 1)
+	d := addDataFlags(fs, 320, 4, 1)
 	out := fs.String("out", "", "file to write")
 	evidence := fs.Bool("evidence", false, "keep each session's evidence (needed by bench)")
 	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
 	if *out == "" {
 		return errors.New("-out is required")
 	}
-	rows, opt, err := d.rows(*evidence)
+	rows, opt, err := d.rows(*evidence, true)
 	if err != nil {
 		return err
 	}
@@ -109,7 +111,7 @@ func runDataset(args []string) error {
 
 func runTrain(args []string) error {
 	fs := flag.NewFlagSet("train", flag.ExitOnError)
-	d := addDataFlags(fs, 320, 1)
+	d := addDataFlags(fs, 320, 4, 1)
 	out := fs.String("out", "", "bundle directory to write (kept on the gateway host, outside the repository and any web root)")
 	report := fs.String("report", "", "also write the evaluation to this file")
 	watch := fs.Float64("watch-fpr", 0.05, "share of held-out honest sessions allowed in the watch band or above")
@@ -124,7 +126,7 @@ func runTrain(args []string) error {
 	if *out == "" {
 		return errors.New("-out is required")
 	}
-	rows, opt, err := d.rows(false)
+	rows, opt, err := d.rows(false, true)
 	if err != nil {
 		return err
 	}
@@ -206,7 +208,7 @@ func writeImportance(w io.Writer, m *oracle.Model, rows []train.Row) {
 
 func runEval(args []string) error {
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
-	d := addDataFlags(fs, 120, 1009)
+	d := addDataFlags(fs, 120, 4, 1009)
 	dir := fs.String("bundle", "", "bundle directory")
 	profiles := fs.Bool("features", false, "also print each profile's feature medians")
 	labelled := fs.String("labelled", "", "evaluate on reviewer-labelled sessions (a behaviour.jsonl written by `carthago-oracle export`) instead of synthetic ones")
@@ -226,7 +228,7 @@ func runEval(args []string) error {
 		train.Evaluate(b.Model, b.Manifest.Thresholds, own).Write(os.Stdout)
 		return nil
 	}
-	rows, opt, err := d.rows(false)
+	rows, opt, err := d.rows(false, false)
 	if err != nil {
 		return err
 	}

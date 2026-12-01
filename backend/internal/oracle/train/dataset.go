@@ -64,6 +64,13 @@ var Truth = map[string]string{
 
 type Options struct {
 	Matches int
+	// SessionMatches is how many matches each in-match session plays (default 1). When
+	// greater than 1, each simulated lobby runs that many matches with the same players so
+	// thresholds can be calibrated on the engine's worst-match-of-session rule.
+	SessionMatches int
+	// CalibTestOnly, when set with SessionMatches > 1, runs multi-match sessions only for
+	// the calibration and test splits (Match%5 >= 3); training lobbies stay single-match.
+	CalibTestOnly bool
 	// MinSeconds and MaxSeconds bound a match's length; each match draws its own.
 	MinSeconds, MaxSeconds int
 	Seed                   uint64
@@ -76,6 +83,9 @@ type Options struct {
 func (o *Options) defaults() {
 	if o.Matches <= 0 {
 		o.Matches = 320
+	}
+	if o.SessionMatches <= 0 {
+		o.SessionMatches = 1
 	}
 	if o.MinSeconds <= 0 {
 		o.MinSeconds = 480
@@ -96,6 +106,12 @@ type Row struct {
 	// InMatch is false for a session that only sent heartbeats.
 	InMatch bool
 	Vector  oracle.Vector
+	// MatchVectors holds one combined feature vector (gameplay of match m with the
+	// session's client evidence as of match m) per match when SessionMatches > 1 for this
+	// lobby; nil for single-match or client-only rows. MatchRuleFlags records whether the
+	// rules had flagged the session by match m+1.
+	MatchVectors   []oracle.Vector
+	MatchRuleFlags []bool
 	// Own are the baseline's own signals, which the model does not use.
 	Own oracle.BaselineOwn
 	// GameSense marks an honest player who plays on what the game tells: holds the angles
@@ -768,6 +784,90 @@ func simulate(idx int, opt Options) ([]Row, error) {
 	for i := range col.players {
 		bySession[col.players[i].Session.SessionID] = &col.players[i]
 	}
+
+	nMatches := 1
+	if opt.SessionMatches > 1 && (!opt.CalibTestOnly || idx%5 >= 3) {
+		nMatches = opt.SessionMatches
+	}
+	var matchVecs [][]oracle.Vector
+	var matchFlags [][]bool
+	if nMatches > 1 {
+		matchVecs = make([][]oracle.Vector, len(people))
+		matchFlags = make([][]bool, len(people))
+		recordMatch := func(by map[string]*pipeline.MatchPlayer) error {
+			for i := range people {
+				p := &people[i]
+				if !p.inMatch {
+					continue
+				}
+				mp := by[p.sess.SessionID]
+				if mp == nil {
+					return fmt.Errorf("match %d: slot %d was not reported", idx, p.slot)
+				}
+				ev, err := st.ListEvidence(ctx, Tenant, store.EvidenceFilter{SessionID: p.sess.SessionID, Limit: 500})
+				if err != nil {
+					return err
+				}
+				tel, _ := st.GetTelemetry(ctx, Tenant, p.sess.SessionID)
+				v := oracle.Missing()
+				oracle.GameplayFeatures(&v, mp)
+				oracle.ClientFeatures(&v, p.sess.TrustLevel, ev, tel)
+				matchVecs[i] = append(matchVecs[i], v)
+				flagged := false
+				for _, e := range ev {
+					if e.Severity >= int(analyzer.SeverityMedium) {
+						flagged = true
+						break
+					}
+				}
+				matchFlags[i] = append(matchFlags[i], flagged)
+			}
+			return nil
+		}
+		if err := recordMatch(bySession); err != nil {
+			return nil, err
+		}
+		for m := 1; m < nMatches; m++ {
+			rm := &rng{s: opt.Seed*0x517cc1b727220a95 + uint64(idx)*0x94d049bb133111eb + uint64(m)*0xbf58476d1ce4e5b9 + 1} // #nosec G115 -- mixing a seed: wrapping around is intended
+			mSec := opt.MinSeconds + rm.intn(opt.MaxSeconds-opt.MinSeconds+1)
+			mMode := pb.GameMode_GAME_MODE_COMPETITIVE_SHOOTER
+			if rm.chance(0.3) {
+				mMode = pb.GameMode_GAME_MODE_EXTRACTION
+			}
+			mPlayers := synth.DefaultPlayers(mMode, 1, nil)
+			for i := range mPlayers {
+				p := &people[i]
+				mPlayers[i].Role, mPlayers[i].SessionID, mPlayers[i].PlayerHash, mPlayers[i].MMR = p.play.role, p.sess.SessionID, p.sess.PlayerHash, p.mmr
+			}
+			mSpec := synth.Spec{MatchID: fmt.Sprintf("syn-%d-%d", idx, m), Mode: mMode, TickRate: 64, Seconds: mSec, Seed: rm.next() | 1, Players: mPlayers, Decoys: true}
+			mBatches := synth.Batches(mSpec)
+			for i := range mPlayers {
+				overlay(rm, mBatches, mPlayers[i].Slot, people[i].play, mSec)
+			}
+			for i := range mPlayers {
+				rcm := &rng{s: opt.Seed*0xa0761d6478bd642f + uint64(idx)*0xe7037ed1a0b428db + uint64(m)*0x2545f4914f6cdd1d + uint64(mPlayers[i].Slot)*0x8ebc6af09c88c6e3 + 1} // #nosec G115 -- mixing a seed: wrapping around is intended
+				crosshairs(rcm, mBatches, mPlayers[i].Slot, people[i].play, people[i].profile == Trigger)
+			}
+			now = now.Add(time.Duration(mSec) * time.Second)
+			colM := &collector{}
+			plM := pipeline.New(pipeline.Config{Observer: colM, Now: func() time.Time { return now }}, st, st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			for _, b := range mBatches {
+				if _, _, err := plM.Gameplay(ctx, Tenant, b); err != nil {
+					plM.Close()
+					return nil, fmt.Errorf("match %d-%d: %w", idx, m, err)
+				}
+			}
+			plM.Close()
+			byM := map[string]*pipeline.MatchPlayer{}
+			for i := range colM.players {
+				byM[colM.players[i].Session.SessionID] = &colM.players[i]
+			}
+			if err := recordMatch(byM); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	rows := make([]Row, 0, len(people))
 	for i := range people {
 		p := &people[i]
@@ -785,6 +885,10 @@ func simulate(idx int, opt Options) ([]Row, error) {
 			return nil, fmt.Errorf("match %d: slot %d was not reported", idx, p.slot)
 		}
 		oracle.ClientFeatures(&row.Vector, p.sess.TrustLevel, ev, tel)
+		if nMatches > 1 && p.inMatch {
+			row.MatchVectors = matchVecs[i]
+			row.MatchRuleFlags = matchFlags[i]
+		}
 		row.Certain = oracle.CertainFinding(ev)
 		for _, e := range ev {
 			if e.Severity >= int(analyzer.SeverityMedium) {

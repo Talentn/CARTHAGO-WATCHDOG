@@ -20,10 +20,10 @@ func init() {
 // for the synthetic data; real play is noisier, so read the answer as a lower bound.
 func runCurve(args []string) error {
 	fs := flag.NewFlagSet("curve", flag.ExitOnError)
-	d := addDataFlags(fs, 320, 1)
+	d := addDataFlags(fs, 320, 1, 1)
 	repeats := fs.Int("repeats", 5, "random subsets per size, averaged")
 	_ = fs.Parse(args)
-	rows, _, err := d.rows(false)
+	rows, _, err := d.rows(false, false)
 	if err != nil {
 		return err
 	}

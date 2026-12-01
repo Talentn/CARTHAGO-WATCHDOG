@@ -27,11 +27,11 @@ func init() {
 // third scores everybody with the starting baseline of a studio that has no sessions yet.
 func runBaseline(args []string) error {
 	fs := flag.NewFlagSet("baseline", flag.ExitOnError)
-	data := addDataFlags(fs, 100, 1)
+	data := addDataFlags(fs, 100, 1, 1)
 	perPlayer := fs.Int("player-sessions", 5, "sessions grouped into one simulated player for the player score")
 	cheatShare := fs.Float64("cheat-share", 0.03, "share of cheating sessions in the studio the baseline learns from")
 	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
-	rows, _, err := data.rows(false)
+	rows, _, err := data.rows(false, false)
 	if err != nil {
 		return err
 	}

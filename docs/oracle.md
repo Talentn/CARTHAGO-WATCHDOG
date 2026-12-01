@@ -165,10 +165,12 @@ they can shade a score and never decide it, so a player without a TPM is not fla
 
 **Training.** `carthago-oracle train` simulates matches with the repository's simulator, runs
 them through the real pipeline, and fits the model by gradient boosting of one-cut trees
-(300 rounds). Sessions are split by match: three fifths to fit, one fifth to choose the
-thresholds, one fifth to test. The watch and review thresholds are the scores that 5% and
-0.5% of the held-out honest sessions reach. The same seed gives the same bundle bit for bit on
-the same CPU architecture.
+(300 rounds). Lobbies are split three fifths to fit, one fifth to choose the thresholds and
+one fifth to test. Because the gateway engine keeps the highest-scoring match of a session,
+calibration and test lobbies simulate multi-match sessions (`-session-matches`, default 4)
+with the same players and score each session by its worst match; the watch and review
+thresholds are the scores that 5% and 0.5% of the held-out multi-match honest sessions reach.
+The same seed gives the same bundle bit for bit on the same CPU architecture.
 
 **Evaluation of the reference model on synthetic data.** Every figure in this table comes
 from simulated sessions (seed 1, 500 synthetic matches, 6,000 sessions; the numbers are for
@@ -192,6 +194,23 @@ see "What these numbers do not show" below the table.
 Share of each cheating profile in the review band: blatant aim 100%, subtle aim 74%, trigger
 100%, information 100%, subtle information 89%, speed 100%, subtle speed 26%, macro 100%,
 subtle macro 69%, tampering 95%, clock 83%, mixed 100%.
+
+**Multi-match session calibration on synthetic data.** Because the engine keeps a session's
+highest-scoring match, thresholds chosen on single-match sessions understate the false-flag
+rate of players who stay connected across several matches. Calibrating and evaluating on
+4-match synthetic sessions (`carthago-oracle train -matches 160 -session-matches 4
+-min-seconds 300 -max-seconds 420 -seed 1`: 1,152 training sessions, 384 multi-match
+calibration sessions, 384 held-out test sessions — 257 honest and 127 cheating, of which 217
+honest and 103 cheating played matches) yields thresholds `watch 0.552`, `review 0.916` (AUC
+0.9861, Brier 0.0369, log loss 0.1477; all held-out honest in review: 0/257, 0.0%, 95% upper
+bound 1.17%; all cheating in review: 59.8%, watch+ 92.9%, review or rules 79.5%):
+
+| Matches in session | Honest in review (in-match) | Share | 95% upper bound | Honest watch+ | Honest rules | Cheating in review |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0 / 217 | 0.0% | 1.38% | 3 / 217 (1.4%) | 7 / 217 (3.2%) | 49 / 103 (47.6%) |
+| 2 | 0 / 217 | 0.0% | 1.38% | 3 / 217 (1.4%) | 7 / 217 (3.2%) | 51 / 103 (49.5%) |
+| 3 | 0 / 217 | 0.0% | 1.38% | 4 / 217 (1.8%) | 7 / 217 (3.2%) | 53 / 103 (51.5%) |
+| 4 | 0 / 217 | 0.0% | 1.38% | 5 / 217 (2.3%) | 7 / 217 (3.2%) | 57 / 103 (55.3%) |
 
 **What these numbers do not show.** Every session above is synthetic. The honest players and
 the cheats are distributions written by hand in `internal/oracle/train/dataset.go`, and the
