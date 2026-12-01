@@ -507,7 +507,7 @@ func CaseInput(sess store.Session, evidence []store.Evidence, row *store.OracleS
 	evidence = append([]store.Evidence(nil), evidence...)
 	sort.SliceStable(evidence, func(i, j int) bool { return evidence[i].ID < evidence[j].ID })
 	in := analyst.Input{TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, SessionID: sess.SessionID,
-		TrustLevel: sess.TrustLevel, Evidence: evidence, SignalKeys: signalKeys}
+		TrustLevel: sess.TrustLevel, AttestFlags: sess.AttestFlags, Evidence: evidence, SignalKeys: signalKeys}
 	if row != nil {
 		in.Scored, in.Score, in.Band = true, row.Score, row.Band
 		var sigs []Signal

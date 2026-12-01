@@ -732,4 +732,11 @@ Nothing below was done. Each needs a person, a real PC and in most cases a real 
   checked their layout and wording on screen.
 - **Long runs.** Retention, the audit journal and the load tool ran for minutes, not days.
 - **The Oracle with a language model.** The Oracle check ran with the deterministic stub
-  analyst. Neither the local model nor a hosted one was called in this run.
+  analyst. Neither the local model nor a hosted one was called in this run. The new `/oracle`
+  intelligence view (Priority Triage Queue, Toggle & Escalation Watchlist, Signal Precision
+  Leaderboard, Calibration & Reviewer Agreement Health, ban-learned proposals),
+  `carthago-oracle insights` CLI, cross-match trajectories, blind-review session evidence
+  briefs, and hardware/kernel signal wiring (`FlagDMAProtection`, `vulnerable_driver`,
+  `input_anomaly`, server-only `decoy_interaction`) are verified end-to-end with the stub
+  analyst and real PostgreSQL 16 + Valkey (`carthago-demo -exit` 18/18 pages,
+  `tools/carthago-oracle-check.sh`).

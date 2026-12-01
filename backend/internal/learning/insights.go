@@ -215,8 +215,12 @@ func BuildStudioInsights(ctx context.Context, st InsightsStore, tenant string, o
 		if e.Bot || e.Severity <= 0 || e.SessionID == "" {
 			continue
 		}
+		if e.Rule == analyzer.RuleDecoyInteraction && e.Source != store.SourceGameplay {
+			continue
+		}
 		info := analyzer.InfoOf(e.Rule)
-		if e.Class == store.ClassHealth || e.Class == store.ClassAdvisory || info.Class == analyzer.ClassHealth || info.Class == analyzer.ClassAdvisory {
+		if e.Class == store.ClassHealth || e.Class == store.ClassAdvisory || e.Class == store.ClassTrial ||
+			info.Class == analyzer.ClassHealth || info.Class == analyzer.ClassAdvisory || info.Class == analyzer.ClassTrial {
 			continue
 		}
 		mech := e.Mechanism

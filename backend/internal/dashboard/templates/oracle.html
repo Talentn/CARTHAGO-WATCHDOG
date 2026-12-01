@@ -60,6 +60,9 @@
       <span class="muted"><span class="tier tier-{{triageClass .TriageTier}}">{{triageName .TriageTier}}</span> · priority <span class="mono">{{.PriorityScore}}/100</span> · next: <b>{{nextActionName .RecommendedAction}}</b></span>
     </div>
     <p class="replay-note">{{.Headline}} {{.Corroboration}} {{.AttestationNote}}</p>
+    {{if .TopSignals}}
+    <ul class="brief-list">{{range .TopSignals}}<li><b>{{.Title}}</b> <span class="muted">({{.Direction}}, {{.Strength}})</span> — {{.Detail}}</li>{{end}}</ul>
+    {{end}}
     <div class="brief-grid">
       <div>
         <h3>Why flagged</h3>
@@ -153,7 +156,7 @@
     <span><span class="tier tier-{{triageClass .TriageTier}}">{{triageName .TriageTier}}</span> <span class="mono muted">{{.PriorityScore}}/100</span></span>
     <span>{{if .ToggleDetected}}<span class="tag bad">{{patternName .Pattern}}</span>{{else}}<span class="tag">{{patternName .Pattern}}</span>{{end}}</span>
     <span class="muted">{{.ElevatedSessions}} of {{.SessionCount}} elevated · delta <span class="mono">{{if .ToggleDetected}}+{{pct1 .ToggleDelta}}{{else}}{{deltaPts .ScoreDelta}}{{end}}</span></span>
-    <span class="muted">{{.DistinctMechanisms}} independent {{if eq .DistinctMechanisms 1}}mechanism{{else}}mechanisms{{end}}{{if .TrustDowngrade}} · <span class="bad">trust downgraded</span>{{end}}</span>
+    <span class="muted">{{.DistinctMechanisms}} independent {{if eq .DistinctMechanisms 1}}mechanism{{else}}mechanisms{{end}}{{if .TrustDowngrade}} · <span class="bad">trust downgraded</span>{{end}}{{if .DMAProtectionDropped}} · <span class="bad">IOMMU dropped</span>{{end}}</span>
     <span>Next: <b>{{nextActionName .RecommendedAction}}</b></span>
   </div>
   {{end}}

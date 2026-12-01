@@ -16,7 +16,7 @@ import (
 // It uses studio-facing labels only and never exposes raw model feature keys, weights or
 // thresholds.
 type BriefSignal struct {
-	Category    string  `json:"category"` // behaviour_model | client_integrity | gameplay_rule | cross_match | attestation
+	Category    string  `json:"category"` // behaviour_model | client_integrity | gameplay_rule | environment | input_forensics | cross_match | attestation
 	Title       string  `json:"title"`
 	Detail      string  `json:"detail"`
 	Direction   string  `json:"direction"` // raises | lowers | context
@@ -105,9 +105,70 @@ func BuildEvidenceBrief(in BriefInput) EvidenceBrief {
 	hasOnlyEnvOrLow := true
 	hasHealthIssue := false
 
+	// Track the three dedicated hardware/kernel resistance signals across both
+	// promoted and TrialByDefault (flag-only) rows so reviewers see clear context
+	// and safe caution notes without violating trial/advisory invariants.
+	var (
+		byovdCount, byovdMaxSev     int
+		byovdHashMatch, byovdActive bool
+		byovdIDs                    []int64
+
+		inputCount int
+		inputIDs   []int64
+
+		decoyCount, decoyMaxSev int
+		decoyActive             bool
+		decoyIDs                []int64
+	)
+
 	for i := range in.Evidence {
 		e := &in.Evidence[i]
-		if e.Bot || e.Severity <= 0 {
+		if e.Bot {
+			continue
+		}
+		switch e.Rule {
+		case analyzer.RuleVulnerableDriver:
+			byovdCount++
+			if strings.Contains(e.Summary, "byovd_hash_match") {
+				byovdHashMatch = true
+			}
+			if e.Class != store.ClassTrial && e.Severity > 0 {
+				byovdActive = true
+				if e.Severity > byovdMaxSev {
+					byovdMaxSev = e.Severity
+				}
+			}
+			if len(byovdIDs) < 6 {
+				byovdIDs = append(byovdIDs, e.ID)
+			}
+			continue
+		case analyzer.RuleInputAnomaly:
+			inputCount++
+			if len(inputIDs) < 6 {
+				inputIDs = append(inputIDs, e.ID)
+			}
+			continue
+		case analyzer.RuleDecoyInteraction:
+			if e.Source != store.SourceGameplay {
+				continue
+			}
+			decoyCount++
+			if e.Class != store.ClassTrial && e.Severity > 0 {
+				decoyActive = true
+				hasGameplayOrStat = true
+				if e.Severity > decoyMaxSev {
+					decoyMaxSev = e.Severity
+				}
+				if e.Severity >= int(analyzer.SeverityMedium) {
+					hasOnlyEnvOrLow = false
+				}
+			}
+			if len(decoyIDs) < 6 {
+				decoyIDs = append(decoyIDs, e.ID)
+			}
+			continue
+		}
+		if e.Severity <= 0 {
 			continue
 		}
 		info := analyzer.InfoOf(e.Rule)
@@ -144,7 +205,7 @@ func BuildEvidenceBrief(in BriefInput) EvidenceBrief {
 			m.ids = append(m.ids, e.ID)
 		}
 	}
-	if len(mechs) == 0 {
+	if len(mechs) == 0 && !byovdActive && !decoyActive {
 		hasOnlyEnvOrLow = false
 	}
 
@@ -197,6 +258,70 @@ func BuildEvidenceBrief(in BriefInput) EvidenceBrief {
 		if m.maxSev >= int(analyzer.SeverityMedium) && !m.envOnly {
 			b.WhyFlagged = append(b.WhyFlagged, fmt.Sprintf("%s fired on %s (%s severity).", label, strings.Join(rules, ", "), briefSeverityWord(m.maxSev)))
 		}
+	}
+
+	// Dedicated structured briefs for the hardware/kernel resistance signals.
+	if decoyCount > 0 {
+		dir, str := "context", "weak"
+		detail := fmt.Sprintf("Repeated interactions with invisible server-only decoys (%d %s, flag-only trial)", decoyCount, pluralWord(decoyCount, "finding", "findings"))
+		if decoyActive {
+			dir = "raises"
+			if decoyMaxSev >= int(analyzer.SeverityHigh) {
+				str = "strong"
+			} else {
+				str = "moderate"
+			}
+			detail = fmt.Sprintf("Repeated interactions with invisible server-only decoys (%s severity, %d %s)", briefSeverityWord(decoyMaxSev), decoyCount, pluralWord(decoyCount, "finding", "findings"))
+			if decoyMaxSev >= int(analyzer.SeverityMedium) {
+				b.WhyFlagged = append(b.WhyFlagged, fmt.Sprintf("Server-side phantom decoy interaction fired on repeated corroborated aiming or firing against invisible decoys (%s severity).", briefSeverityWord(decoyMaxSev)))
+			}
+		}
+		b.TopSignals = append(b.TopSignals, BriefSignal{
+			Category:    "gameplay_rule",
+			Title:       "Server-side phantom decoy interaction",
+			Detail:      detail,
+			Direction:   dir,
+			Strength:    str,
+			Mechanism:   MechanismLabel(analyzer.MechGameplay),
+			EvidenceIDs: decoyIDs,
+		})
+	}
+	if byovdCount > 0 {
+		matchKind := "documented vulnerable driver family name match"
+		str := "weak"
+		dir := "context"
+		if byovdHashMatch {
+			matchKind = "exact SHA-256 blocklist match"
+			str = "moderate"
+		}
+		suffix := ", flag-only trial"
+		if byovdActive {
+			suffix = ""
+			if byovdHashMatch && byovdMaxSev >= int(analyzer.SeverityMedium) {
+				dir = "raises"
+				b.WhyFlagged = append(b.WhyFlagged, "Vulnerable kernel driver (BYOVD) matched an exact SHA-256 blocklist entry (corroborating kernel-surface context).")
+			}
+		}
+		b.TopSignals = append(b.TopSignals, BriefSignal{
+			Category:    "environment",
+			Title:       "Vulnerable kernel driver (BYOVD)",
+			Detail:      fmt.Sprintf("%s (%d %s%s)", strings.ToUpper(matchKind[:1])+matchKind[1:], byovdCount, pluralWord(byovdCount, "finding", "findings"), suffix),
+			Direction:   dir,
+			Strength:    str,
+			Mechanism:   MechanismLabel(analyzer.MechDrivers),
+			EvidenceIDs: byovdIDs,
+		})
+	}
+	if inputCount > 0 {
+		b.TopSignals = append(b.TopSignals, BriefSignal{
+			Category:    "input_forensics",
+			Title:       "Mouse Raw Input / HID forensics",
+			Detail:      fmt.Sprintf("Advisory user-mode mouse/HID anomaly observed (%d %s, trial/advisory only)", inputCount, pluralWord(inputCount, "finding", "findings")),
+			Direction:   "context",
+			Strength:    "weak",
+			Mechanism:   MechanismLabel(analyzer.MechInput),
+			EvidenceIDs: inputIDs,
+		})
 	}
 
 	// 2. Behaviour model signals (using human labels only, never raw keys or floats).
@@ -274,6 +399,18 @@ func BuildEvidenceBrief(in BriefInput) EvidenceBrief {
 			b.WhyFlagged = append(b.WhyFlagged, fmt.Sprintf("Device trust downgraded from %s to %s alongside elevated risk.", fromTrust, toTrust))
 		}
 	}
+	if traj.DMAProtectionDropped {
+		b.TopSignals = append(b.TopSignals, BriefSignal{
+			Category:  "attestation",
+			Title:     "Kernel DMA Protection dropped",
+			Detail:    "IOMMU / Kernel DMA Protection was enforced in an earlier session but not in the latest session.",
+			Direction: "context",
+			Strength:  "moderate",
+		})
+		if traj.ElevatedSessions > 0 {
+			b.WhyFlagged = append(b.WhyFlagged, "Kernel DMA Protection (IOMMU) was enforced in prior sessions but absent during elevated risk.")
+		}
+	}
 
 	// 4. Corroboration & Attestation summaries.
 	if traj.DistinctMechanisms == 0 {
@@ -291,6 +428,11 @@ func BuildEvidenceBrief(in BriefInput) EvidenceBrief {
 
 	trustIdx := min(in.Session.TrustLevel, 3)
 	attNote := "Device trust: " + briefTrustLabels[trustIdx] + "."
+	if in.Session.AttestFlags&protocol.FlagDMAProtection != 0 {
+		attNote += " Kernel DMA Protection (IOMMU): enforced."
+	} else if in.Session.TrustLevel >= protocol.TrustAttested {
+		attNote += " Kernel DMA Protection (IOMMU): not reported enforced."
+	}
 	if in.Session.AttestFlags&protocol.FlagAttestationExpired != 0 {
 		attNote += " Attestation expired before renewal."
 	}
@@ -310,6 +452,18 @@ func BuildEvidenceBrief(in BriefInput) EvidenceBrief {
 		b.CautionNotes = append(b.CautionNotes, "Degraded or unattested trust level without behavioural or integrity corroboration — does not prove cheating.")
 	} else if traj.TrustDowngrade && traj.ElevatedSessions == 0 {
 		b.CautionNotes = append(b.CautionNotes, "Trust level dropped with no suspicious activity — player may have switched machines or disabled TPM.")
+	}
+	if traj.DMAProtectionDropped && traj.ElevatedSessions == 0 {
+		b.CautionNotes = append(b.CautionNotes, "Kernel DMA Protection (IOMMU) was not active compared to prior sessions, with no suspicious activity — player may have changed hardware or BIOS settings.")
+	}
+	if byovdCount > 0 {
+		b.CautionNotes = append(b.CautionNotes, "Vulnerable kernel driver (BYOVD) match is environment context (legitimate RGB, hardware monitoring, and motherboard utilities also ship vulnerable drivers) — never triggers a standalone auto-ban without independent corroboration.")
+	}
+	if inputCount > 0 {
+		b.CautionNotes = append(b.CautionNotes, "User-mode mouse Raw Input / HID forensics is advisory/trial-only (legitimate multi-mouse setups, trackpads, KVM switches, or accessibility tools can trigger HID indicators) — never justifies a standalone ban or kick.")
+	}
+	if decoyCount > 0 {
+		b.CautionNotes = append(b.CautionNotes, "Server-side phantom decoy hits are server-authoritative behavioural evidence (never accepted from the client), but still require human review and multi-mechanism corroboration before enforcement.")
 	}
 	if hasHealthIssue || (in.Telemetry != nil && (in.Telemetry.CoverageLevel == "degraded" || in.Telemetry.CoverageLevel == "none")) {
 		b.CautionNotes = append(b.CautionNotes, "Scanner coverage was degraded or had health gaps in this session — missing scans are never proof of cheating.")

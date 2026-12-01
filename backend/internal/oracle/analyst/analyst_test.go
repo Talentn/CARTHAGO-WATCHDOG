@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/store"
 )
 
@@ -599,5 +600,63 @@ func TestAnthropicAdapter(t *testing.T) {
 	}
 	if _, err := NewAnthropic("", "", "m"); err == nil {
 		t.Error("no key accepted")
+	}
+}
+
+func TestHardwareAndKernelResistanceSignalsInCase(t *testing.T) {
+	p := NewPseudonymiser(testKey)
+	c := Build(p, Input{
+		TenantID:    "demo",
+		PlayerHash:  "p1",
+		SessionID:   "s1",
+		TrustLevel:  protocol.TrustRankedBoot,
+		AttestFlags: protocol.FlagDMAProtection,
+		Evidence: []store.Evidence{
+			{ID: 1, Source: store.SourceClient, Rule: "vulnerable_driver", Severity: 2, Score: 0.75},
+			{ID: 2, Source: store.SourceClient, Rule: "input_anomaly", Severity: 2, Score: 0.50},
+			{ID: 3, Source: store.SourceGameplay, Rule: "decoy_interaction", Severity: 3, Score: 0.90, MatchID: "m1"},
+		},
+	})
+	if err := c.CheckVocabulary(); err != nil {
+		t.Fatalf("vocabulary failed: %v\n%s", err, c.JSON())
+	}
+	if c.DMAProtection != "enforced" {
+		t.Fatalf("DMAProtection = %q, want enforced", c.DMAProtection)
+	}
+	byRule := map[string]CaseEvidence{}
+	for _, ev := range c.Evidence {
+		byRule[ev.Rule] = ev
+	}
+	if ev, ok := byRule["vulnerable_driver"]; !ok || ev.Family != FamilyEnvironment || ev.Weight != WeightContext {
+		t.Errorf("vulnerable_driver = %+v, want family=environment weight=context", ev)
+	}
+	if ev, ok := byRule["input_anomaly"]; !ok || ev.Family != FamilyInput || ev.Weight != WeightContext {
+		t.Errorf("input_anomaly = %+v, want family=input weight=context", ev)
+	}
+	if ev, ok := byRule["decoy_interaction"]; !ok || ev.Family != FamilyInformation || ev.PointsTo != TypeInformation || ev.Weight != WeightStrong {
+		t.Errorf("decoy_interaction = %+v, want family=information points_to=wallhack_information weight=strong", ev)
+	}
+
+	// Verify hardware-attested session without DMA protection reports not_enforced and
+	// context-only BYOVD + input_anomaly never produce a standalone cheat verdict.
+	c2 := Build(p, Input{
+		TenantID:   "demo",
+		PlayerHash: "p2",
+		SessionID:  "s2",
+		TrustLevel: protocol.TrustAttested,
+		Evidence: []store.Evidence{
+			{ID: 10, Source: store.SourceClient, Rule: "vulnerable_driver", Severity: 2, Score: 0.75},
+			{ID: 11, Source: store.SourceClient, Rule: "input_anomaly", Severity: 2, Score: 0.50},
+		},
+	})
+	if err := c2.CheckVocabulary(); err != nil {
+		t.Fatalf("vocabulary failed: %v", err)
+	}
+	if c2.DMAProtection != "not_enforced" {
+		t.Fatalf("DMAProtection = %q, want not_enforced", c2.DMAProtection)
+	}
+	v := StubVerdict(c2)
+	if v.CheatType != TypeNone && v.CheatType != TypeInconclusive {
+		t.Errorf("context-only BYOVD + input_anomaly got standalone verdict %+v", v)
 	}
 }

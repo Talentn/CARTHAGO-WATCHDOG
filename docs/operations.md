@@ -488,3 +488,16 @@ blocklist enforcement:
   authenticated `POST /v1/decoys/interactions` (`Authorization: Bearer <server-key>`) or
   `GameplayBatch.decoy_interactions`. Client heartbeats carrying
   `FINDING_CODE_DECOY_INTERACTION` are always ignored.
+
+## Carthago Oracle operations & studio insights
+
+- **Dashboard view (`GET /oracle`):** authenticated, tenant-scoped advisory hub showing the
+  Priority Triage Queue, Toggle & Escalation Watchlist (including trust-level and Kernel DMA
+  Protection drops paired with elevated risk), Signal Precision Leaderboard, Calibration &
+  Reviewer Agreement Health, and ban-learned proposals. Opening an unlabelled session keeps
+  both hidden AI opinions and the deterministic Evidence Brief concealed until a human
+  reviewer records a label.
+- **CLI insights (`carthago-oracle insights`):** run `carthago-oracle insights -database-url
+  ... -tenant <slug> [-recent-days 7] [-reference-days 28] [-top 15] [-json]` to inspect
+  studio signal precision, calibration/drift alerts, priority triage queue, and toggle
+  watchlist from cron or incident tooling. See [`oracle.md`](oracle.md).

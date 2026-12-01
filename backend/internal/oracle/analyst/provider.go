@@ -86,7 +86,7 @@ func StubVerdict(c *Case) *Verdict {
 	critical, weak := false, 0
 	for _, e := range c.Evidence {
 		rank := severityRank[e.Severity]
-		if _, ok := familyType[e.Family]; !ok || rank < 2 {
+		if _, ok := familyType[e.Family]; !ok || rank < 2 || e.Weight == WeightContext {
 			weak++
 			continue
 		}

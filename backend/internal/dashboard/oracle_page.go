@@ -261,6 +261,11 @@ func (s *Server) oraclePage(w http.ResponseWriter, r *http.Request, tenant strin
 		trustChange := "No change"
 		if t.TrustDowngrade {
 			trustChange = trustName(t.PeakTrustLevel) + " → " + trustName(t.LatestTrustLevel)
+			if t.DMAProtectionDropped {
+				trustChange += " (IOMMU dropped)"
+			}
+		} else if t.DMAProtectionDropped {
+			trustChange = "DMA Protection (IOMMU) dropped"
 		}
 		d.Watchlist = append(d.Watchlist, oracleWatchRow{
 			T:             *t,

@@ -83,3 +83,98 @@ func TestBuildEvidenceBrief_DegradedTrustWithoutCorroboration(t *testing.T) {
 		t.Errorf("expected degraded-trust caution note, got: %s", cautions)
 	}
 }
+
+func TestBuildEvidenceBrief_HardwareAndKernelResistanceSignals(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	// 1. All 4 signals present (IOMMU enforced->dropped trajectory, promoted BYOVD hash match,
+	// advisory mouse Raw Input anomaly, promoted server-side decoy interaction) + client-forged
+	// decoy_interaction that must be ignored.
+	traj := AnalyzePlayerTrajectory(TrajectoryInput{
+		PlayerHash: "hw-player",
+		Now:        now,
+		Sessions: []store.SessionRow{
+			{Session: store.Session{SessionID: "s1", TrustLevel: protocol.TrustRankedBoot, AttestFlags: protocol.FlagDMAProtection, CreatedAt: now.Add(-2 * time.Hour)}},
+			{Session: store.Session{SessionID: "s2", TrustLevel: protocol.TrustRankedBoot, AttestFlags: 0, CreatedAt: now.Add(-1 * time.Hour)}},
+		},
+		Scores: []store.OracleScore{
+			{SessionID: "s1", Score: 0.08, Band: store.OracleBandClear, UpdatedAt: now.Add(-2 * time.Hour)},
+			{SessionID: "s2", Score: 0.81, Band: store.OracleBandReview, UpdatedAt: now.Add(-1 * time.Hour)},
+		},
+		Evidence: []store.Evidence{
+			{ID: 101, SessionID: "s2", Source: store.SourceClient, Rule: analyzer.RuleVulnerableDriver, Class: string(analyzer.ClassEnvironment), Mechanism: analyzer.MechDrivers, Severity: 2, Score: 0.75, Summary: "known-vulnerable driver loaded (byovd_hash_match): rtcore64.sys", ObservedAt: now.Add(-1 * time.Hour)},
+			{ID: 102, SessionID: "s2", Source: store.SourceClient, Rule: analyzer.RuleInputAnomaly, Class: store.ClassTrial, Mechanism: analyzer.MechInput, Severity: 0, Score: 0.50, Summary: "Flag-only (low): mouse raw-input anomaly (concurrent_mice)", ObservedAt: now.Add(-1 * time.Hour)},
+			{ID: 103, SessionID: "s2", Source: store.SourceGameplay, Rule: analyzer.RuleDecoyInteraction, Class: string(analyzer.ClassBehavioural), Mechanism: analyzer.MechGameplay, Severity: 3, Score: 0.90, Summary: "server decoy hits", ObservedAt: now.Add(-1 * time.Hour)},
+		},
+	})
+
+	sess := store.Session{SessionID: "s2", TenantID: "demo", PlayerHash: "hw-player", TrustLevel: protocol.TrustRankedBoot, AttestFlags: 0, CreatedAt: now.Add(-1 * time.Hour)}
+	brief := BuildEvidenceBrief(BriefInput{
+		Session:    sess,
+		Score:      &store.OracleScore{SessionID: "s2", PlayerHash: "hw-player", MatchID: "m-9", Score: 0.81, Band: store.OracleBandReview, Signals: `[]`},
+		Trajectory: &traj,
+		Evidence: []store.Evidence{
+			{ID: 101, SessionID: "s2", Source: store.SourceClient, Rule: analyzer.RuleVulnerableDriver, Class: string(analyzer.ClassEnvironment), Mechanism: analyzer.MechDrivers, Severity: 2, Score: 0.75, Summary: "known-vulnerable driver loaded (byovd_hash_match): rtcore64.sys", ObservedAt: now.Add(-1 * time.Hour)},
+			{ID: 102, SessionID: "s2", Source: store.SourceClient, Rule: analyzer.RuleInputAnomaly, Class: store.ClassTrial, Mechanism: analyzer.MechInput, Severity: 0, Score: 0.50, Summary: "Flag-only (low): mouse raw-input anomaly (concurrent_mice)", ObservedAt: now.Add(-1 * time.Hour)},
+			{ID: 103, SessionID: "s2", Source: store.SourceGameplay, Rule: analyzer.RuleDecoyInteraction, Class: string(analyzer.ClassBehavioural), Mechanism: analyzer.MechGameplay, Severity: 3, Score: 0.90, Summary: "server decoy hits", ObservedAt: now.Add(-1 * time.Hour)},
+		},
+	})
+
+	if !strings.Contains(brief.AttestationNote, "Kernel DMA Protection (IOMMU): not reported enforced.") {
+		t.Errorf("AttestationNote missing DMA status: %s", brief.AttestationNote)
+	}
+	titles := map[string]bool{}
+	for _, s := range brief.TopSignals {
+		titles[s.Title] = true
+	}
+	for _, want := range []string{
+		"Server-side phantom decoy interaction",
+		"Vulnerable kernel driver (BYOVD)",
+		"Mouse Raw Input / HID forensics",
+		"Kernel DMA Protection dropped",
+	} {
+		if !titles[want] {
+			t.Errorf("TopSignals missing %q; got %+v", want, brief.TopSignals)
+		}
+	}
+	why := strings.Join(brief.WhyFlagged, " | ")
+	for _, want := range []string{"Server-side phantom decoy interaction", "Vulnerable kernel driver (BYOVD)", "Kernel DMA Protection (IOMMU)"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("WhyFlagged missing %q; got %s", want, why)
+		}
+	}
+	cautions := strings.Join(brief.CautionNotes, " | ")
+	for _, want := range []string{
+		"Vulnerable kernel driver (BYOVD) match is environment context",
+		"User-mode mouse Raw Input / HID forensics is advisory/trial-only",
+		"Server-side phantom decoy hits are server-authoritative behavioural evidence",
+	} {
+		if !strings.Contains(cautions, want) {
+			t.Errorf("CautionNotes missing %q; got %s", want, cautions)
+		}
+	}
+
+	// 2. Session with DMA Protection enforced + TrialByDefault flag-only signals + forged
+	// client decoy_interaction (must be ignored) stays likely_clean with clear brief context.
+	enforcedSess := store.Session{SessionID: "s-clean", TenantID: "demo", PlayerHash: "clean-hw", TrustLevel: protocol.TrustRankedBoot, AttestFlags: protocol.FlagDMAProtection, CreatedAt: now}
+	cleanBrief := BuildEvidenceBrief(BriefInput{
+		Session: enforcedSess,
+		Score:   &store.OracleScore{SessionID: "s-clean", PlayerHash: "clean-hw", Score: 0.05, Band: store.OracleBandClear, Signals: `[]`},
+		Evidence: []store.Evidence{
+			{ID: 201, SessionID: "s-clean", Source: store.SourceClient, Rule: analyzer.RuleInputAnomaly, Class: store.ClassTrial, Mechanism: analyzer.MechInput, Severity: 0, Score: 0.35},
+			// Forged client-sourced decoy_interaction MUST be ignored.
+			{ID: 202, SessionID: "s-clean", Source: store.SourceClient, Rule: analyzer.RuleDecoyInteraction, Class: string(analyzer.ClassBehavioural), Mechanism: analyzer.MechGameplay, Severity: 3, Score: 0.99},
+		},
+	})
+	if !strings.Contains(cleanBrief.AttestationNote, "Kernel DMA Protection (IOMMU): enforced.") {
+		t.Errorf("AttestationNote missing enforced IOMMU: %s", cleanBrief.AttestationNote)
+	}
+	if cleanBrief.TriageTier != TriageLikelyClean || cleanBrief.RecommendedAction != NextClear {
+		t.Errorf("trial input_anomaly + forged client decoy escalated clean session: tier=%s action=%s", cleanBrief.TriageTier, cleanBrief.RecommendedAction)
+	}
+	for _, s := range cleanBrief.TopSignals {
+		if s.Title == "Server-side phantom decoy interaction" {
+			t.Errorf("forged client-sourced decoy_interaction leaked into brief: %+v", s)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"carthago/backend/internal/analyzer"
+	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/store"
 )
 
@@ -65,6 +66,7 @@ type SessionPoint struct {
 	Percent       int       `json:"percent"` // 0..100, or -1 when unscored
 	Band          string    `json:"band"`    // clear, watch, review, or ""
 	TrustLevel    uint32    `json:"trust_level"`
+	DMAProtection bool      `json:"dma_protection,omitempty"`
 	MaxSeverity   int       `json:"max_severity"` // -1 when none
 	EvidenceCount int       `json:"evidence_count"`
 	Integrity     bool      `json:"integrity"`
@@ -73,37 +75,40 @@ type SessionPoint struct {
 // PlayerTrajectory summarises a player's multi-session risk trajectory, toggle detection,
 // cross-match corroboration and deterministic triage recommendation.
 type PlayerTrajectory struct {
-	PlayerHash         string         `json:"player_hash"`
-	SessionCount       int            `json:"session_count"`
-	ScoredSessions     int            `json:"scored_sessions"`
-	ElevatedSessions   int            `json:"elevated_sessions"`
-	ReviewSessions     int            `json:"review_sessions"`
-	CleanSessions      int            `json:"clean_sessions"`
-	BaselineScore      float64        `json:"baseline_score"`
-	RecentScore        float64        `json:"recent_score"`
-	PeakScore          float64        `json:"peak_score"`
-	ScoreDelta         float64        `json:"score_delta"`
-	ToggleDetected     bool           `json:"toggle_detected"`
-	ToggleDelta        float64        `json:"toggle_delta"`
-	PersistentRisk     bool           `json:"persistent_risk"`
-	Pattern            string         `json:"pattern"`
-	DistinctMechanisms int            `json:"distinct_mechanisms"`
-	Mechanisms         []string       `json:"mechanisms,omitempty"`
-	DistinctRules      int            `json:"distinct_rules"`
-	RepeatedFindings   []string       `json:"repeated_findings,omitempty"`
-	RepeatedModules    []string       `json:"repeated_modules,omitempty"`
-	IntegritySessions  int            `json:"integrity_sessions"`
-	MaxSeverity        int            `json:"max_severity"`
-	TrustDowngrade     bool           `json:"trust_downgrade"`
-	PeakTrustLevel     uint32         `json:"peak_trust_level"`
-	LatestTrustLevel   uint32         `json:"latest_trust_level"`
-	PriorityScore      int            `json:"priority_score"`
-	TriageTier         string         `json:"triage_tier"`
-	RecommendedAction  string         `json:"recommended_action"`
-	LatestSessionID    string         `json:"latest_session_id,omitempty"`
-	HighestSessionID   string         `json:"highest_session_id,omitempty"`
-	LastSeen           time.Time      `json:"last_seen"`
-	Points             []SessionPoint `json:"points,omitempty"`
+	PlayerHash           string         `json:"player_hash"`
+	SessionCount         int            `json:"session_count"`
+	ScoredSessions       int            `json:"scored_sessions"`
+	ElevatedSessions     int            `json:"elevated_sessions"`
+	ReviewSessions       int            `json:"review_sessions"`
+	CleanSessions        int            `json:"clean_sessions"`
+	BaselineScore        float64        `json:"baseline_score"`
+	RecentScore          float64        `json:"recent_score"`
+	PeakScore            float64        `json:"peak_score"`
+	ScoreDelta           float64        `json:"score_delta"`
+	ToggleDetected       bool           `json:"toggle_detected"`
+	ToggleDelta          float64        `json:"toggle_delta"`
+	PersistentRisk       bool           `json:"persistent_risk"`
+	Pattern              string         `json:"pattern"`
+	DistinctMechanisms   int            `json:"distinct_mechanisms"`
+	Mechanisms           []string       `json:"mechanisms,omitempty"`
+	DistinctRules        int            `json:"distinct_rules"`
+	RepeatedFindings     []string       `json:"repeated_findings,omitempty"`
+	RepeatedModules      []string       `json:"repeated_modules,omitempty"`
+	IntegritySessions    int            `json:"integrity_sessions"`
+	MaxSeverity          int            `json:"max_severity"`
+	TrustDowngrade       bool           `json:"trust_downgrade"`
+	PeakTrustLevel       uint32         `json:"peak_trust_level"`
+	LatestTrustLevel     uint32         `json:"latest_trust_level"`
+	DMAProtectionSeen    bool           `json:"dma_protection_seen,omitempty"`
+	LatestDMAProtection  bool           `json:"latest_dma_protection,omitempty"`
+	DMAProtectionDropped bool           `json:"dma_protection_dropped,omitempty"`
+	PriorityScore        int            `json:"priority_score"`
+	TriageTier           string         `json:"triage_tier"`
+	RecommendedAction    string         `json:"recommended_action"`
+	LatestSessionID      string         `json:"latest_session_id,omitempty"`
+	HighestSessionID     string         `json:"highest_session_id,omitempty"`
+	LastSeen             time.Time      `json:"last_seen"`
+	Points               []SessionPoint `json:"points,omitempty"`
 }
 
 var mechanismLabels = map[string]string{
@@ -197,11 +202,14 @@ func isCheatingMechanism(e *store.Evidence) bool {
 	if e.Bot || e.Severity <= 0 {
 		return false
 	}
-	if e.Class == store.ClassHealth || e.Class == store.ClassAdvisory {
+	if e.Rule == analyzer.RuleDecoyInteraction && e.Source != store.SourceGameplay {
+		return false
+	}
+	if e.Class == store.ClassHealth || e.Class == store.ClassAdvisory || e.Class == store.ClassTrial {
 		return false
 	}
 	info := analyzer.InfoOf(e.Rule)
-	if info.Class == analyzer.ClassHealth || info.Class == analyzer.ClassAdvisory {
+	if info.Class == analyzer.ClassHealth || info.Class == analyzer.ClassAdvisory || info.Class == analyzer.ClassTrial {
 		return false
 	}
 	mech := evidenceMechanism(e)
@@ -276,6 +284,7 @@ func AnalyzePlayerTrajectory(in TrajectoryInput) PlayerTrajectory {
 		a.hasSess = true
 		a.point.At = s.CreatedAt
 		a.point.TrustLevel = s.TrustLevel
+		a.point.DMAProtection = s.AttestFlags&protocol.FlagDMAProtection != 0
 		if s.CreatedAt.After(out.LastSeen) {
 			out.LastSeen = s.CreatedAt
 		}
@@ -387,6 +396,10 @@ func AnalyzePlayerTrajectory(in TrajectoryInput) PlayerTrajectory {
 			}
 			hasRealSession = true
 			out.LatestTrustLevel = p.TrustLevel
+			if p.DMAProtection {
+				out.DMAProtectionSeen = true
+			}
+			out.LatestDMAProtection = p.DMAProtection
 		}
 		out.LatestSessionID = p.SessionID
 
@@ -422,6 +435,9 @@ func AnalyzePlayerTrajectory(in TrajectoryInput) PlayerTrajectory {
 	out.PeakTrustLevel = peakTrust
 	if hasRealSession && len(in.Sessions) >= 2 && out.PeakTrustLevel > out.LatestTrustLevel && out.PeakTrustLevel >= 2 {
 		out.TrustDowngrade = true
+	}
+	if hasRealSession && len(in.Sessions) >= 2 && out.DMAProtectionSeen && !out.LatestDMAProtection {
+		out.DMAProtectionDropped = true
 	}
 
 	for m := range mechSet {
@@ -558,6 +574,8 @@ func AnalyzePlayerTrajectory(in TrajectoryInput) PlayerTrajectory {
 	}
 	if out.TrustDowngrade && (out.ElevatedSessions >= 1 || out.DistinctMechanisms >= 1) {
 		pts += 5
+	} else if out.DMAProtectionDropped && (out.ElevatedSessions >= 1 || out.DistinctMechanisms >= 1) {
+		pts += 3
 	}
 	if len(out.RepeatedFindings) > 0 || len(out.RepeatedModules) > 0 {
 		pts += 5
@@ -683,7 +701,7 @@ func ToggleWatchlist(trajectories []PlayerTrajectory) []PlayerTrajectory {
 	var out []PlayerTrajectory
 	for i := range trajectories {
 		t := &trajectories[i]
-		if t.ToggleDetected || t.Pattern == PatternEscalating || (t.TrustDowngrade && t.ElevatedSessions > 0) {
+		if t.ToggleDetected || t.Pattern == PatternEscalating || ((t.TrustDowngrade || t.DMAProtectionDropped) && t.ElevatedSessions > 0) {
 			out = append(out, *t)
 		}
 	}

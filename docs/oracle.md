@@ -759,3 +759,30 @@ therefore run different Oracles.
   `llama-server.exe` has not been run by these tests (it crashes under Wine), and the
   PowerShell fetch script was run under PowerShell 7 on Linux, not under Windows PowerShell 5.1.
 - Model files are bit-identical for the same seed on the same CPU architecture only.
+
+## Hardware & Kernel Resistance Signal Wiring
+
+Carthago Oracle incorporates the four pure user-mode + server-authoritative hardware/kernel
+resistance signals (`docs/hardware-and-kernel-resistance.md`) into cross-match trajectories,
+structured Evidence Briefs, and vocabulary-gated analyst case files without relaxing any
+safety or blind-review invariant:
+
+- **Kernel DMA Protection (IOMMU / VT-d / AMD-Vi):** `AttestationNote` on session briefs
+  reports whether `FlagDMAProtection` is enforced; cross-match trajectories detect
+  `DMAProtectionDropped` (enforced in an earlier session, absent in the latest). Dropping or
+  lacking IOMMU alone never escalates a clean player; paired with elevated risk it surfaces
+  in the Toggle & Escalation Watchlist and brief context.
+- **BYOVD vulnerable drivers (`vulnerable_driver`):** mapped to `FamilyEnvironment`
+  (`WeightContext`) in analyst cases and surfaced in Evidence Briefs with exact SHA-256
+  blocklist (`byovd_hash_match`) vs documented family name (`byovd_name_match`) context and
+  an explicit caution note that legitimate hardware utilities bundle vulnerable drivers.
+- **User-mode Raw Input mouse/HID forensics (`input_anomaly`):** mapped to `FamilyInput`
+  with `WeightContext` (never produces a standalone analyst cheat verdict), excluded from
+  trajectory `DistinctMechanisms` and the Signal Precision Leaderboard because it is
+  strictly `ClassTrial`/`TierAdvisory`, and surfaced in Evidence Briefs with a caution note
+  covering multi-mouse setups, trackpads, KVM switches, and accessibility tools.
+- **Server-side phantom decoy interactions (`decoy_interaction`):** mapped to
+  `FamilyInformation` (`wallhack_information`), strictly filtered to `SourceGameplay`
+  (client-sourced rows ignored across trajectory, brief, analyst, and learning), surfaced in
+  Evidence Briefs with server-authoritative corroboration wording and a human-review caution
+  note.

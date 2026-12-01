@@ -208,3 +208,69 @@ func TestAnalyzeTenantTrajectories_RankingAndTenantIsolation(t *testing.T) {
 		t.Errorf("toggle watchlist = %+v, want [toggler]", watch)
 	}
 }
+
+func TestAnalyzePlayerTrajectory_HardwareKernelSignalsAndFairness(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	// 1. DMA Protection drop alone on clean sessions must never escalate a clean player.
+	cleanDrop := AnalyzePlayerTrajectory(TrajectoryInput{
+		PlayerHash: "clean-iommu-drop",
+		Now:        now,
+		Sessions: []store.SessionRow{
+			{Session: store.Session{SessionID: "s1", TrustLevel: protocol.TrustRankedBoot, AttestFlags: protocol.FlagDMAProtection, CreatedAt: now.Add(-2 * time.Hour)}},
+			{Session: store.Session{SessionID: "s2", TrustLevel: protocol.TrustRankedBoot, AttestFlags: 0, CreatedAt: now.Add(-1 * time.Hour)}},
+		},
+		Scores: []store.OracleScore{
+			{SessionID: "s1", Score: 0.05, Band: store.OracleBandClear, UpdatedAt: now.Add(-2 * time.Hour)},
+			{SessionID: "s2", Score: 0.07, Band: store.OracleBandClear, UpdatedAt: now.Add(-1 * time.Hour)},
+		},
+	})
+	if !cleanDrop.DMAProtectionSeen || cleanDrop.LatestDMAProtection || !cleanDrop.DMAProtectionDropped {
+		t.Fatalf("expected DMAProtectionDropped=true, got %+v", cleanDrop)
+	}
+	if cleanDrop.TriageTier != TriageLikelyClean || cleanDrop.RecommendedAction != NextClear {
+		t.Errorf("clean player with IOMMU drop was escalated: tier=%s action=%s priority=%d", cleanDrop.TriageTier, cleanDrop.RecommendedAction, cleanDrop.PriorityScore)
+	}
+
+	// 2. Trial/advisory input_anomaly alone must never count as a cheating mechanism or escalate.
+	inputOnly := AnalyzePlayerTrajectory(TrajectoryInput{
+		PlayerHash: "input-trial-only",
+		Now:        now,
+		Sessions:   []store.SessionRow{{Session: store.Session{SessionID: "s1", TrustLevel: protocol.TrustRankedBoot, CreatedAt: now}}},
+		Scores:     []store.OracleScore{{SessionID: "s1", Score: 0.12, Band: store.OracleBandClear, UpdatedAt: now}},
+		Evidence: []store.Evidence{
+			{ID: 1, SessionID: "s1", Source: store.SourceClient, Rule: analyzer.RuleInputAnomaly, Class: store.ClassTrial, Mechanism: analyzer.MechInput, Severity: 1, Score: 0.50, ObservedAt: now},
+		},
+	})
+	if inputOnly.DistinctMechanisms != 0 || inputOnly.TriageTier != TriageLikelyClean {
+		t.Errorf("trial input_anomaly leaked into mechanisms/triage: %+v", inputOnly)
+	}
+
+	// 3. Corroborated promoted vulnerable_driver + server-only decoy_interaction + IOMMU drop
+	// across sessions surfaces both independent mechanisms and appears on ToggleWatchlist.
+	corroborated := AnalyzePlayerTrajectory(TrajectoryInput{
+		PlayerHash: "hw-kernel-suspect",
+		Now:        now,
+		Sessions: []store.SessionRow{
+			{Session: store.Session{SessionID: "s1", TrustLevel: protocol.TrustRankedBoot, AttestFlags: protocol.FlagDMAProtection, CreatedAt: now.Add(-2 * time.Hour)}},
+			{Session: store.Session{SessionID: "s2", TrustLevel: protocol.TrustRankedBoot, AttestFlags: 0, CreatedAt: now.Add(-1 * time.Hour)}},
+		},
+		Scores: []store.OracleScore{
+			{SessionID: "s1", Score: 0.10, Band: store.OracleBandClear, UpdatedAt: now.Add(-2 * time.Hour)},
+			{SessionID: "s2", Score: 0.78, Band: store.OracleBandReview, UpdatedAt: now.Add(-1 * time.Hour)},
+		},
+		Evidence: []store.Evidence{
+			{ID: 10, SessionID: "s2", Source: store.SourceClient, Rule: analyzer.RuleVulnerableDriver, Class: string(analyzer.ClassEnvironment), Mechanism: analyzer.MechDrivers, Severity: 2, Score: 0.75, ObservedAt: now.Add(-1 * time.Hour)},
+			{ID: 11, SessionID: "s2", Source: store.SourceGameplay, Rule: analyzer.RuleDecoyInteraction, Class: string(analyzer.ClassBehavioural), Mechanism: analyzer.MechGameplay, Severity: 3, Score: 0.90, ObservedAt: now.Add(-1 * time.Hour)},
+		},
+	})
+	if !corroborated.DMAProtectionDropped {
+		t.Errorf("expected DMAProtectionDropped=true")
+	}
+	if corroborated.DistinctMechanisms != 2 {
+		t.Errorf("distinct mechanisms = %d (%v), want 2 (drivers + gameplay)", corroborated.DistinctMechanisms, corroborated.Mechanisms)
+	}
+	if len(ToggleWatchlist([]PlayerTrajectory{corroborated})) != 1 {
+		t.Errorf("expected corroborated IOMMU-drop suspect on ToggleWatchlist")
+	}
+}

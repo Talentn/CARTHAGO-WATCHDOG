@@ -49,6 +49,7 @@
             <span class="mono">{{.DeltaText}}</span>
             {{if .T.ToggleDetected}}<span class="tag bad">toggle</span>{{else if .T.PersistentRisk}}<span class="tag">persistent</span>{{else if eq .T.Pattern "single_session_spike"}}<span class="tag">single spike</span>{{end}}
             {{if .T.TrustDowngrade}}<span class="tag">trust drop</span>{{end}}
+            {{if .T.DMAProtectionDropped}}<span class="tag">IOMMU drop</span>{{end}}
           </div>
         </td>
         <td class="num" title="{{.Mechanisms}}">{{.T.DistinctMechanisms}}{{if .Mechanisms}}<br><small class="muted">{{.Mechanisms}}</small>{{end}}</td>

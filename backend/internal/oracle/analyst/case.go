@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strconv"
 
+	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/store"
 )
 
@@ -42,9 +43,11 @@ type Case struct {
 	Subject string `json:"subject"`
 	Session string `json:"session"`
 	// Trust is how strongly the player's device is attested.
-	Trust    string         `json:"device_trust"`
-	Model    *CaseModel     `json:"behaviour_model,omitempty"`
-	Evidence []CaseEvidence `json:"evidence"`
+	Trust string `json:"device_trust"`
+	// DMAProtection records attested Kernel DMA Protection (IOMMU) status when available.
+	DMAProtection string         `json:"dma_protection,omitempty"`
+	Model         *CaseModel     `json:"behaviour_model,omitempty"`
+	Evidence      []CaseEvidence `json:"evidence"`
 	// Omitted counts evidence groups left out because the case was full.
 	Omitted int `json:"evidence_omitted,omitempty"`
 	// Notes counts informational findings (allowlisted overlays and the like), which carry
@@ -112,12 +115,13 @@ const (
 // is shown as "other": a name the gateway does not know is not passed on.
 var ruleFamily = map[string]string{
 	"angle_snap": FamilyAim, "headshot_rate": FamilyAim, "time_to_damage": FamilyAim, "time_to_damage_baseline": FamilyAim,
-	"information_leak": FamilyInformation, "decoy_reaction": FamilyInformation,
-	"macro_interval": FamilyInput, "injected_input": FamilyInput,
+	"information_leak": FamilyInformation, "decoy_reaction": FamilyInformation, "decoy_interaction": FamilyInformation,
+	"macro_interval": FamilyInput, "injected_input": FamilyInput, "input_anomaly": FamilyInput,
 	"command_rate": FamilySpeedTime, "time_source_divergence": FamilySpeedTime, "clock_drift": FamilySpeedTime,
 	"unbacked_exec": FamilyTampering, "image_not_in_loader": FamilyTampering, "module_not_image": FamilyTampering,
 	"thread_start_unbacked": FamilyTampering, "api_hook": FamilyTampering, "code_patch": FamilyTampering, "debugger": FamilyTampering,
 	"external_handle": FamilyEnvironment, "overlay_window": FamilyEnvironment, "vulnerable_driver": FamilyEnvironment,
+	"driver_vulnerable": FamilyEnvironment, "driver_unsigned": FamilyEnvironment, "driver_test_signing": FamilyEnvironment,
 	"module_signature": FamilyEnvironment, "external_exec_regions": FamilyEnvironment,
 	"scanner_stalled": FamilyScanner, "scan_quarantined": FamilyScanner, "scan_coverage": FamilyScanner, "evidence_flood": FamilyScanner,
 
@@ -153,10 +157,11 @@ type Signal struct {
 
 // Input is what the engine knows about a session when it builds a case.
 type Input struct {
-	TenantID   string
-	PlayerHash string
-	SessionID  string
-	TrustLevel uint32
+	TenantID    string
+	PlayerHash  string
+	SessionID   string
+	TrustLevel  uint32
+	AttestFlags uint64
 	// Scored is false when the behaviour model has not scored the session.
 	Scored  bool
 	Score   float64
@@ -216,6 +221,11 @@ func Build(p *Pseudonymiser, in Input) *Case {
 		Trust:   trustWord[min(in.TrustLevel, 3)],
 		Refs:    map[string][]int64{},
 	}
+	if in.AttestFlags&protocol.FlagDMAProtection != 0 {
+		c.DMAProtection = "enforced"
+	} else if in.TrustLevel >= protocol.TrustAttested {
+		c.DMAProtection = "not_enforced"
+	}
 	if in.Scored {
 		m := &CaseModel{Score: int(math.Round(100 * math.Max(0, math.Min(1, in.Score)))), Band: "clear"}
 		if in.Band == store.OracleBandWatch || in.Band == store.OracleBandReview {
@@ -257,6 +267,9 @@ func Build(p *Pseudonymiser, in Input) *Case {
 		}
 		if e.Severity <= 0 {
 			c.Notes++
+			continue
+		}
+		if e.Rule == "decoy_interaction" && e.Source != store.SourceGameplay {
 			continue
 		}
 		rule := e.Rule
@@ -303,7 +316,7 @@ func Build(p *Pseudonymiser, in Input) *Case {
 		ev := CaseEvidence{ID: id, Rule: g.rule, Family: fam, Severity: severityWord[g.sev],
 			Confidence: int(math.Round(100 * math.Max(0, math.Min(1, g.score)))), Tamper: g.tamper, Source: g.source, Count: g.count}
 		ev.Weight = WeightContext
-		if t, ok := familyType[fam]; ok {
+		if t, ok := familyType[fam]; ok && g.rule != "input_anomaly" {
 			ev.PointsTo, ev.Weight = t, WeightWeak
 			if g.sev >= 2 {
 				ev.Weight = WeightStrong

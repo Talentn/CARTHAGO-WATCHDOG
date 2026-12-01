@@ -1421,3 +1421,22 @@ Commits on top of `f730e66`:
     `sdk/unity/tests/BindingsTest.cs`, `docs/SECURITY-AUDIT.md`), aligned `docs/enforcement.md`
     with `-ban-max-per-hour` clamping (`0` -> default `20`, bounded `1..1000`), and added
     ticketed session helpers to `CarthagoBehaviour` (Unity) and `UCarthagoClientSubsystem` (Unreal).
+- Carthago Oracle cross-match intelligence, structured evidence briefs & hardware/kernel wiring:
+  - **`GET /oracle` dashboard intelligence view** (`backend/internal/dashboard/oracle_page.go`,
+    `templates/oracle_page.html`) is authenticated, tenant-scoped, read-only for viewers,
+    CSRF-protected for ban-learned proposal approve/dismiss actions (reviewer role required),
+    strictly CSP-clean, and covered by `TestOracleSecretsAreNotServed` and
+    `tools/carthago-oracle-check.sh`.
+  - **Blind human review invariant:** deterministic session evidence briefs on
+    `/sessions/{id}` remain hidden alongside hidden AI opinions until a human reviewer
+    records a label (`TestSessionEvidenceBriefRespectsBlindReview`).
+  - **Read-only cross-match trajectory & fairness cap:** `AnalyzePlayerTrajectory` and
+    `AnalyzeTenantTrajectories` use a separate read-only `TrajectoryStore` (preserving
+    `oracle.Store`'s `independence_test.go` contract); single-session uncorroborated spikes
+    are capped at `watch` (priority <= 49) so one-off variance cannot rank as high/critical.
+  - **Hardware/kernel resistance wiring in Oracle:** `FlagDMAProtection` (IOMMU status &
+    cross-match IOMMU drops), `vulnerable_driver` (BYOVD hash vs family matches),
+    `input_anomaly` (advisory mouse/HID forensics), and server-only `decoy_interaction`
+    (client-sourced rows ignored) surface cleanly in `EvidenceBrief`, `PlayerTrajectory`,
+    and vocabulary-gated `analyst.Case` with explicit caution notes and zero standalone
+    enforcement.

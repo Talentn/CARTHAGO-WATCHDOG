@@ -251,3 +251,17 @@ host-side footprint, studios should pair Carthago with server-side visibility cu
    - Never play audio, footsteps, muzzle flashes, minimap pings, or kill-feed entries for a
      phantom decoy, and rotate decoy IDs and coordinates across rounds so cheat signatures
      cannot statically filter a single slot or coordinate.
+
+## Carthago Oracle Integration
+
+All four signals are wired into Carthago Oracle's cross-match trajectories, structured
+session Evidence Briefs, and vocabulary-gated analyst cases (`docs/oracle.md`):
+
+- **Kernel DMA Protection (IOMMU)** appears in session `AttestationNote` and cross-match
+  `DMAProtectionDropped` tracking (`IOMMU drop` badge on `/oracle` and `/players/{hash}`),
+  never escalating clean players on its own.
+- **`vulnerable_driver`** (BYOVD), **`input_anomaly`** (advisory Raw Input mouse/HID
+  forensics), and server-only **`decoy_interaction`** surface in `EvidenceBrief` with plain-
+  language explanations and fairness caution notes (both in `TrialByDefault` and when
+  promoted), while preserving blind human review on `/sessions/{id}` and never triggering
+  standalone auto-bans or auto-kicks.
