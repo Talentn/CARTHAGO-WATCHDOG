@@ -1303,9 +1303,11 @@ Commits on top of `f730e66`:
   audit.
 - `f80d51d`: serialized per-session persistence writes (`liveSession.persist`) so delayed
   `Heartbeat` writes cannot overwrite a later `Kick` back to `SessionActive`.
-- `a7b8cde` (**BE-09**): dedicated priority queue for heartbeats carrying findings (or
-  failed re-attestation / challenge mismatches), drained ahead of ordinary heartbeats and
-  waiting up to 2 s before dropping (`carthago_pipeline_findings_dropped_total`).
+- `a7b8cde`, `4d0b327` (**BE-09**): dedicated priority queue for heartbeats carrying
+  findings (or failed re-attestation / challenge mismatches), preserving FIFO order while
+  the main queue has room and spilling to a priority lane drained ahead of ordinary
+  heartbeats with up to 2 s backpressure wait before dropping
+  (`carthago_pipeline_findings_dropped_total`).
 - `697c77d` (**OPS-03** retention): default-on hourly hygiene pruning empty ended sessions
   (no telemetry/evidence), orphaned device keys, and expired `spent_tickets`
   (`-prune-empty-after`, default 24 h); `-retention-days` also prunes unlinked
