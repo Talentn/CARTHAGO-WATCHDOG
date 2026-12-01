@@ -31,9 +31,9 @@ players are judged by this system.
 | 1 | The Windows client has never run on Windows hardware in this work. Scans, the self-check, scan challenges answered in a game process, the TPM path and attestation renewal were compiled and linted for Windows. The client branch reports that its session tests and the sample check passed under Wine; that was not repeated at the merged head, and Wine has no TPM and is not Windows. | CLT-07, CLT-16, ATT-01, section 4.7 | The list in section 4.7, run by a person on real PCs |
 | 2 | No rule has a false-positive rate measured on honest players. Every figure is from synthetic matches. | DET-06 | A pilot in flag-only mode (`-ban-policy off`, the default, and `-trial-rules`) with data from a real game, read by a person |
 | 3 | The CI workflows have never run on GitHub. The Windows job (MSVC build and tests) has run nowhere. | CI-01 | Push, and fix what the hosted runners find |
-| 4 | No key can be rotated without an outage or a new game build, and no procedure here was rehearsed. | BE-07, OPS-04 | Rotation for the token and identity keys with an overlap period; a rehearsal of section 2.3 and 2.8 |
-| 5 | One player cannot be erased or exported on request. | OPS-03 | An erase and an export command per player, and a legal review of section 2.12 |
-| 6 | A studio's server key is given on the command line and shows in the process list. | OPS-05 | A file or environment form for `-tenant` |
+| 4 | Token and identity keys now rotate with overlap (`carthago-gateway keys rotate-token` and `rotate-identity`) and were rehearsed end to end. Identity-key rotation still requires shipping a game build carrying both pins before promoting; `review.key`, `dashboard-secret.key`, and TLS-pin rotation are not yet rehearsed. | BE-07, OPS-04 | Rehearse TLS-pin rotation and second-machine restore; accept or add overlap rotation for `review.key` / `dashboard-secret.key` |
+| 5 | Closed in code (`carthago-gateway player export` and atomic `carthago-gateway player erase`, preserving bans, ban appeals, and the sealed audit chain). | OPS-03 | Legal review of section 2.12 (confirming retention of ban records and immutable audit entries against erasure requests) |
+| 6 | Closed (`-tenant-keys FILE` with 0600 check, `CARTHAGO_TENANT_KEYS`, multi-key overlap per studio; `-tenant` warns off loopback). | OPS-05 | Use `-tenant-keys` or `CARTHAGO_TENANT_KEYS` in production |
 | 7 | The released binaries are not signed and there is no release pipeline. Microsoft's signing service does not accept an individual in Tunisia. | CI-05, section 2.13 | A code-signing certificate from an authority that does, and a release job |
 | 8 | One gateway process on one SQLite file serves every studio. There is no second node and no failover; a restart makes every client sign in again, and a game that has not switched reconnect on loses the session. | BE-14, section 2.5 | Accept it for a pilot with a stated size, or build replication |
 
@@ -54,6 +54,9 @@ Exists:
   review links), `dashboard-secret.key` (seals two-factor secrets and audit entries),
   `oracle-pseudonym.key` when the Oracle is on.
 - `public-keys.json` holds public keys and TLS pins only.
+- Studio server keys can be loaded from `-tenant-keys FILE` (0600 enforced on Unix) or
+  `CARTHAGO_TENANT_KEYS`, with multiple comma-separated keys per studio for zero-downtime
+  rotation (OPS-05). `-tenant` remains for local development and warns off loopback.
 - The operations listener's token can come from `CARTHAGO_OPS_TOKEN`, and the key of the
   Oracle's external analyst is read from the environment only.
 - Dashboard passwords are argon2id hashes, recovery codes and session cookies are stored
@@ -69,8 +72,8 @@ To do:
 Missing:
 
 - No KMS, HSM or secret-manager integration: the keys are plain files.
-- `-tenant id=key` and `-dashboard-key` exist only as command-line flags (OPS-05). Until
-  that changes, restrict who can list processes on the host.
+- `-dashboard-key` still exists only as a command-line flag when demo mode is used;
+  studio server keys now support `-tenant-keys FILE` and `CARTHAGO_TENANT_KEYS` (OPS-05).
 - The software device key on a player's PC is a plain file (CLT-10).
 
 ### 2.2 TLS certificates
@@ -101,22 +104,25 @@ Missing:
 
 ### 2.3 Key rotation
 
-There is no rotation command for any key (BE-07). What replacing each one costs today:
+`carthago-gateway keys` provides 3-phase overlap rotation (`stage` → `promote` → `retire`,
+plus emergency `-phase force -yes`) for `token.key` and `identity.key` (see `operations.md`,
+"Key rotation"). Studio server keys rotate via comma-separated overlap entries in
+`-tenant-keys` / `CARTHAGO_TENANT_KEYS`.
 
 | Key | How to replace | Cost |
 | --- | --- | --- |
 | TLS key | Announce with `-tls-backup-pin`, ship a build with both pins, then switch the files and restart | None for players on a build that has the new pin; the others cannot connect |
-| `token.key` | Stop the gateway, replace the file, start. `public-keys.json` then lists the new key only | Every game server needs the new `public-keys.json` at once; one that still has the old file refuses every new token as `unknown_key`. The game-server SDK reads a list of token keys, but the gateway signs with one and publishes one, so there is no overlap. Players sign in again, as after any restart |
-| `identity.key` | Replace the file and restart | The game pins one identity key. Every client built with the old one fails the handshake until the game is updated. There is no second pin |
-| `review.key` | Replace the file and restart | Review links already handed out stop working |
-| `dashboard-secret.key` | Replace the file and restart | Every user sets up two-factor again; the audit check can no longer vouch for entries sealed with the old key |
+| `token.key` | `carthago-gateway keys rotate-token -phase stage`, distribute `public-keys.json`, `-phase promote`, wait `-token-ttl`, `-phase retire` | Zero downtime and no game client update; game servers accept both active and previous keys during overlap. Rehearsed end to end (`TestTokenKeyRotationEndToEnd`). Emergency `-phase force -yes` revokes immediately |
+| `identity.key` | `carthago-gateway keys rotate-identity -phase stage` (publishes `server_identity_backup`), ship a game build pinning both keys (`<current>,<backup>` in `server_identity_key_hex`), `-phase promote`, `-phase retire` | Still requires a game client update before `promote` so clients carry the backup pin; clients on a dual-pin build reconnect with zero downtime, while clients built with only the old single pin fail until updated. Rehearsed end to end (`TestIdentityKeyRotationEndToEnd`, Rust `backup_server_identity_key_allows_rotation`) |
+| Studio server key | List `<new>,<old>` in `-tenant-keys` / `CARTHAGO_TENANT_KEYS`, restart, roll game servers onto `<new>`, remove `<old>`, restart | Zero downtime; both keys verify game-server calls and player tickets during overlap (OPS-05) |
+| `review.key` | Replace the file and restart | Review links already handed out stop working (no overlap rotation yet) |
+| `dashboard-secret.key` | Replace the file and restart | Every user sets up two-factor again; the audit check can no longer vouch for entries sealed with the old key (no overlap rotation yet) |
 | `oracle-pseudonym.key` | Replace the file and restart | Pseudonyms in new case files no longer match old ones |
-| Studio server key | Change `-tenant id=key` and restart | The studio's game servers must switch at the same moment: one key per studio, no overlap |
 | Dashboard passwords, second factors | In the dashboard, or `dashboard-user reset-password` / `reset-two-factor` | None |
 
-None of these was rehearsed. The first two are the ones a compromise makes urgent, and
-the identity key is the one that cannot be rotated without a game update: plan for a
-second identity pin before launch.
+`token.key` and `identity.key` rotations (including `-phase force`) were rehearsed in
+automated end-to-end tests. TLS-pin rotation and second-machine backup/restore drills
+have not yet been rehearsed.
 
 ### 2.4 Database backups
 
@@ -332,11 +338,20 @@ players in the EU are processed.
   without a person, which is an automated decision with a significant effect: the appeal
   path exists (`enforcement.md`), a ban without an end is always a person's, and the
   studio has to tell players how to contest one.
-- **Access and portability.** No command exports what is held about one player. Today
-  that is SQL on the database by someone who knows the schema.
-- **Erasure.** No command erases one player (OPS-03). Retention removes old sessions
-  wholesale; bans and labels are kept for good. The hash-chained audit log names players
-  in ban entries and cannot be edited by design, which has to be weighed against erasure.
+- **Access and portability.** `carthago-gateway player export -data DIR -tenant ID -player HASH [-out FILE]`
+  exports everything stored for one player in one studio as JSON in a single read-only
+  transaction (OPS-03).
+- **Erasure.** `carthago-gateway player erase -data DIR -tenant ID -player HASH [-dry-run] -yes`
+  erases one player's sessions, attestations, telemetry, drivers, evidence, gameplay
+  summaries, replay links, Oracle scores/verdicts, session labels, behaviour findings,
+  player reports, community review records, ban proposals, economy entries/flags (and
+  scrubs cross-player `counterparty`/`dirty_from` references), and orphaned device keys
+  in one atomic transaction (OPS-03). Preserved on purpose: `bans` and `ban_appeals` (so
+  erasure cannot undo a ban), `session_label_audit` (holds no `player_hash`), and the
+  hash-chained, HMAC-sealed `dashboard_audit` log (which cannot be rewritten without
+  breaking tamper-evidence). The studio's legal review must confirm that retaining ban
+  records and immutable audit entries satisfies its legal basis (fraud/abuse prevention
+  and legal claims).
 - **Minimisation.** Player ids are hashes; scan findings carry no content. The EK hash
   and the device key are identifiers of a PC and so of a household, not only of an
   account (ENF-12).
@@ -610,9 +625,8 @@ Those that are open work, most pressing first:
 
 - No false-positive rate on real players for any rule (DET-06); thresholds for scanner
   health chosen, not measured (CLT-16).
-- No key rotation (BE-07); server keys on the command line (OPS-05); the software device
-  key is a plain file (CLT-10); review links cannot be revoked (BE-11).
-- No erase or export per player (OPS-03); player identifiers in logs (OPS-02).
+- No overlap rotation for `review.key`, `dashboard-secret.key`, or `oracle-pseudonym.key` (BE-07 partial); the software device key is a plain file (CLT-10); review links cannot be revoked (BE-11).
+- Player identifiers in logs (OPS-02); legal sign-off on retained ban/audit records after `player erase` (OPS-03).
 - A ban by device key hits everybody on a shared PC and is escaped by deleting a file
   (ENF-12). No firmware reference values and no EK revocation check (ATT-03, ATT-04).
 - Nothing on the gateway acts when a session's trust level falls (ATT-10).

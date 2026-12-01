@@ -128,9 +128,9 @@ players of a real game.
 | BE-04 | Medium | `/healthz` is always "ok"; no readiness, no metrics | Phase 4 | fixed 85d0bb9 (`/readyz`; `/metrics` on a separate listener, `-ops-listen`, off by default, token required off loopback; no dependency added) |
 | BE-05 | Medium | The gateway listener lacks the dashboard's HTTP limits | Phase 4 | fixed 85d0bb9 |
 | BE-06 | Medium | Economy writes are not one transaction | Phase 4 | open |
-| BE-07 | Medium | No rotation for identity, token or review keys | Phase 5 | open: no rotation exists for the identity, token, review or dashboard keys. `docs/PRODUCTION-READINESS.md` says what replacing each one costs today |
+| BE-07 | Medium | No rotation for identity, token or review keys | Phase 5 | partly ca5a8d1: `carthago-gateway keys rotate-token` (3-phase zero-downtime overlap via `token.next.key`/`token.prev.key`, no client update) and `rotate-identity` (3-phase overlap via `identity.next.key`/`server_identity_backup` + dual-pin client support; clients pinned only to the old single key still require a game update before promote), plus `-phase force` for compromise, rehearsed end to end. Open: `review.key`, `dashboard-secret.key`, and `oracle-pseudonym.key` still lack overlap rotation |
 | BE-08 | Medium | A device key belongs to the first tenant that sees it | Phase 4 | open. The backend review argues for Low: client keys are made per tenant and a key is registered only after its signature is verified, so another studio's player cannot reach the binding. Severity not changed here |
-| BE-09 | Medium | Heartbeat analyses and Oracle events are dropped silently under load | Phase 4 | partly 85d0bb9: the drops are counted (`carthago_pipeline_dropped_total`, `carthago_oracle_dropped_total`, `not_analysed` heartbeats), logged, and the queue length is a flag. The drop policy itself is unchanged on purpose |
+| BE-09 | Medium | Heartbeat analyses and Oracle events are dropped silently under load | Phase 4 | partly 85d0bb9, a7b8cde: heartbeats carrying findings (or failed re-attestation / challenge mismatches) now use a dedicated priority queue drained ahead of ordinary heartbeats and wait up to 2 s before dropping (counted in `carthago_pipeline_findings_dropped_total` and logged at `ERROR`); ordinary heartbeats and Oracle events still shed under overload with counters and logs |
 | BE-10 | Low | Notice signing under the session lock | Phase 4 | fixed 85d0bb9 |
 | BE-11 | Medium | Review links cannot be revoked | Phase 4 | open |
 | BE-12 | Low | Reports are limited per reporter, not per server key | Phase 4 | fixed a781aae (a limit per studio per hour, `-reports-per-hour`; per studio, not per server key, and held in memory) |
@@ -157,8 +157,8 @@ players of a real game.
 | SDK-02 | Medium | The sample builds with the test hooks on by default | Phase 5 | fixed 8f9f804 |
 | OPS-01 | Medium | No backup or restore procedure for the data directory | Phase 5 | fixed db9213d, acb6146 (`carthago-gateway backup`, restore steps in `docs/operations.md`). A restore was tested by opening the copy, not by a drill on a second machine |
 | OPS-02 | Medium | Player identifiers in logs, with no retention guidance | Phase 5 | partly acb6146: guidance in `docs/operations.md`; what is logged is unchanged |
-| OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | partly db9213d, c95603b: `-retention-days` (off by default, 90 days at least) removes ended sessions with every row that names them, and devices left without one; `-dashboard-audit-retention` removes old audit entries once they are in the journal. Open: erasing one player on request; bans, proposals, appeals, labels, review cases and the economy ledger are kept for good |
-| OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | partly: `docs/PRODUCTION-READINESS.md` has the procedures for an incident, a compromised key and a rollback as the product supports them today. No rotation tooling exists (BE-07) and none of the procedures was rehearsed |
+| OPS-03 | High | Evidence, sessions, devices, attestations, bans and the audit log are never pruned | Phase 5 | fixed 697c77d, 3191cb8 (prior: db9213d, c95603b): default-on hourly hygiene prunes empty ended sessions (no telemetry/evidence), orphaned devices and expired `spent_tickets` (`-prune-empty-after`, default 24 h); `-retention-days` (≥ 90) also prunes unlinked `gameplay_sessions` and finished `matches`; `carthago-gateway player export` and atomic `carthago-gateway player erase` export or erase one player per studio while preserving bans, ban appeals, `session_label_audit`, and the sealed `dashboard_audit` chain. Legal review of what is kept stays with the studio (`PRODUCTION-READINESS.md` §2.12) |
+| OPS-04 | Medium | No incident, key-compromise or rollback runbook | Phase 5 | partly ca5a8d1: `docs/operations.md` and `docs/PRODUCTION-READINESS.md` document the procedures and key-rotation runbooks (`token.key`, `identity.key`, studio server keys, emergency `-phase force`), and token + identity key rotations are rehearsed in automated end-to-end tests (`TestTokenKeyRotationEndToEnd`, `TestIdentityKeyRotationEndToEnd`, `TestForceKeyRotationRevokesImmediately`, Rust `backup_server_identity_key_allows_rotation`). Open: second-machine restore drill and TLS-pin rotation rehearsal |
 | CLT-13 | Medium | The process hardening a game can switch on itself is unfinished | Phase 4 | open: it did not fit set 3. Every part is Windows-only and needs tests per title (overlays, input methods, engines with a JIT), none of which could be run here |
 | CI-04 | Medium | gosec reported 301 findings at checkpoint 1 (335 at checkpoint 3); the job was red until they were triaged | Phase 4 | fixed 92d5c9e, 50cfeac, 37c2fc2, 338f121, 0af1c21: 0 findings on the merged head. Two lines were changed in code (a replay tick beyond the recording; a posted value in a redirect), 327 lines carry `// #nosec <rule> -- <reason>` written for that line; no rule and no directory is excluded |
 | CLT-14 | Low | Scan challenges are authenticated by the session channel only; the kinds a client answers are fixed in the SDK, not a signed list | Phase 4 | open |
@@ -174,7 +174,7 @@ players of a real game.
 | DASH-13 | Low | The dashboard has no label or filter for flag-only (`trial`) evidence or for the rule `time_to_damage_baseline`: such a row shows as info with the prefix "Flag-only, counts for nothing" | Phase 5 | open |
 | SDK-03 | Low | Decoys and the newer gameplay messages are reachable from the Rust game-server SDK only, not from the C ABI, the Unity package or the Unreal plugin | Phase 5 | open |
 | OPS-05 | Medium | A studio's server key is given on the gateway's command line (`-tenant id=key`), where the process list shows it; there is no file or environment form | Phase 5 | fixed 0cb4043 (`-tenant-keys FILE` with 0600 check, `CARTHAGO_TENANT_KEYS`, multi-key overlap per studio; `-tenant` kept with off-loopback warning) |
-| CLT-17 | Critical | The gateway trusted `Hello.player_id_hash` directly from any unauthenticated client, allowing a single client to frame or trigger bans/evidence against any other player's account without holding that account's credentials | Phase 5 | fixed (studio-signed single-use player tickets required by default, persisted nonce spend in SQLite, `resume_token` reconnects, unbound isolation in opt-out mode, and `-ban-max-per-hour` cap) |
+| CLT-17 | Critical | The gateway trusted `Hello.player_id_hash` directly from any unauthenticated client, allowing a single client to frame or trigger bans/evidence against any other player's account without holding that account's credentials | Phase 5 | fixed 817bef9 (studio-signed single-use player tickets required by default, persisted nonce spend in SQLite, `resume_token` reconnects, unbound isolation in opt-out mode, and `-ban-max-per-hour` cap) |
 | BE-16 | Medium | Two processes that opened a new database at the same moment (a command-line tool beside a gateway at its first start) both ran the schema steps; the second wrote the version number back over a later one, and every later start refused the database | Phase 5 | fixed 2156e39 (found while checking the restore procedure: in 10 tries the tool failed 7 times, the gateway 3 times, and the database was left unopenable; after the fix 20 tries, none failed). Each step takes the write lock and looks again. `TestOpenSQLiteAtTheSameMomentLeavesAnOpenableDatabase`, `TestMigrationStepIsSkippedWhenAlreadyApplied` |
 | DASH-14 | Low | After a restore, a gateway started on an audit journal kept outside the data directory appends entries whose numbers the journal already has. From then on `dashboard-audit verify` fails with "differs from its copy in the audit journal" and cannot tell the restore from tampering. With the default journal (inside the data directory) the entries written after the backup are gone from both and nothing reports it | Phase 5 | open. Tried with a gateway and a restore; `docs/operations.md` says to run the check before the restart and then begin a new journal |
 
@@ -1281,3 +1281,41 @@ stopped in its race run to make room for the one above.
 **Open after phase 5.** Everything marked open or partly in the index: 24 open, 17 partly,
 of 107. The blockers for a deployment with real players are in
 `docs/PRODUCTION-READINESS.md`, section 1.
+
+### Checkpoint 6 — review fixes and production blockers (1 December 2026, `carthago-dev`)
+
+Commits on top of `f730e66`:
+
+- `0cb4043` (**OPS-05**): studio server keys loaded from `-tenant-keys FILE` (0600 enforced
+  on Unix) or `CARTHAGO_TENANT_KEYS`, with comma-separated multi-key overlap per studio;
+  off-loopback strength/uniqueness checks and warning when `-tenant` is used off loopback.
+- `817bef9` (**CLT-17**): studio-vouched single-use HMAC-SHA256 player tickets (`ct1.*`,
+  default `-player-tickets <studio>=required`, migration `0053_player_tickets.sql`),
+  `resume_token` reconnects, `unbound:<device_id>` isolation in opt-out mode, full Go /
+  Rust / C / C++ / Unity C# SDK and integration-doc updates, plus per-studio
+  `-ban-max-per-hour` cap (default 20, max 1000) downgrading excess `enforce` bans to
+  review proposals (`alert=ban_cap`, `carthago_bans_capped_total`).
+- `c6984ed`: shortened stalled handshake timeouts (`HelloTimeout` 10 s → 5 s;
+  `ProveTimeoutNoAttest` 10 s when no TPM work is requested, retaining 60 s only when TPM
+  attestation is requested) with slot-release tests and edge-filtering guidance.
+- `b9a454d`: released `notice_cb` lock in `carthago-core` before invoking the game's
+  callback (`Arc<dyn Fn(&Notice) + Send + Sync>`) with re-entrancy test and full callback
+  audit.
+- `f80d51d`: serialized per-session persistence writes (`liveSession.persist`) so delayed
+  `Heartbeat` writes cannot overwrite a later `Kick` back to `SessionActive`.
+- `a7b8cde` (**BE-09**): dedicated priority queue for heartbeats carrying findings (or
+  failed re-attestation / challenge mismatches), drained ahead of ordinary heartbeats and
+  waiting up to 2 s before dropping (`carthago_pipeline_findings_dropped_total`).
+- `697c77d` (**OPS-03** retention): default-on hourly hygiene pruning empty ended sessions
+  (no telemetry/evidence), orphaned device keys, and expired `spent_tickets`
+  (`-prune-empty-after`, default 24 h); `-retention-days` also prunes unlinked
+  `gameplay_sessions` and finished `matches`.
+- `3191cb8` (**OPS-03** per-player): `carthago-gateway player export` (read-only JSON) and
+  atomic `carthago-gateway player erase` (erasing all player-keyed tables and scrubbing
+  cross-player economy references while preserving `bans`, `ban_appeals`,
+  `session_label_audit`, and the sealed `dashboard_audit` chain).
+- `ca5a8d1` (**BE-07 / OPS-04**): 3-phase overlap rotation (`stage` → `promote` → `retire`,
+  plus `-phase force -yes`) for `token.key` (zero downtime, no client build) and
+  `identity.key` (publishes `server_identity_backup`; Rust/C client SDKs accept
+  comma-separated current,backup identity pins; clients pinned only to the old single key
+  still require a game build before promote), rehearsed end to end in Go and Rust tests.
