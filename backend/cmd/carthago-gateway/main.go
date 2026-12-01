@@ -25,6 +25,7 @@ import (
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/gateway"
+	"carthago/backend/internal/hotstate"
 	"carthago/backend/internal/jobs"
 	"carthago/backend/internal/knowledge"
 	"carthago/backend/internal/learning"
@@ -127,6 +128,7 @@ func main() {
 	dataDir := flag.String("data", "gateway-data", "directory for keys, public-keys.json, audit journal and Oracle bundle")
 	storeKind := flag.String("store", "postgres", "postgres | memory")
 	dbCfg := addDatabaseFlags(flag.CommandLine)
+	valkeyCfg := addValkeyFlags(flag.CommandLine)
 	banWebhookURL := flag.String("ban-webhook-url", "", "optional HTTP(S) endpoint notified via River durable jobs on ban.created and ban.lifted")
 	banWebhookTokenFile := flag.String("ban-webhook-token-file", "", "optional bearer token file (mode 0600) sent with -ban-webhook-url requests")
 	flag.Var(tenants, "tenant", "tenant=server-key (repeatable); default demo=demo-server-key. The key shows in the host's process list: use -tenant-keys or CARTHAGO_TENANT_KEYS outside a loopback demo")
@@ -216,6 +218,9 @@ func main() {
 		log.Warn(w, "tenants", strings.Join(serverKeys.onCommandLine, ",")) // #nosec G706 -- w is a static string and tenants are operator-supplied startup flags
 	}
 	if w := dbCfg.commandLineWarning(*listen); w != "" {
+		log.Warn(w) // #nosec G706 -- static warning string
+	}
+	if w := valkeyCfg.commandLineWarning(*listen); w != "" {
 		log.Warn(w) // #nosec G706 -- static warning string
 	}
 	for studio, mode := range playerTickets {
@@ -316,6 +321,18 @@ func main() {
 		log.Warn("-retention-days has no effect on the memory store")
 	}
 
+	vkClient, err := valkeyCfg.open(ctx, reg, log)
+	if err != nil {
+		if pgStore != nil {
+			_ = pgStore.Close()
+		}
+		log.Error("valkey", "err", err)
+		os.Exit(2)
+	}
+	if vkClient != nil {
+		dashAuthOpts.loginLimits = vkClient
+	}
+
 	roots, err := loadEKRoots(*ekRootsDir)
 	if err != nil {
 		log.Error("ek roots", "err", err)
@@ -375,6 +392,10 @@ func main() {
 		banning.SetJobEnqueuer(runner)
 		runner.SetBans(banning)
 	}
+	if vkClient != nil {
+		banning.SetHourlyCapCounter(vkClient.HourlyCaps(st))
+		banning.SetStandingBanLookup(vkClient.StandingBans(st))
+	}
 	if err := banning.SetPolicy(policy); err != nil {
 		log.Error("ban policy", "err", err)
 		os.Exit(2)
@@ -405,12 +426,19 @@ func main() {
 	if challengeEvery <= 0 {
 		challengeEvery = -1
 	}
-	gw = gateway.New(gateway.Config{
+	gwCfg := gateway.Config{
 		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), PlayerTickets: playerTickets, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reportService(st, *ops.reportsPerHour), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
 		ReattestEvery: reattestEvery, AttestMaxAge: attestAge, Metrics: reg,
-	}, keys, st, log)
+	}
+	if vkClient != nil {
+		gwCfg.Tickets = vkClient
+		gwCfg.HandshakeLimiter = vkClient.HandshakeLimiter(hotstate.HandshakeConfig{Max: *maxHandshakes, MaxPerIP: *maxHandshakesIP})
+		gwCfg.KickDispatcher = vkClient
+		gwCfg.ReadyChecks = append(gwCfg.ReadyChecks, gateway.ReadyCheck{Name: "valkey", Check: vkClient.Ping})
+	}
+	gw = gateway.New(gwCfg, keys, st, log)
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())
 	registerQueue(gw.Metrics(), "carthago_pipeline", "Heartbeats and gameplay batches for analysis", detections)
@@ -463,9 +491,23 @@ func main() {
 			}
 		})
 	}
+	if vkClient != nil {
+		closers = append(closers, vkClient.Close)
+	}
 	closers = append(closers, func() { _ = st.Close() })
 	srv := newGatewayServer(*listen, gw.Handler(), tlsCfg)
 	proc := &process{log: log, timeout: *ops.shutdownTimeout, gw: gw, timers: banning.Stop, drain: detections.Close, closers: closers}
+	if vkClient != nil {
+		proc.background.Add(1)
+		go func() {
+			defer proc.background.Done()
+			if err := vkClient.Subscribe(ctx, func(ev gateway.KickEvent) {
+				gw.Sessions().ApplyRemoteKick(ev)
+			}); err != nil && !errors.Is(err, context.Canceled) {
+				log.Warn("valkey kick subscriber stopped", "err", err)
+			}
+		}()
+	}
 	if runner == nil {
 		// In-memory store has no River: keep the in-process shadow-pool sweep loop.
 		proc.background.Add(1)
@@ -507,7 +549,7 @@ func main() {
 	if tlsCfg != nil {
 		scheme = "wss"
 	}
-	log.Info("Carthago Gateway listening", "addr", *listen, "scheme", scheme, "tls_spki_sha256", strings.Join(keys.TLSPins, ","), "store", *storeKind, "public_keys", pubPath,
+	log.Info("Carthago Gateway listening", "addr", *listen, "scheme", scheme, "tls_spki_sha256", strings.Join(keys.TLSPins, ","), "store", *storeKind, "valkey", vkClient != nil, "public_keys", pubPath,
 		"identity_kid", keys.IdentityKID, "token_kid", keys.TokenKID, "tenants", len(serverKeys.keys), "hb_interval", *hbInterval, "hb_timeout", *hbTimeout)
 	// ListenAndServe returns as soon as a shutdown begins, not when it is done: main
 	// waits for the signal here and for the whole of process.stop after it.

@@ -27,6 +27,7 @@ import (
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/gateway"
+	"carthago/backend/internal/hotstate"
 	"carthago/backend/internal/jobs"
 	"carthago/backend/internal/learning"
 	"carthago/backend/internal/oracle"
@@ -50,6 +51,10 @@ type Config struct {
 	// (or store.DefaultDevDatabaseURL) is used with a fresh temporary schema that is
 	// dropped when Gateway.Close returns.
 	DatabaseURL string
+	// ValkeyURL optionally enables shared Valkey hot state (tickets, rate limits, ban
+	// caps, standing-ban cache, kick pub/sub). When empty, CARTHAGO_VALKEY_URL is used
+	// if set; otherwise the demo runs in single-node PostgreSQL mode.
+	ValkeyURL string
 	// Listen and DashboardListen are loopback addresses.
 	Listen, DashboardListen string
 	// HeartbeatInterval is what the gateway asks of its clients. Default 1 s, so a demo
@@ -174,6 +179,30 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 		_ = runner.Stop(stopCtx)
 	})
 
+	vkURL := cfg.ValkeyURL
+	if vkURL == "" {
+		vkURL, _, err = hotstate.ResolveValkeyURL("", "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	var vkClient *hotstate.Client
+	if vkURL != "" {
+		var rnd [6]byte
+		if _, err := rand.Read(rnd[:]); err != nil {
+			return nil, err
+		}
+		vkClient, err = hotstate.Open(ctx, hotstate.Config{
+			URL:       vkURL,
+			KeyPrefix: "carthago_demo_" + hex.EncodeToString(rnd[:]) + ":",
+			Logger:    log,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("open valkey: %w", err)
+		}
+		g.stop = append(g.stop, vkClient.Close)
+	}
+
 	var info *dashboard.OracleInfo
 	var observer pipeline.Observer
 	if cfg.OracleDir != "" {
@@ -216,6 +245,10 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	g.Bans = bans.New(st, log)
 	g.Bans.SetJobEnqueuer(runner)
 	runner.SetBans(g.Bans)
+	if vkClient != nil {
+		g.Bans.SetHourlyCapCounter(vkClient.HourlyCaps(st))
+		g.Bans.SetStandingBanLookup(vkClient.StandingBans(st))
+	}
 	// The demo switches the ban policy on, which a real gateway never does by itself:
 	// one strong finding makes a temporary ban, so that a run shows the whole path.
 	policy := DemoPolicy()
@@ -232,13 +265,30 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	g.Bans.AddHook(ledger)
 	g.Bans.AddHook(learning.NewLabeler(st, log))
 	g.Review = review.New(st, review.Config{Key: keys.Review, LinkTTL: cfg.ReviewLinkTTL})
-	gw = gateway.New(gateway.Config{
+	gwCfg := gateway.Config{
 		Tenants: map[string]string{Tenant: ServerKey}, HeartbeatInterval: cfg.HeartbeatInterval, HeartbeatTimeout: 30 * time.Second, EKRoots: roots,
 		Detections: detections, Bans: g.Bans, Appeals: g.Bans, Pool: g.Bans, Drivers: st, Economy: ledger, Reports: reports.New(st, nil), Maps: st, Review: g.Review,
 		SDKBuilds: st,
-	}, keys, st, log)
+	}
+	if vkClient != nil {
+		gwCfg.Tickets = vkClient
+		gwCfg.HandshakeLimiter = vkClient.HandshakeLimiter(hotstate.HandshakeConfig{})
+		gwCfg.KickDispatcher = vkClient
+		gwCfg.ReadyChecks = append(gwCfg.ReadyChecks, gateway.ReadyCheck{Name: "valkey", Check: vkClient.Ping})
+	}
+	gw = gateway.New(gwCfg, keys, st, log)
 	detections.SetNotifier(gw)
 	g.Bans.SetEnder(gw.Sessions())
+	if vkClient != nil {
+		subDone := make(chan struct{})
+		go func() {
+			defer close(subDone)
+			_ = vkClient.Subscribe(ctx, func(ev gateway.KickEvent) {
+				gw.Sessions().ApplyRemoteKick(ev)
+			})
+		}()
+		g.stop = append(g.stop, func() { cancel(); <-subDone })
+	}
 
 	if err := runner.Start(ctx); err != nil {
 		return nil, err
@@ -248,7 +298,11 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := d.ConfigureAuth(dashboard.AuthConfig{Loopback: true}); err != nil {
+	authCfg := dashboard.AuthConfig{Loopback: true}
+	if vkClient != nil {
+		authCfg.LoginLimits = vkClient
+	}
+	if err := d.ConfigureAuth(authCfg); err != nil {
 		return nil, err
 	}
 	var addrs []string

@@ -32,8 +32,9 @@ type dashAuthOptions struct {
 	auditJournal    string
 	auditRetention  time.Duration
 	// dataDir and memory are copied from -data and -store once the flags are parsed.
-	dataDir string
-	memory  bool
+	dataDir     string
+	memory      bool
+	loginLimits store.LoginLimitStore
 }
 
 // dashAuth is read by serveDashboard.
@@ -144,7 +145,7 @@ func (o *dashAuthOptions) configure(d *dashboard.Server, addr string) error {
 		return err
 	}
 	c := dashboard.AuthConfig{Loopback: gateway.IsLoopbackListen(addr), SessionTTL: o.sessionTTL, IdleTimeout: o.idleTimeout, TrustedProxies: proxies,
-		ReauthWindow: o.reauthWindow, MaxSessions: o.maxSessions, AuditJournalDir: o.journalDir(), AuditRetention: o.auditRetention}
+		ReauthWindow: o.reauthWindow, MaxSessions: o.maxSessions, AuditJournalDir: o.journalDir(), AuditRetention: o.auditRetention, LoginLimits: o.loginLimits}
 	if !o.memory && o.dataDir != "" {
 		if c.SecretKey, err = loadOrCreateDashboardKey(o.dataDir); err != nil {
 			return err
