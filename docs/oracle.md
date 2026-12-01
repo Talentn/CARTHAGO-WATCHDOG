@@ -1,30 +1,182 @@
 # Carthago Oracle
 
-Carthago Oracle is the gateway's own AI detection engine. It runs on the gateway host only.
-Nothing of it is in the client, the SDK or the game server, and no message to a client or a
-game server changes because of it.
+Carthago Oracle is the gateway's own anti-cheat intelligence and triage engine. It runs on
+the gateway host only. Nothing of it is in the client, the SDK or the game server, and no
+message to a client or a game server changes because of it.
 
-It has three parts:
+It combines six studio-facing capabilities that work out of the box even with the default
+deterministic `stub` analyst (no LLM required):
 
-1. **Behaviour model.** A learned model that scores every session from 0 to 100 using the
-   numbers the pipeline already computes: aim, reaction and input statistics of the session's
-   matches, the information-leak and decoy scores, the client integrity evidence and the trust
-   level. Inference is a few table lookups in pure Go.
-2. **Analyst.** For a session the rules or the model flag, the Oracle builds a compact case
-   file and asks a small language model, running on the gateway host, for a structured
-   opinion: the likely kind of cheat, a confidence, the evidence rows it relies on, a
-   recommended action and a one-paragraph summary.
-3. **Reviewer labels.** A reviewer marks a session as confirmed cheat, cleared or unsure on
-   the dashboard. Labels are the ground truth the two models can later be tuned on.
+1. **Behaviour model.** A learned additive model that scores every session from 0 to 100
+   using the numbers the pipeline already computes: aim, reaction and input statistics of
+   the session's matches, the information-leak and decoy scores, client integrity evidence
+   and the trust level. Inference is a handful of table lookups in pure Go.
+2. **Cross-match player risk trajectory & toggle detection.** Aggregates a player's
+   multi-session history (not just isolated matches) to detect **toggle cheaters** (clean
+   earlier baseline followed by a sudden anomaly spike, or intermittent on/off toggling),
+   **persistent elevated risk**, cross-match mechanism corroboration, repeated suspicious
+   modules/findings, and trust-level downgrades. Produces a deterministic **Priority Score
+   (0–100)**, **Triage Tier** (`critical_review`, `high_review`, `watch`, `likely_clean`),
+   and **Recommended Next Action** (`review_for_ban`, `shadow_pool_candidate`,
+   `keep_watching`, `clear`).
+3. **Structured Evidence Briefs.** Synthesises a plain-language, studio-friendly brief for
+   every reviewed session: top contributing signals (human labels only, never raw feature
+   keys or weights), **Why Flagged** reasons, and **Counter-Evidence / Caution Notes**
+   (such as single-session spike warnings, low sample counts, degraded scan coverage, or
+   statistical-only caveats). Works deterministically with `-oracle-analyst=stub` and
+   enriches cleanly when an optional LLM analyst is enabled and revealed.
+4. **Studio Detection Intelligence & Ban-Learning Feedback Loop.** Computes real metrics
+   from a studio's own human-labelled sessions and standing bans: a **Signal Precision
+   Leaderboard** (confirmed-cheat precision and false-positive rate per detection
+   mechanism), **Actionable Cheat Pattern Proposals** (unsigned modules loaded across
+   banned accounts with `distinct_players`, `banned_sessions`, and `clean_prevalence`
+   counts ready for one-click reviewer approval), and **Calibration & Reviewer Agreement
+   Health** (Oracle-vs-human agreement, false-review rate, clear-band misses, and drift
+   alerts).
+5. **Dedicated `/oracle` Dashboard View & CLI (`carthago-oracle insights`).** Brings the
+   Priority Triage Queue, Toggle & Escalation Watchlist, Signal Precision Leaderboard,
+   Calibration Health, and Pending Proposals into one studio hub.
+6. **Optional Analyst & Reviewer Labels.** For flagged sessions, an analyst (`stub` by
+   default; opt-in `local`, `openai`, or `anthropic` LLM) writes a structured opinion
+   citing stored evidence rows. Reviewers record independent `confirmed_cheat`, `cleared`,
+   or `unsure` labels on individual session pages as ground truth for tuning and precision
+   measurement.
 
-A fourth, smaller part needs no training: the **baseline** compares a player with the studio's
-own players. It is described in [oracle-baseline.md](oracle-baseline.md).
+A companion **per-studio baseline** needs no training or labels and compares each player
+against the studio's own population. It is described in
+[oracle-baseline.md](oracle-baseline.md).
 
-**The Oracle is advisory.** It writes scores, opinions and labels to the store and the
-dashboard shows them beside the hard evidence. It cannot add evidence, change a player's risk,
-kick, ban or send anything to a client: the pipeline hands it copies of its numbers through a
-one-way observer, and the engine holds no reference to the kick channel. A label never kicks
-or bans either.
+**The Oracle is strictly advisory.** It writes scores, opinions and labels to PostgreSQL
+and surfaces triage intelligence in the dashboard and CLI. It cannot add evidence, change a
+player's risk, kick, ban or send anything to a client: the pipeline hands it copies of its
+numbers through a one-way observer (`pipeline.Observer`), and the engine holds no reference
+to the kick channel or ban service. Automatic enforcement remains disabled by default
+(`-ban-policy=off`) and is driven strictly by deterministic corroborated policy or explicit
+human reviewer action. A label never kicks or bans either.
+
+## How Carthago Oracle Multiplies Small Moderation Teams
+
+Small game studios rarely have dedicated anti-cheat analysts to inspect hundreds of raw
+match logs per day. Carthago Oracle turns raw telemetry and rule alerts into a short,
+high-signal human review queue:
+
+- **Cross-match triage instead of isolated alerts.** A single lucky match is automatically
+  capped at `watch` (`keep_watching`) when there is no client integrity evidence and fewer
+  than two corroborating mechanisms. Repeat offenders, multi-mechanism matches, and
+  suspected toggle cheaters rise straight to `critical_review` / `high_review`.
+- **Built-in fairness guardrails.** Every Evidence Brief surfaces both **Why Flagged** and
+  **Counter-Evidence / Caution Notes** side by side (e.g., degraded scanner coverage, low
+  session sample count, statistical-only evidence, or score-lowering counter-signals) so
+  moderators make fast, defensible decisions without punishing legitimate skilled players.
+- **Closed-loop ban learning.** Every confirmed ban on corroborated or reviewer-confirmed
+  evidence feeds both the **Signal Precision Leaderboard** (telling engineers which rules
+  produce real catches vs noise in their specific game) and **Ban-Learned Cheat Proposals**
+  (surfacing repeat unsigned cheat DLLs for one-click studio approval into the known-cheat
+  hash list).
+- **High value with zero LLM infrastructure.** Because the behaviour model, cross-match
+  trajectory engine, toggle detector, evidence brief synthesiser, and studio intelligence
+  metrics are 100% deterministic Go code, studios get the full `/oracle` triage hub and
+  `carthago-oracle insights` workflow out of the box with `-oracle-analyst=stub`.
+
+## Blind Human Review & Confirmation Bias Prevention
+
+When an optional language model (`local`, `openai`, or `anthropic`) is enabled, showing its
+conclusion before a moderator inspects the raw evidence risks confirmation bias — and if
+the biased label is later exported for retraining, the model reinforces its own mistakes.
+
+Carthago enforces blind human review on individual session and player labelling pages:
+
+- **Hidden until human decision.** On `/sessions/{id}` and `/players/{hash}`, any AI LLM
+  opinion (cheat type, confidence, summary, citations) **and** the session's Evidence Brief
+  recommendation stay hidden until a human reviewer saves their own label (`confirmed_cheat`,
+  `cleared`, or `unsure`).
+- **Ban labels do not unlock AI opinions.** Automatic or shadow-pool ban-sourced labels
+  (`source=ban` / `source=shadow`) do not count as a human review decision and keep the AI
+  opinion hidden.
+- **Triage queue stays blind-safe.** On `/oracle`, rows whose target session has a pending
+  AI opinion display a `blind review` indicator and deterministic cross-match cues only —
+  never the AI opinion's cheat type, confidence, or summary.
+- **Reversible.** Removing a reviewer's label immediately hides the AI opinion again.
+- **Honest agreement tracking.** `carthago-oracle insights` and `carthago-oracle disagreement`
+  measure Oracle-vs-human agreement strictly on human reviewer labels (excluding automatic
+  ban labels) so calibration health stays uncontaminated.
+
+## Cross-Match Trajectory & Toggle Detection
+
+`oracle.AnalyzePlayerTrajectory` evaluates all stored sessions, Oracle scores, and non-bot,
+non-expired evidence for each player chronologically:
+
+- **Toggle detection (`toggle_spike`).** Compares a player's earlier clean baseline
+  (median of earlier sessions) against recent sessions and detects both classic toggles
+  (clean baseline ≤ 30/100 followed by a ≥ +40 pt jump to ≥ 55/100) and intermittent
+  on/off toggling (alternating clean and high-risk sessions with ≥ 45 pt spread).
+- **Persistent elevation (`persistent_elevated`) & escalation (`escalating`).** Flags
+  players elevated across multiple sessions, repeated findings/modules across sessions, or
+  upward multi-match trends.
+- **Corroboration counting.** Counts distinct cheating mechanisms (such as `Gameplay
+  analysis`, `Code integrity`, `Module integrity`, `Memory & threads`, `Input authenticity`,
+  `Clock integrity`, `YARA signature`). Scanner health, telemetry-link, and attestation
+  advisories (`ClassHealth` / `ClassAdvisory`) are never counted as cheating corroboration.
+- **Trust-level downgrades.** Tracks drops from hardware-attested trust (`Attested` or
+  `Ranked boot`) to `TPM key` or `Software`. A trust downgrade alone with clean play stays
+  `likely_clean`; paired with elevated risk it raises triage priority and surfaces on the
+  Toggle & Escalation Watchlist.
+- **Deterministic Priority Score & Triage Tiers:**
+  - `critical_review` (80–100, or corroborated critical integrity): recommends
+    `review_for_ban` when backed by strong integrity or multi-session multi-mechanism
+    corroboration, otherwise `shadow_pool_candidate`.
+  - `high_review` (55–79): recommends `review_for_ban` with strong integrity, otherwise
+    `shadow_pool_candidate`.
+  - `watch` (25–54, or any single elevated session / uncorroborated toggle): recommends
+    `keep_watching`. Single-session uncorroborated behavioural spikes are capped at 49
+    (`watch`).
+  - `likely_clean` (0–24): recommends `clear`.
+
+## Dashboard & CLI Workflows
+
+### Studio Dashboard (`/oracle`)
+
+Open **Oracle** in the top navigation bar (requires studio sign-in; tenant-scoped):
+
+1. **KPI Strip:** Live counts of priority reviews (`critical_review` + `high_review`),
+   toggle watchlist players, pending ban-learned cheat proposals, human reviewer agreement
+   rate, and population drift status.
+2. **Priority Triage Queue:** Ranked suspects with pure-SVG multi-session score sparklines,
+   score delta, `toggle` / `persistent` / `single spike` / `trust drop` tags, distinct
+   mechanism counts, recommended next action, and plain-language why/caution cues. Switch
+   between **Priority queue** and **All players** via the header tabs. Clicking any session
+   link opens `/sessions/{id}#oracle` with blind human review intact.
+3. **Toggle & Escalation Watchlist:** Dedicated table of players exhibiting sudden
+   cross-match shifts, showing `Baseline → Peak`, jump in points, elevated session ratio,
+   and trust-level transitions.
+4. **Signal Precision Leaderboard:** Real per-mechanism confirmed-cheat precision and
+   false-positive rates computed from the studio's own reviewer labels and confirmed bans.
+5. **Calibration & Reviewer Agreement Health:** Reviewer label totals, false-review rate
+   (review-band sessions cleared by humans), clear-band misses, stub vs AI agreement rates,
+   population drift status, and active calibration/drift alerts.
+6. **Ban-Learned Cheat Proposals:** Candidate unsigned modules loaded across standing bans
+   with `Distinct players`, `Banned sessions`, and `Clean prevalence` columns, plus
+   one-click **Approve** / **Dismiss** forms (CSRF-protected, `RoleReviewer` required).
+
+### CLI Workflows (`carthago-oracle`)
+
+All store-reading CLI commands connect to PostgreSQL via `CARTHAGO_DATABASE_URL`,
+`-database-url-file FILE` (mode `0600`), or `-database-url`:
+
+```bash
+# Full studio intelligence report (priority triage, toggle watchlist, signal precision,
+# ban-learned proposals, and calibration/drift health); add -json for automation:
+carthago-oracle insights -tenant <studio> [-top 15] [-recent-days 7] [-reference-days 28] [-json]
+
+# Population drift check between recent and reference score windows (exit 3 on drift):
+carthago-oracle drift -tenant <studio> [-recent-days 7] [-reference-days 28] [-json] [-fail-on-drift]
+
+# Reviewer disagreement breakdown (behaviour model bands + stub vs AI opinions):
+carthago-oracle disagreement -tenant <studio> [-json]
+
+# Export pseudonymised labelled sessions for evaluation or retraining:
+carthago-oracle export -data <gateway-data-dir> -tenant <studio> -out <export-dir>
+```
 
 **The Oracle and the client notice are separate.** The gateway can tell a client that it was
 detected (`-client-notices`, the "detected" screen of the CS 1.6 kit). That notice comes from
@@ -231,8 +383,8 @@ device or a changed integration can make the sessions it scores look different f
 and then a score means something else than it did. `carthago-oracle drift` compares the
 sessions scored lately with those scored before:
 
-```
-carthago-oracle drift -data <gateway data directory> -tenant <tenant> [-recent-days 7] [-reference-days 28] [-json] [-fail-on-drift]
+```bash
+CARTHAGO_DATABASE_URL="postgres://..." carthago-oracle drift -tenant <tenant> [-recent-days 7] [-reference-days 28] [-json] [-fail-on-drift]
 ```
 
 It reads the stored scores (the latest 5,000 of the tenant), keeps those of the model and
@@ -249,11 +401,11 @@ are not calibrated on this model. A shift says the sessions changed, not that th
 wrong: evaluate the model on labelled sessions of the new period (`carthago-oracle eval`)
 before trusting or replacing it.
 
-What does not exist: the gateway does not run this check by itself and the dashboard does not
-show it. Going back to an earlier bundle is still done by hand: stop the gateway, put the
-earlier bundle directory in place of `<data>/oracle`, start it. Every stored score names the
-model that produced it, so scores of the two bundles stay apart, and the drift report leaves
-the other model's out.
+The `/oracle` dashboard page and `carthago-oracle insights` surface the current drift level
+and alerts alongside reviewer agreement health. Going back to an earlier bundle is done by
+stopping the gateway, putting the earlier bundle directory in place of `<data>/oracle`, and
+restarting it. Every stored score names the model that produced it, so scores of the two
+bundles stay apart, and the drift report leaves the other model's out.
 
 ## Analyst
 
@@ -455,9 +607,14 @@ runtime entirely and keeps the scores.
 the name and hash of the analyst model), feature vectors, case files, and the pseudonym key.
 
 - The bundle is loaded from a path outside the dashboard's static directory. The dashboard
-  embeds its static files at build time and has no route that reads from disk; its package
-  does not import the Oracle. The check script requests the bundle's files through the
-  dashboard and the client port and expects none to be served.
+  embeds its static files at build time and has no route that reads bundle files from disk.
+  The `/oracle` dashboard route is an authenticated studio intelligence view that shows only
+  human-readable labels, triage rankings, sparklines, and aggregate metrics — never the
+  bundle files, raw feature keys, feature values, thresholds, prompts, or case JSON. The
+  check script verifies that `/oracle` renders cleanly without leaking any secret token,
+  that `/oracle/manifest.json`, `/oracle/behaviour-model.json`, and case/feature paths
+  return non-200 on both dashboard and gateway ports, and that `/oracle` is never served on
+  the client gateway port.
 - The dashboard shows, to a signed-in studio and for its own sessions only: the score, the
   band, the labels of the top signals with the direction and relative size of their effect,
   the analyst's opinion and the ids of the bundle and models. It never shows a threshold, a
@@ -586,11 +743,16 @@ therefore run different Oracles.
 
 ## Limits
 
-- Synthetic data only, as described above. No real player data was used anywhere.
-- The Oracle sees a session only through the pipeline's summaries. A cheat that the rules'
-  statistics cannot express is invisible to it.
-- Scores of one session are independent of the player's other sessions. The player page lists
-  them; nothing aggregates them yet.
+- Synthetic data only for the reference behaviour model, as described above. No real player
+  data was used to train the shipped reference curves; real-world precision and false-positive
+  rates are measured per studio from its own reviewer labels on `/oracle` and in
+  `carthago-oracle insights`.
+- The Oracle sees a session only through the pipeline's summaries and stored evidence. A
+  cheat that neither the client scanners nor the game-server statistics can express is
+  invisible to it.
+- Cross-match trajectory aggregation and toggle detection run over stored sessions of each
+  player within a tenant; a cheater who rotates accounts and hardware identities across
+  every single match will appear as separate single-session accounts.
 - The analyst reads the same evidence as the reviewer. It summarises; it does not detect.
 - The local runtime is tested with the real model on Linux x86-64. The Windows start, stop,
   priority and thread-cap code is tested with a stand-in server under Wine only; the real
