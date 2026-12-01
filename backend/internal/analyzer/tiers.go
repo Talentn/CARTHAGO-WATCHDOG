@@ -166,6 +166,10 @@ var ruleTable = map[string]RuleInfo{
 	RuleReactionBaseline: {TierSuspicious, ClassStatistical, MechGameplay},
 	"macro_interval":     {TierSuspicious, ClassStatistical, MechGameplay}, "command_rate": {TierSuspicious, ClassStatistical, MechGameplay},
 	"injected_input": {TierSuspicious, ClassStatistical, MechInput},
+	// User-mode Raw Input (WM_INPUT) mouse/HID forensics: strictly ClassTrial +
+	// TierAdvisory (zero risk by default; never standalone auto-ban or auto-kick
+	// even if promoted).
+	RuleInputAnomaly: {TierAdvisory, ClassTrial, MechInput},
 	// How somebody aims and reacts.
 	"angle_snap": {TierSuspicious, ClassBehavioural, MechGameplay}, "information_leak": {TierSuspicious, ClassBehavioural, MechGameplay},
 	"information_leak_live": {TierSuspicious, ClassBehavioural, MechGameplay}, "decoy_reaction": {TierSuspicious, ClassBehavioural, MechGameplay},
@@ -228,6 +232,9 @@ const RuleYaraMatch = "yara_match"
 // RuleVulnerableDriver is the rule of client-reported BYOVD loaded driver findings.
 const RuleVulnerableDriver = "vulnerable_driver"
 
+// RuleInputAnomaly is the rule of client-reported mouse Raw Input / HID forensics findings.
+const RuleInputAnomaly = "input_anomaly"
+
 // KnownCheat is the evidence for a module of the game whose file has the SHA-256 of an
 // entry of the studio's list of known cheat files. The hash decides: the file's name, its
 // folder, its signature and whether an earlier start already had it do not matter.
@@ -245,7 +252,7 @@ func KnownCheat(cheat, module, sha256 string) Evidence {
 // None of them may be strong, and none is of a class that enforcement reads.
 var StatisticalRules = []string{
 	"angle_snap", "headshot_rate", "time_to_damage", RuleReactionBaseline, "information_leak", "information_leak_live", "decoy_reaction",
-	"macro_interval", "command_rate", "injected_input", "oracle_score", "oracle_opinion", "economy_over_limit",
+	"macro_interval", "command_rate", "injected_input", RuleInputAnomaly, "oracle_score", "oracle_opinion", "economy_over_limit",
 }
 
 // TrialByDefault are the rules that run flag-only until an operator promotes them
@@ -265,6 +272,9 @@ var TrialByDefault = map[string]bool{
 	// with legitimate hardware utilities, so matches start flag-only and never trigger
 	// standalone auto-ban or auto-kick.
 	RuleVulnerableDriver: true,
+	// User-mode mouse Raw Input (WM_INPUT) / HID forensics: strictly trial/advisory
+	// with zero risk by default and never standalone auto-ban or auto-kick even if promoted.
+	RuleInputAnomaly: true,
 }
 
 // Triable reports whether a rule can be put on trial: it is a rule of the table whose

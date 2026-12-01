@@ -264,6 +264,28 @@ enum FindingCode {
   // a full path; empty for memory regions), file_sha256 = SHA-256 of the matched module
   // file when read from disk (empty for memory regions).
   FINDING_CODE_YARA_MATCH = 20;
+  // User-mode Raw Input (WM_INPUT) mouse/HID forensics anomaly (strictly mouse/pointer
+  // metadata and kinematics; never keyboard events, device serials, or user paths).
+  // a = InputAnomalyFlag bitmask, b = packed bounded counters (bits 0-15: null-device
+  // events, bits 16-31: LLMHF_INJECTED events, bits 32-39: concurrent active mice,
+  // bits 40-47: suspicious HID VID/PID profile matches, bits 48-63: polling quantization
+  // score x1000), detail = sanitized ASCII indicator summary (<= 47 bytes).
+  FINDING_CODE_INPUT_ANOMALY = 21;
+}
+
+// Indicator bitmask carried in Finding.a for FINDING_CODE_INPUT_ANOMALY.
+enum InputAnomalyFlag {
+  INPUT_ANOMALY_FLAG_NONE = 0;
+  // Burst of raw mouse events with hDevice == NULL (synthetic/injected stream).
+  INPUT_ANOMALY_FLAG_NULL_DEVICE_BURST = 1;
+  // Burst of WH_MOUSE_LL LLMHF_INJECTED / LLMHF_LOWER_IL_INJECTED events.
+  INPUT_ANOMALY_FLAG_LLMHF_INJECTED = 2;
+  // Multiple distinct mouse HID handles active within the same activity window.
+  INPUT_ANOMALY_FLAG_CONCURRENT_MICE = 4;
+  // Mouse HID device matching a configurable microcontroller USB VID/PID profile.
+  INPUT_ANOMALY_FLAG_SUSPICIOUS_HID_PROFILE = 8;
+  // Anomalous polling-interval quantization / fixed-period synthetic cadence.
+  INPUT_ANOMALY_FLAG_POLLING_QUANTIZATION = 16;
 }
 
 // Which kind of game-process target a FINDING_CODE_YARA_MATCH matched (Finding.b >> 48 & 0xff).

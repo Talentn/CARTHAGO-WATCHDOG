@@ -299,6 +299,8 @@ func (c Config) ClassifyFinding(code uint32, a, b uint64, detail string) (Eviden
 			Summary: fmt.Sprintf("the SDK's own %s in memory differs from its file at %#x; a signal about the scanner and never proof", what, a)}, true
 	case pb.FindingCode_FINDING_CODE_YARA_MATCH:
 		return classifyYara(a, b, detail, "")
+	case pb.FindingCode_FINDING_CODE_INPUT_ANOMALY:
+		return c.ClassifyInputAnomalyFinding(&pb.Finding{Code: code, A: a, B: b, Detail: detail})
 	case pb.FindingCode_FINDING_CODE_MITIGATIONS, pb.FindingCode_FINDING_CODE_MODULE_LOADED, pb.FindingCode_FINDING_CODE_THREAD_START_LOADER,
 		pb.FindingCode_FINDING_CODE_MODULE_FILE:
 		// A module's file hash is evidence only when the pipeline finds it on the studio's

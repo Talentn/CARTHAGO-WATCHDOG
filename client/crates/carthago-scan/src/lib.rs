@@ -11,6 +11,7 @@ pub mod hook;
 pub mod link;
 pub mod paths;
 pub mod pe;
+pub mod raw_input;
 pub mod seen;
 pub mod selfcheck;
 pub mod signature;
@@ -54,6 +55,7 @@ pub fn phase1_jobs_with_yara(
         Box::new(jobs::OverlayWindows::new()),
         Box::new(jobs::DebuggerSignals::new()),
         Box::new(jobs::VulnerableDrivers::new()),
+        Box::new(jobs::InputForensics::new()),
         Box::new(jobs::SelfCheck::new()),
     ];
     if let Some(rules) = yara_rules {

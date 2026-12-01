@@ -660,6 +660,8 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			e, ok = p.cfg.Rules.ClassifyYaraFinding(f)
 		case pb.FindingCode_FINDING_CODE_VULNERABLE_DRIVER:
 			e, ok = p.cfg.Rules.ClassifyVulnerableDriverFinding(f)
+		case pb.FindingCode_FINDING_CODE_INPUT_ANOMALY:
+			e, ok = p.cfg.Rules.ClassifyInputAnomalyFinding(f)
 		default:
 			e, ok = p.cfg.Rules.ClassifyFinding(f.Code, f.A, f.B, f.Detail)
 		}
@@ -710,6 +712,17 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 				}
 			} else if base != "" {
 				fields["match_kind"] = string(byovd.MatchName)
+			}
+		}
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_INPUT_ANOMALY { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+			if parsed, valid := analyzer.ParseInputAnomaly(f.A, f.B, f.Detail); valid {
+				fields["detail"] = parsed.Detail
+				fields["input_flags"] = parsed.IndicatorNames
+				fields["null_device_events"] = parsed.NullDeviceEvents
+				fields["injected_events"] = parsed.InjectedEvents
+				fields["concurrent_mice"] = parsed.ConcurrentMice
+				fields["suspicious_hid_count"] = parsed.SuspiciousHIDCount
+				fields["quantization_score_x1000"] = parsed.QuantizationX1000
 			}
 		}
 		if sum != "" {
