@@ -223,3 +223,111 @@ func TestBackupTo(t *testing.T) {
 		t.Fatalf("sessions in the backup: %+v, %v", got, err)
 	}
 }
+
+// Default-on hygiene: ended sessions that never sent a heartbeat or produced evidence,
+// their orphaned device keys, and expired spent_tickets are removed without touching any
+// session that ever sent telemetry/evidence or is held by a ban, proposal or label.
+func TestPruneEmptySessions(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.UnixMilli(1_790_000_000_000).UTC()
+	old, cutoff := now.Add(-48*time.Hour), now.Add(-24*time.Hour)
+
+	for _, d := range []string{"d-empty", "d-hb", "d-ev", "d-held", "d-active", "d-recent"} {
+		if err := s.UpsertDevice(ctx, &Device{DeviceID: d, TenantID: "t1", KeyAlg: 1, PublicKey: []byte{1}, FirstSeen: old, LastSeen: old}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.UpsertDevice(ctx, &Device{DeviceID: "d-recent", TenantID: "t1", KeyAlg: 1, PublicKey: []byte{1}, FirstSeen: now, LastSeen: now}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(id, player, dev string, state SessionState, at time.Time) {
+		t.Helper()
+		if err := s.PutSession(ctx, &Session{SessionID: id, TenantID: "t1", PlayerHash: player, DeviceID: dev, State: state, CreatedAt: at, ExpiresAt: at.Add(time.Hour), LastHeartbeat: at}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddAttestation(ctx, &Attestation{SessionID: id, DeviceID: dev, VerifiedAt: at, CodeIntegrity: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("s-empty", "p-empty", "d-empty", SessionKicked, old)
+	put("s-hb", "p-hb", "d-hb", SessionClosed, old)
+	if err := s.PutTelemetry(ctx, &Telemetry{SessionID: "s-hb", UpdatedAt: old}); err != nil {
+		t.Fatal(err)
+	}
+	put("s-ev", "p-ev", "d-ev", SessionClosed, old)
+	if err := s.AddEvidence(ctx, []Evidence{{TenantID: "t1", PlayerHash: "p-ev", SessionID: "s-ev", Source: "client", Rule: "r", Summary: "s", ObservedAt: old}}); err != nil {
+		t.Fatal(err)
+	}
+	put("s-held", "p-held", "d-held", SessionKicked, old)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1', 's-held', 'p-held', 'cleared', ?)`, ms(old)); err != nil {
+		t.Fatal(err)
+	}
+	put("s-active", "p-active", "d-active", SessionActive, old)
+	put("s-recent", "p-recent", "d-recent", SessionClosed, now)
+
+	// One expired spent ticket and one still valid.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO spent_tickets (tenant_id, nonce, expires_ms) VALUES ('t1', 'old-nonce', ?), ('t1', 'new-nonce', ?)`, ms(old), ms(now.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := s.PruneEmptySessions(ctx, cutoff, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Sessions != 1 || rep.Devices != 1 || rep.Rows["attestations"] != 1 || rep.Rows["spent_tickets"] != 1 {
+		t.Fatalf("unexpected empty-session prune report: %+v (%v)", rep, rep.Tables())
+	}
+	var left int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&left); err != nil || left != 5 {
+		t.Fatalf("sessions left = %d (err %v), want 5", left, err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM spent_tickets`).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("spent_tickets left = %d (err %v), want 1", left, err)
+	}
+	// Running again is a no-op.
+	again, err := s.PruneEmptySessions(ctx, cutoff, 10)
+	if err != nil || again.Total() != 0 {
+		t.Fatalf("second empty-session run: %v, %v", again.Tables(), err)
+	}
+}
+
+// PruneBefore also cleans up unlinked gameplay_sessions, finished old matches, and expired
+// spent_tickets so per-match tables do not grow without bound.
+func TestPruneBeforeMatchesAndTickets(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.UnixMilli(1_790_000_000_000).UTC()
+	old, cutoff := now.Add(-100*24*time.Hour), now.Add(-90*24*time.Hour)
+
+	if _, err := s.AdvanceMatch(ctx, "t1", "m-old", 1, old, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdvanceMatch(ctx, "t1", "m-new", 1, now, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertGameplaySummaries(ctx, []GameplaySummary{
+		{TenantID: "t1", MatchID: "m-old", Slot: 1, PlayerHash: "bot:1", UpdatedAt: old},
+		{TenantID: "t1", MatchID: "m-new", Slot: 1, PlayerHash: "bot:1", UpdatedAt: now},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO spent_tickets (tenant_id, nonce, expires_ms) VALUES ('t1', 'n-old', ?), ('t1', 'n-new', ?)`, ms(old), ms(now)); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := s.PruneBefore(ctx, cutoff, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Rows["gameplay_sessions"] != 1 || rep.Rows["matches"] != 1 || rep.Rows["spent_tickets"] != 1 {
+		t.Fatalf("expected 1 each of gameplay_sessions/matches/spent_tickets pruned, got %v", rep.Tables())
+	}
+}

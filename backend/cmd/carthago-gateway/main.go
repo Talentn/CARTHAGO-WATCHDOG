@@ -394,6 +394,15 @@ func main() {
 			}
 		}
 	}()
+	if *ops.pruneEmptyAfter > 0 {
+		if ep, ok := st.(emptyPruner); ok {
+			proc.background.Add(1)
+			go func() {
+				defer proc.background.Done()
+				hygieneLoop(ctx, ep, *ops.pruneEmptyAfter, gw.Metrics(), log, time.Now)
+			}()
+		}
+	}
 	if *ops.retentionDays > 0 {
 		if pr, ok := st.(pruner); ok {
 			log.Info("retention: ended sessions and what was kept with them are removed once they are older than the period", "days", *ops.retentionDays)

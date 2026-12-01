@@ -41,6 +41,42 @@ type pruner interface {
 	PruneBefore(ctx context.Context, before time.Time, batch int) (store.PruneReport, error)
 }
 
+type emptyPruner interface {
+	PruneEmptySessions(ctx context.Context, before time.Time, batch int) (store.PruneReport, error)
+}
+
+// hygieneLoop prunes ended sessions that never sent a heartbeat or evidence, orphaned
+// device keys, and expired spent_tickets on a short default-on schedule until ctx ends.
+func hygieneLoop(ctx context.Context, st emptyPruner, after time.Duration, reg *metrics.Registry, log *slog.Logger, now func() time.Time) {
+	hygieneRuns(ctx, st, after, reg, log, now, retentionFirstRun, retentionEvery)
+}
+
+func hygieneRuns(ctx context.Context, st emptyPruner, after time.Duration, reg *metrics.Registry, log *slog.Logger, now func() time.Time, first, every time.Duration) {
+	rows := reg.Counter("carthago_hygiene_rows_pruned_total", "Rows removed by empty-session and expired-ticket hygiene.")
+	wait := time.NewTimer(first)
+	defer wait.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wait.C:
+		}
+		rep, err := st.PruneEmptySessions(ctx, now().Add(-after), retentionBatch)
+		rows.With().Add(float64(rep.Total()))
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			log.Warn("hygiene: empty-session pruning failed; it runs again in an hour", "err", err, "removed_before_the_error", rep.Total())
+		default:
+			if rep.Total() > 0 {
+				log.Info("hygiene: pruned empty sessions and expired tickets", "older_than", after.String(), "sessions", rep.Sessions, "devices", rep.Devices, "rows", strings.Join(rep.Tables(), " "))
+			}
+		}
+		wait.Reset(every)
+	}
+}
+
 // retentionLoop prunes a minute after the start and then every hour, until ctx ends.
 func retentionLoop(ctx context.Context, st pruner, days int, reg *metrics.Registry, log *slog.Logger, now func() time.Time) {
 	retentionRuns(ctx, st, days, reg, log, now, retentionFirstRun, retentionEvery)

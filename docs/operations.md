@@ -220,12 +220,27 @@ opens the copy without a gateway.
 
 ## Retention
 
-By default nothing below is ever deleted. `-retention-days N` (at least 90) makes the
-gateway remove, a minute after its start and then every hour:
+SQLite tables fall into three groups for growth and pruning:
+
+| Data | Default (no flags) | With `-retention-days N` (≥ 90) |
+|---|---|---|
+| Raw gameplay v2 batches (`gameplay_batches`) | Pruned after 72 h (pipeline) | Same |
+| Match replays (`match_replays`, `match_replay_players`) | Pruned after 30 days (pipeline) | Same |
+| Behaviour findings (`toxicity_findings`) and player reports (`player_reports`) | Pruned after 90 days | Same |
+| Dashboard sessions (`dashboard_sessions`) | Pruned when expired or idle | Same |
+| Ended sessions with **no telemetry and no evidence** (abandoned handshakes), their attestations/orphaned devices, and expired `spent_tickets` nonces | Pruned after 24 h (`-prune-empty-after`, `0` disables; metric `carthago_hygiene_rows_pruned_total`) | Same |
+| Ended sessions with telemetry/evidence, attestations, driver lists, Oracle scores/verdicts, unlinked evidence, unlinked `gameplay_sessions`, finished `matches`, unused `devices` | Kept until `-retention-days` or `carthago-gateway prune` is run | Pruned hourly once older than N days (held if an active ban, open proposal, or label needs them) |
+| Dashboard audit log (`dashboard_audit`) | Kept | Pruned when `-dashboard-audit-retention` is set and an external audit journal is configured |
+| Bans, proposals, appeals, labels, review cases, economy ledger, dashboard accounts | Kept (record of decisions) | Kept (record of decisions) |
+
+`-retention-days N` (at least 90) makes the gateway remove, a minute after its start and
+then every hour:
 
 - ended sessions older than N days, with their attestations, telemetry, evidence, driver
   lists and Oracle scores;
 - evidence older than N days that names no session on record;
+- unlinked `gameplay_sessions`, finished `matches` with no remaining batches/replays, and
+  expired `spent_tickets` older than N days;
 - device keys not seen for N days that no remaining session, attestation or ban names.
 
 Held, whatever their age: the sessions and evidence of a player or device with a ban that

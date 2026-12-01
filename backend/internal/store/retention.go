@@ -67,6 +67,14 @@ const heldSQL = `(EXISTS (SELECT 1 FROM bans b WHERE b.tenant_id = s.tenant_id A
 
 const oldSessionSQL = `s.state <> 'active' AND s.created_ms < ? AND s.last_heartbeat_ms < ?`
 
+// emptySessionSQL matches ended sessions that never produced telemetry or evidence
+// (for example abandoned connections or handshake churn). They carry no forensic value
+// once ended and can be pruned on a short default-on schedule without touching any
+// session that ever sent a heartbeat or evidence.
+const emptySessionSQL = oldSessionSQL + `
+	AND NOT EXISTS (SELECT 1 FROM session_telemetry t WHERE t.session_id = s.session_id)
+	AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.session_id = s.session_id)`
+
 // sessionTables are the tables that hold rows of one session, found in the schema so
 // that a table a later migration adds is pruned with its session. The value says whether
 // the table also has a tenant_id column.
@@ -126,7 +134,7 @@ func (s *SQLite) PruneBefore(ctx context.Context, before time.Time, batch int) (
 	sort.Strings(names)
 
 	for {
-		n, err := s.pruneSessions(ctx, cut, batch, names, tables, &rep)
+		n, err := s.pruneSessions(ctx, false, cut, batch, names, tables, &rep)
 		if err != nil {
 			return rep, err
 		}
@@ -156,6 +164,27 @@ func (s *SQLite) PruneBefore(ctx context.Context, before time.Time, batch int) (
 			return rep, err
 		}
 	}
+	if res, err := s.db.ExecContext(ctx, `DELETE FROM gameplay_sessions WHERE updated_ms < ?
+		AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = gameplay_sessions.session_id)
+		AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.tenant_id = gameplay_sessions.tenant_id AND b.player_hash = gameplay_sessions.player_hash AND b.lifted_ms = 0 AND (b.expires_ms = 0 OR b.expires_ms >= ?))
+		AND NOT EXISTS (SELECT 1 FROM ban_proposals p WHERE p.tenant_id = gameplay_sessions.tenant_id AND p.player_hash = gameplay_sessions.player_hash AND p.state = 'open')`, cut, cut); err != nil {
+		return rep, err
+	} else if n, _ := res.RowsAffected(); n > 0 {
+		rep.Rows["gameplay_sessions"] += n
+	}
+	if res, err := s.db.ExecContext(ctx, `DELETE FROM matches WHERE updated_ms < ?
+		AND NOT EXISTS (SELECT 1 FROM gameplay_sessions g WHERE g.tenant_id = matches.tenant_id AND g.match_id = matches.match_id)
+		AND NOT EXISTS (SELECT 1 FROM gameplay_batches b WHERE b.tenant_id = matches.tenant_id AND b.match_id = matches.match_id)
+		AND NOT EXISTS (SELECT 1 FROM match_replays r WHERE r.tenant_id = matches.tenant_id AND r.match_id = matches.match_id)`, cut); err != nil {
+		return rep, err
+	} else if n, _ := res.RowsAffected(); n > 0 {
+		rep.Rows["matches"] += n
+	}
+	if res, err := s.db.ExecContext(ctx, `DELETE FROM spent_tickets WHERE expires_ms < ?`, cut); err != nil {
+		return rep, err
+	} else if n, _ := res.RowsAffected(); n > 0 {
+		rep.Rows["spent_tickets"] += n
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE last_seen_ms < ?
 		AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.device_id = devices.device_id)
 		AND NOT EXISTS (SELECT 1 FROM attestations a WHERE a.device_id = devices.device_id)
@@ -169,13 +198,67 @@ func (s *SQLite) PruneBefore(ctx context.Context, before time.Time, batch int) (
 	return rep, err
 }
 
-func (s *SQLite) pruneSessions(ctx context.Context, cut int64, batch int, names []string, tenantCol map[string]bool, rep *PruneReport) (int, error) {
+// PruneEmptySessions removes ended sessions older than before that never sent a heartbeat
+// or produced evidence (and are not held by a ban, proposal or label), along with their
+// orphaned device keys and expired spent player-ticket nonces. Safe to run on a short
+// default-on schedule even when -retention-days is off.
+func (s *SQLite) PruneEmptySessions(ctx context.Context, before time.Time, batch int) (PruneReport, error) {
+	rep := PruneReport{Rows: map[string]int64{}}
+	if batch <= 0 {
+		batch = 200
+	}
+	cut := ms(before)
+	tables, err := s.sessionTables(ctx)
+	if err != nil {
+		return rep, err
+	}
+	names := make([]string, 0, len(tables))
+	for t := range tables {
+		names = append(names, t)
+	}
+	sort.Strings(names)
+	for {
+		n, err := s.pruneSessions(ctx, true, cut, batch, names, tables, &rep)
+		if err != nil {
+			return rep, err
+		}
+		if n < batch {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
+	}
+	if res, err := s.db.ExecContext(ctx, `DELETE FROM spent_tickets WHERE expires_ms < ?`, cut); err != nil {
+		return rep, err
+	} else if n, _ := res.RowsAffected(); n > 0 {
+		rep.Rows["spent_tickets"] += n
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM devices WHERE last_seen_ms < ?
+		AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.device_id = devices.device_id)
+		AND NOT EXISTS (SELECT 1 FROM attestations a WHERE a.device_id = devices.device_id)
+		AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.device_id = devices.device_id AND b.lifted_ms = 0 AND (b.expires_ms = 0 OR b.expires_ms >= ?))`, cut, cut)
+	if err != nil {
+		return rep, err
+	}
+	rep.Devices, _ = res.RowsAffected()
+	if rep.Devices > 0 {
+		rep.Rows["devices"] = rep.Devices
+	}
+	return rep, nil
+}
+
+func (s *SQLite) pruneSessions(ctx context.Context, emptyOnly bool, cut int64, batch int, names []string, tenantCol map[string]bool, rep *PruneReport) (int, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT s.session_id, s.tenant_id FROM sessions s WHERE `+oldSessionSQL+` AND NOT `+heldSQL+` ORDER BY s.created_ms LIMIT ?`, cut, cut, cut, batch)
+	q := `SELECT s.session_id, s.tenant_id FROM sessions s WHERE ` + oldSessionSQL + ` AND NOT ` + heldSQL + ` ORDER BY s.created_ms LIMIT ?`
+	if emptyOnly {
+		q = `SELECT s.session_id, s.tenant_id FROM sessions s WHERE ` + emptySessionSQL + ` AND NOT ` + heldSQL + ` ORDER BY s.created_ms LIMIT ?`
+	}
+	rows, err := tx.QueryContext(ctx, q, cut, cut, cut, batch)
 	if err != nil {
 		return 0, err
 	}
