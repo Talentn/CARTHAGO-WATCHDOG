@@ -99,7 +99,8 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8750", "listen address")
 	dataDir := flag.String("data", "gateway-data", "directory for keys, public-keys.json and the SQLite database")
 	storeKind := flag.String("store", "sqlite", "sqlite | memory")
-	flag.Var(tenants, "tenant", "tenant=server-key (repeatable); default demo=demo-server-key")
+	flag.Var(tenants, "tenant", "tenant=server-key (repeatable); default demo=demo-server-key. The key shows in the host's process list: use -tenant-keys or CARTHAGO_TENANT_KEYS outside a loopback demo")
+	tenantFile := flag.String("tenant-keys", "", "file of studio=server-key lines (mode 0600, # comments); a studio may appear more than once while replacing a key")
 	hbInterval := flag.Duration("hb-interval", 15*time.Second, "client heartbeat interval")
 	hbTimeout := flag.Duration("hb-timeout", 45*time.Second, "heartbeat deadline before a kick")
 	ttl := flag.Duration("token-ttl", 15*time.Minute, "session token lifetime")
@@ -139,16 +140,25 @@ func main() {
 	ops := opsFlagSet(flag.CommandLine)
 	trialCfg := trialFlagSet(flag.CommandLine)
 	flag.Parse()
-	if len(tenants) == 0 {
-		tenants["demo"] = demoServerKey
+	serverKeys, err := loadTenantKeys(tenants, *tenantFile, os.Getenv(envTenantKeys))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "carthago-gateway:", err)
+		os.Exit(2)
+	}
+	if serverKeys.empty() {
+		serverKeys.keys["demo"] = []string{demoServerKey}
 		if len(dashKeys) == 0 && *dashListen != "" && gateway.IsLoopbackListen(*dashListen) {
 			dashKeys["demo"] = demoDashboardKey
 		}
 	}
+	if err := serverKeys.check(*listen); err != nil {
+		fmt.Fprintln(os.Stderr, "carthago-gateway:", err)
+		os.Exit(2)
+	}
 	// A dashboard that serves HTTPS itself is as good as one behind a TLS proxy.
 	*dashSecure = *dashSecure || dashAuthOpts.tls()
 	dashAuthOpts.dataDir, dashAuthOpts.memory = *dataDir, *storeKind != "sqlite"
-	if err := checkExposure(*listen, *dashListen, tenants, dashKeys, *dashSecure); err != nil {
+	if err := checkExposure(*listen, *dashListen, serverKeys.primary(), dashKeys, *dashSecure); err != nil {
 		fmt.Fprintln(os.Stderr, "carthago-gateway:", err)
 		os.Exit(2)
 	}
@@ -165,6 +175,9 @@ func main() {
 		level = slog.LevelDebug
 	}
 	log := newLogger(*ops.logFormat, level, os.Stderr)
+	if w := serverKeys.commandLineWarning(*listen); w != "" {
+		log.Warn(w, "tenants", strings.Join(serverKeys.onCommandLine, ",")) // #nosec G706 -- w is a static string and tenants are operator-supplied startup flags
+	}
 
 	keys, err := gateway.LoadOrCreateKeys(*dataDir)
 	if err != nil {
@@ -285,7 +298,7 @@ func main() {
 		challengeEvery = -1
 	}
 	gw = gateway.New(gateway.Config{
-		Tenants: tenants, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
+		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reportService(st, *ops.reportsPerHour), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
 		ReattestEvery: reattestEvery, AttestMaxAge: attestAge,
@@ -371,7 +384,7 @@ func main() {
 		scheme = "wss"
 	}
 	log.Info("Carthago Gateway listening", "addr", *listen, "scheme", scheme, "tls_spki_sha256", strings.Join(keys.TLSPins, ","), "store", *storeKind, "public_keys", pubPath,
-		"identity_kid", keys.IdentityKID, "token_kid", keys.TokenKID, "tenants", len(tenants), "hb_interval", *hbInterval, "hb_timeout", *hbTimeout)
+		"identity_kid", keys.IdentityKID, "token_kid", keys.TokenKID, "tenants", len(serverKeys.keys), "hb_interval", *hbInterval, "hb_timeout", *hbTimeout)
 	// ListenAndServe returns as soon as a shutdown begins, not when it is done: main
 	// waits for the signal here and for the whole of process.stop after it.
 	listenErr := make(chan error, 1)

@@ -29,6 +29,10 @@ import (
 type Config struct {
 	// Tenants maps tenant id to the server API key its game servers authenticate with.
 	Tenants map[string]string
+	// MoreServerKeys are further server keys a tenant's game servers are accepted with,
+	// so a studio can replace a key with an overlap period. A tenant must also be in
+	// Tenants.
+	MoreServerKeys map[string][]string
 
 	HeartbeatInterval time.Duration
 	HeartbeatTimeout  time.Duration

@@ -8,6 +8,31 @@ it is kept. The measurements behind the capacity figures are in
 The store is SQLite: one file, `gateway.db`, in the data directory (`-data`), next to the
 gateway's keys. One gateway process owns a data directory.
 
+## Server keys
+
+A studio's server key authenticates its game servers (`/v1/gs`, `/v1/ingest`, `/v1/economy`,
+`/v1/reports`, `/v1/maps`, `/v1/shadow`, `/v1/appeals`, `/v1/review`). Outside a loopback
+demo, keep it off the command line — a `-tenant` flag is visible to every user on the host
+in `ps` and `/proc/<pid>/cmdline`.
+
+- `-tenant-keys FILE`: one `studio=KEY` per line (`#` comments and blank lines are
+  ignored). On Unix the gateway refuses the file unless its permissions are `0600` (no
+  group or world access).
+- `CARTHAGO_TENANT_KEYS`: `studio=KEY` entries separated by commas or whitespace.
+- `-tenant studio=KEY`: kept for local demos; on any non-loopback listener the gateway logs
+  a warning on startup.
+
+Every key on a non-loopback listener must be at least 16 random characters and not the demo
+key, and no two studios may share a key.
+
+A studio may appear more than once across the file or environment; every listed key is
+accepted in constant time. To replace a studio's server key without an outage:
+
+1. Add a second `studio=NEW_KEY` line to the `-tenant-keys` file alongside the old one and
+   restart the gateway.
+2. Roll `NEW_KEY` out to the studio's game servers and backend.
+3. Remove the old `studio=OLD_KEY` line and restart the gateway again.
+
 ## Health
 
 | Path | Where | Answer |

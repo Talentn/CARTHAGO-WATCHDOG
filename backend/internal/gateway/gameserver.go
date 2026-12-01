@@ -55,7 +55,8 @@ func (c *gsConn) reply(ctx context.Context, m *pb.GsServerMsg) {
 // tenantForServerKey maps a server API key to its tenant. Keys are compared as SHA-256
 // digests in constant time against every tenant, so neither a key's length nor which
 // tenant matched shows in the timing. Two tenants must not share a key (the gateway
-// refuses such a configuration at startup); if they do, no tenant matches.
+// refuses such a configuration at startup); if they do, no tenant matches. A tenant may
+// have more than one key (Config.MoreServerKeys), each of which selects it.
 func (g *Gateway) tenantForServerKey(auth string) (string, bool) {
 	key, ok := strings.CutPrefix(auth, "Bearer ")
 	if !ok || key == "" {
@@ -63,11 +64,27 @@ func (g *Gateway) tenantForServerKey(auth string) (string, bool) {
 	}
 	got := sha256.Sum256([]byte(key))
 	found, matches := "", 0
-	for tenant, k := range g.cfg.Tenants {
+	check := func(tenant, k string) {
+		if k == "" {
+			return
+		}
 		want := sha256.Sum256([]byte(k))
-		if subtle.ConstantTimeCompare(want[:], got[:]) == 1 && k != "" {
-			found = tenant
-			matches++
+		if subtle.ConstantTimeCompare(want[:], got[:]) == 1 {
+			if found != tenant {
+				matches++
+				found = tenant
+			}
+		}
+	}
+	for tenant, k := range g.cfg.Tenants {
+		check(tenant, k)
+	}
+	for tenant, more := range g.cfg.MoreServerKeys {
+		if _, known := g.cfg.Tenants[tenant]; !known {
+			continue
+		}
+		for _, k := range more {
+			check(tenant, k)
 		}
 	}
 	return found, matches == 1

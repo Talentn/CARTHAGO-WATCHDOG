@@ -197,7 +197,11 @@ To let the gateway check a client's own SDK code, register the SDK file a studio
 and `sdk remove`). With no build registered the code challenges are not asked and nothing
 is flagged.
 
-Useful flags: `-tenant id=server-key` and `-dashboard-key id=demo-key` (both repeatable; the
+Useful flags: `-tenant-keys file` (preferred outside a loopback demo: one `id=server-key`
+per line, mode `0600`, `#` comments; a studio may appear more than once while replacing a
+key), `CARTHAGO_TENANT_KEYS` (`id=server-key` entries separated by commas or whitespace),
+`-tenant id=server-key` (kept for a loopback demo; warned about on any other listener because
+the key shows in the host's process list), `-dashboard-key id=demo-key` (repeatable; the
 dashboard key is the demo login described above),
 `-store memory`, `-auto-kick` (critical integrity evidence only),
 `-scan-challenge-every 1m` (how often a client is asked to prove its scanner runs; 0 never),

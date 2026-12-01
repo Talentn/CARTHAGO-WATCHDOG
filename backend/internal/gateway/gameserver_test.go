@@ -92,3 +92,25 @@ func TestServerKeySelectsExactlyOneTenant(t *testing.T) {
 		}
 	}
 }
+
+func TestServerKeyOverlapForRotation(t *testing.T) {
+	g := &Gateway{cfg: Config{
+		Tenants:        map[string]string{"a": "old-key-a", "b": "key-b"},
+		MoreServerKeys: map[string][]string{"a": {"new-key-a", "old-key-a"}, "ghost": {"ghost-key"}, "b": {"shared"}, "a2": {"x"}},
+	}}
+	// Both keys of tenant a select a; an unknown tenant in MoreServerKeys is ignored.
+	for auth, want := range map[string]string{
+		"Bearer old-key-a": "a", "Bearer new-key-a": "a", "Bearer key-b": "b", "Bearer shared": "b",
+		"Bearer ghost-key": "", "Bearer x": "",
+	} {
+		got, ok := g.tenantForServerKey(auth)
+		if (ok && got != want) || ok != (want != "") {
+			t.Errorf("%q: tenant %q ok=%v, want %q", auth, got, ok, want)
+		}
+	}
+	// A secondary key that matches another tenant's key must refuse both.
+	g.cfg.MoreServerKeys["a"] = append(g.cfg.MoreServerKeys["a"], "shared")
+	if got, ok := g.tenantForServerKey("Bearer shared"); ok {
+		t.Errorf("shared key across Tenants/MoreServerKeys matched %q", got)
+	}
+}
