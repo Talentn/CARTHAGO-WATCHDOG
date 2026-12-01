@@ -486,8 +486,9 @@ mod win {
         // for as long as the game runs.
         rt.set_activity(Activity::Gameplay);
         let (notice_tx, notices) = channel::<Notice>();
-        rt.set_notice_callback(Some(Box::new(move |n| {
-            let _ = notice_tx.send(n.clone());
+        let notice_tx = std::sync::Mutex::new(notice_tx);
+        rt.set_notice_callback(Some(Arc::new(move |n| {
+            let _ = notice_tx.lock().unwrap().send(n.clone());
         })));
         let mut alerts = Vec::new();
         let mut alerts_raised = 0u32;

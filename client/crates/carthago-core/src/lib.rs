@@ -177,7 +177,7 @@ impl Drop for Ready {
     }
 }
 
-pub type NoticeFn = Box<dyn Fn(&Notice) + Send>;
+pub type NoticeFn = Arc<dyn Fn(&Notice) + Send + Sync>;
 
 /// Notices kept for [`Runtime::poll_notice`]; the gateway sends one per category.
 const NOTICE_QUEUE: usize = 8;
@@ -1288,7 +1288,8 @@ fn accept_notice(inner: &Inner, n: &pb::EnforcementNotice, session_id: &[u8]) {
         }
         q.push_back(notice.clone());
     }
-    if let Some(cb) = lock(&inner.notice_cb).as_ref() {
+    let cb = lock(&inner.notice_cb).clone();
+    if let Some(cb) = cb {
         cb(&notice);
     }
 }
@@ -1894,6 +1895,73 @@ mod tests {
         assert!(
             rx.try_recv().is_err(),
             "the cleared callback was called again"
+        );
+        rt.shutdown();
+    }
+
+    #[test]
+    fn the_notice_callback_runs_without_the_lock() {
+        use ed25519_dalek::Signer;
+        use prost::Message;
+
+        let gw = carthago_testgw::TestGateway::start();
+        let rt = Arc::new(
+            Runtime::start(Config {
+                tenant_id: "demo".into(),
+                build_id: "test".into(),
+                gateway_url: gw.url(),
+                server_identity: gw.identity(),
+                tls_pins: Vec::new(),
+                allow_tpm: false,
+                log: None,
+                mitigations: MitigationProfile::Off,
+                input_monitor: false,
+                jobs: Some(Box::new(Vec::new)),
+                reconnect: None,
+            })
+            .unwrap(),
+        );
+        let sk = carthago_crypto::SigningKey::from_bytes(&[0x42; 32]);
+        let session_id = [0x11u8; 16];
+        let body = pb::EnforcementNoticeBody {
+            notice_id: [0x22u8; 16].to_vec(),
+            session_id: session_id.to_vec(),
+            tenant_id: "demo".into(),
+            player_id_hash: "p".into(),
+            issued_at_ms: 1_800_000_000_000,
+            category: crate::notice::CATEGORY_TEST,
+            severity: crate::notice::SEVERITY_NOTICE,
+        }
+        .encode_to_vec();
+        let wire = pb::EnforcementNotice {
+            server_sig: sk
+                .sign(&carthago_crypto::notice_sig_input(&body))
+                .to_bytes()
+                .to_vec(),
+            server_key_id: carthago_crypto::key_id(&sk.verifying_key()),
+            body,
+        };
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let rt2 = rt.clone();
+        rt.set_notice_callback(Some(Arc::new(move |n: &Notice| {
+            // Re-entering set_notice_callback while inside the callback would deadlock
+            // if notice_cb's mutex were still held.
+            rt2.set_notice_callback(None);
+            tx.lock().unwrap().send(n.category).unwrap();
+        })));
+        let rt2 = rt.clone();
+        let wire2 = wire.clone();
+        within(
+            Duration::from_secs(10),
+            "notice callback that clears itself",
+            move || accept_notice(&rt2.inner, &wire2, &session_id),
+        );
+        assert_eq!(rx.try_recv().unwrap(), crate::notice::CATEGORY_TEST);
+        accept_notice(&rt.inner, &wire, &session_id);
+        assert!(
+            rx.try_recv().is_err(),
+            "the cleared notice callback was called again"
         );
         rt.shutdown();
     }

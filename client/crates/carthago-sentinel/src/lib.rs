@@ -718,7 +718,7 @@ pub extern "C" fn carthago_set_notice_callback(cb: Option<CarthagoNoticeCb>, use
         let Some(rt) = runtime() else { return };
         let user = UserPtr(user);
         rt.set_notice_callback(cb.map(|f| {
-            Box::new(move |n: &carthago_core::Notice| {
+            Arc::new(move |n: &carthago_core::Notice| {
                 let user = user;
                 let c = c_notice(n);
                 unsafe { f(&c, user.0) };
