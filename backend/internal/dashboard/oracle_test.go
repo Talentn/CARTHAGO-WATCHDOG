@@ -201,7 +201,7 @@ func TestOracleCardOnSessionPage(t *testing.T) {
 func TestOracleSecretsAreNotServed(t *testing.T) {
 	f := newOracleFixture(t, testOracle)
 	c := f.login(t, "demo", "demo-key")
-	for _, p := range []string{"/", "/sessions", "/sessions/bbbb2222", "/sessions/aaaa1111", "/players", "/players/bob", "/players?all=1", "/evidence/" + itoa(int(f.bob))} {
+	for _, p := range []string{"/", "/sessions", "/sessions/bbbb2222", "/sessions/aaaa1111", "/players", "/players/bob", "/players?all=1", "/oracle", "/oracle?all=1", "/evidence/" + itoa(int(f.bob))} {
 		body := f.do("GET", p, c, nil, nil).Body.String()
 		for _, secret := range []string{"0.4242", "7.7171", "aim_snap_rate", "integrity_findings", "P-0123456789", "S-abcdef0123", `"schema"`, "threshold", "0.874", "3.1"} {
 			if strings.Contains(body, secret) {
@@ -209,7 +209,7 @@ func TestOracleSecretsAreNotServed(t *testing.T) {
 			}
 		}
 	}
-	for _, p := range []string{"/oracle", "/oracle/manifest.json", "/static/manifest.json", "/static/behaviour-model.json", "/static/prompts/system.txt",
+	for _, p := range []string{"/oracle/manifest.json", "/oracle/behaviour-model.json", "/static/manifest.json", "/static/behaviour-model.json", "/static/prompts/system.txt",
 		"/static/../oracle/manifest.json", "/sessions/bbbb2222/case", "/sessions/bbbb2222/features", "/sessions/bbbb2222/label"} {
 		if w := f.do("GET", p, c, nil, nil); w.Code == 200 {
 			t.Errorf("GET %s answered 200", p)

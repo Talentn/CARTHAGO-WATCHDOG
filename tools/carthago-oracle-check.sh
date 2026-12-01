@@ -222,14 +222,16 @@ sed -n '1,3p' "$run/export.log"
 step "check what stays secret"
 secrets=("review analyst of Carthago Oracle" "Decide with these steps" "aim_snap_rate" "integrity_findings" "reaction_vs_lobby" '"case_schema"' '"thresholds"' "cited_evidence")
 [[ ${#review} -ge 5 ]] && secrets+=("$review")
-urls=(/ /sessions /players "/players?all=1" "/players/$(player 4)" "/sessions/$(session 4)" "/sessions/$(session 10)" "/sessions/$(session 1)" /static/app.css)
+urls=(/ /sessions /players "/players?all=1" /oracle "/oracle?all=1" "/players/$(player 4)" "/sessions/$(session 4)" "/sessions/$(session 10)" "/sessions/$(session 1)" /static/app.css)
 for u in "${urls[@]}"; do
   body=$(curl -sf -b "$jar" "http://127.0.0.1:$dash_port$u") || fail "GET $u"
   for sct in "${secrets[@]}"; do
     ! grep -qF -- "$sct" <<<"$body" || fail "the dashboard page $u contains: $sct"
   done
 done
-for u in /oracle /oracle/manifest.json /static/manifest.json /static/behaviour-model.json /static/prompts/system.txt /static/oracle/manifest.json \
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$gw_port/oracle")
+[[ "$code" != 200 ]] || fail "the client gateway serves /oracle"
+for u in /oracle/manifest.json /oracle/behaviour-model.json /static/manifest.json /static/behaviour-model.json /static/prompts/system.txt /static/oracle/manifest.json \
   "/static/%2e%2e/oracle/manifest.json" "/sessions/$(session 4)/case" "/sessions/$(session 4)/features" /manifest.json /behaviour-model.json; do
   code=$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" "http://127.0.0.1:$dash_port$u")
   [[ "$code" != 200 ]] || fail "the dashboard serves $u"

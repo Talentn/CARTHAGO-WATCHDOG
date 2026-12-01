@@ -1,0 +1,224 @@
+{{define "content"}}
+{{$d := .Data}}{{$csrf := .CSRF}}{{$ins := $d.Insights}}{{$cal := $ins.Calibration}}
+<div class="head">
+  <h1>Carthago Oracle</h1>
+  <div class="tabs"><a href="/oracle"{{if not $d.All}} class="on"{{end}}>Priority queue</a><a href="/oracle?all=1"{{if $d.All}} class="on"{{end}}>All players ({{$d.TotalPlayers}})</a></div>
+  <span class="muted">{{with $d.Engine}}engine <span class="mono">{{.BundleID}}</span> · analyst {{.Analyst}}{{else}}engine off · showing stored results{{end}} · advisory intelligence only</span>
+</div>
+
+<section class="kpis">
+  <div class="kpi{{if $d.PriorityCount}} warn{{end}}"><span>Priority reviews</span><b>{{$d.PriorityCount}}</b><small>critical or high triage tier</small></div>
+  <div class="kpi{{if $d.ToggleCount}} warn{{end}}"><span>Toggle watchlist</span><b>{{$d.ToggleCount}}</b><small>cross-match score jumps or escalations</small></div>
+  <div class="kpi"><span>Pending cheat proposals</span><b>{{$d.ProposalCount}}</b><small>ban-learned files awaiting review</small></div>
+  <div class="kpi"><span>Reviewer agreement</span><b>{{$d.AgreementText}}</b><small>{{if $cal.AnalystEvaluated}}{{$cal.AnalystAgreed}} of {{$cal.AnalystEvaluated}} decided sessions{{else}}no decided reviewer labels yet{{end}}</small></div>
+  <div class="kpi"><span>Model drift</span><span class="tier tier-{{$d.DriftClass}}">{{$d.DriftLevel}}</span><small>{{$cal.DriftRecent}} recent vs {{$cal.DriftReference}} reference</small></div>
+</section>
+
+<section class="card" id="triage">
+  <div class="card-head">
+    <h2>Priority triage queue</h2>
+    <span class="muted">multi-session trajectory · opening a session preserves blind human review until labelled</span>
+  </div>
+  {{if $d.Queue}}
+  <table class="oracle-tbl">
+    <thead>
+      <tr>
+        <th>Player</th>
+        <th>Triage tier</th>
+        <th class="num">Priority</th>
+        <th>Cross-match trend</th>
+        <th class="num">Mechanisms</th>
+        <th>Recommended action</th>
+        <th>Why flagged &amp; cautions</th>
+        <th>Session</th>
+      </tr>
+    </thead>
+    <tbody>
+    {{range $d.Queue}}
+      <tr>
+        <td><a class="mono" href="/players/{{path .T.PlayerHash}}">{{short .T.PlayerHash}}</a></td>
+        <td><span class="tier tier-{{.TierClass}}">{{triageName .T.TriageTier}}</span></td>
+        <td class="num"><b>{{.T.PriorityScore}}</b><span class="muted">/100</span></td>
+        <td class="trend-cell">
+          <div class="trend-wrap">
+            {{if .Spark}}
+            <svg class="spark" viewBox="0 0 80 18" role="img" aria-label="Session score trend">
+              {{range .Spark}}<rect class="{{.Class}}" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"><title>{{.Title}}</title></rect>{{end}}
+            </svg>
+            {{end}}
+            <span class="mono">{{.DeltaText}}</span>
+            {{if .T.ToggleDetected}}<span class="tag bad">toggle</span>{{else if .T.PersistentRisk}}<span class="tag">persistent</span>{{else if eq .T.Pattern "single_session_spike"}}<span class="tag">single spike</span>{{end}}
+            {{if .T.TrustDowngrade}}<span class="tag">trust drop</span>{{end}}
+          </div>
+        </td>
+        <td class="num" title="{{.Mechanisms}}">{{.T.DistinctMechanisms}}{{if .Mechanisms}}<br><small class="muted">{{.Mechanisms}}</small>{{end}}</td>
+        <td><span class="mark mark-{{.TierClass}}">{{nextActionName .T.RecommendedAction}}</span></td>
+        <td class="sum">
+          <span>{{.Why}}</span>
+          {{if .Caution}}<br><small class="muted">{{.Caution}}</small>{{end}}
+        </td>
+        <td class="when">
+          {{if .TargetSession}}<a class="mono" href="/sessions/{{path .TargetSession}}#oracle">{{short .TargetSession}}</a>{{else}}<span class="muted">—</span>{{end}}
+          {{if .BlindPending}}<br><small class="muted">blind review</small>{{else if .Labelled}}<br><small class="muted">labelled</small>{{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty">{{if $d.All}}No scored players yet.{{else}}No players currently above likely clean. Switch to <a href="/oracle?all=1">All players</a> to view clean trajectories.{{end}}</p>
+  {{end}}
+  <p class="policy">Carthago Oracle rankings are strictly advisory: they prioritise human moderation queues and never execute automatic bans or kicks. Clicking into any unlabelled session with an AI opinion hides that opinion until you record your own reviewer label.</p>
+</section>
+
+<section class="card" id="watchlist">
+  <div class="card-head">
+    <h2>Toggle &amp; escalation watchlist</h2>
+    <span class="muted">players with sudden cross-match score spikes, escalating trends, or trust downgrades paired with elevated risk</span>
+  </div>
+  {{if $d.Watchlist}}
+  <table class="compact">
+    <thead>
+      <tr>
+        <th>Player</th>
+        <th>Pattern</th>
+        <th class="num">Baseline → Peak</th>
+        <th class="num">Jump</th>
+        <th class="num">Sessions</th>
+        <th>Trust change</th>
+        <th>Next action</th>
+        <th>Latest session</th>
+      </tr>
+    </thead>
+    <tbody>
+    {{range $d.Watchlist}}
+      <tr>
+        <td><a class="mono" href="/players/{{path .T.PlayerHash}}">{{short .T.PlayerHash}}</a></td>
+        <td>{{if .T.ToggleDetected}}<span class="tag bad">{{patternName .T.Pattern}}</span>{{else}}<span class="tag">{{patternName .T.Pattern}}</span>{{end}}</td>
+        <td class="num">{{.BasePct}} → <b>{{.PeakPct}}</b></td>
+        <td class="num">+{{.DeltaPts}} pts</td>
+        <td class="num">{{.T.SessionCount}} <small class="muted">({{.T.ElevatedSessions}} elevated)</small></td>
+        <td>{{if .T.TrustDowngrade}}<span class="bad">{{.TrustChange}}</span>{{else}}<span class="muted">{{.TrustChange}}</span>{{end}}</td>
+        <td><span class="mark mark-{{.TierClass}}">{{nextActionName .T.RecommendedAction}}</span></td>
+        <td>{{if .TargetSession}}<a class="mono" href="/sessions/{{path .TargetSession}}#oracle">{{short .TargetSession}}</a>{{else}}<span class="muted">—</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty">No cross-match toggle spikes or escalations detected in stored sessions.</p>
+  {{end}}
+</section>
+
+<div class="grid2">
+  <section class="card" id="precision">
+    <div class="card-head">
+      <h2>Signal precision leaderboard</h2>
+      <span class="muted">measured from your studio's own human labels &amp; confirmed bans</span>
+    </div>
+    {{if $ins.Leaderboard}}
+    <table class="compact">
+      <thead>
+        <tr>
+          <th>Mechanism</th>
+          <th class="num">Sessions</th>
+          <th class="num">Confirmed</th>
+          <th class="num">Cleared</th>
+          <th class="num">Precision</th>
+          <th class="num">FP rate</th>
+        </tr>
+      </thead>
+      <tbody>
+      {{range $ins.Leaderboard}}
+        <tr>
+          <td><b>{{.Label}}</b><br><small class="muted mono">{{range $i, $r := .Rules}}{{if $i}}, {{end}}{{$r}}{{end}}</small></td>
+          <td class="num">{{.SessionsTriggered}}</td>
+          <td class="num">{{.ConfirmedCheats}}</td>
+          <td class="num">{{.ClearedSessions}}</td>
+          <td class="num">{{if .DecidedCount}}{{pct1 .Precision}}{{else}}<span class="muted">—</span>{{end}}</td>
+          <td class="num">{{if .DecidedCount}}{{pct1 .FalsePositiveRate}}{{else}}<span class="muted">—</span>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="empty">No detection mechanisms recorded yet. As sessions are flagged and reviewed, precision and false-positive rates appear here automatically.</p>
+    {{end}}
+    <p class="note foot-note">Precision counts confirmed-cheat sessions divided by decided (confirmed + cleared) sessions. Scanner health and telemetry-link advisories are excluded.</p>
+  </section>
+
+  <section class="card" id="calibration">
+    <div class="card-head">
+      <h2>Calibration &amp; reviewer agreement health</h2>
+      <span class="muted">human reviewer labels only (ban labels tracked separately)</span>
+    </div>
+    {{if $cal.Alerts}}
+      {{range $cal.Alerts}}
+      <p class="alert">{{.}}</p>
+      {{end}}
+    {{end}}
+    <dl class="kv">
+      <dt>Reviewer labels</dt>
+      <dd><b>{{$cal.ReviewerLabels}}</b> <small class="muted">({{$cal.Confirmed}} confirmed, {{$cal.Cleared}} cleared, {{$cal.Unsure}} unsure · {{$cal.BanLabels}} ban-sourced)</small></dd>
+      <dt>False-review rate</dt>
+      <dd>{{if $cal.ReviewDecided}}<b>{{pct1 $cal.FalseReviewRate}}</b> <small class="muted">({{$cal.ReviewCleared}} cleared of {{$cal.ReviewDecided}} review-band sessions)</small>{{else}}<span class="muted">no decided review-band sessions yet</span>{{end}}</dd>
+      <dt>Clear-band misses</dt>
+      <dd>{{if $cal.ClearDecided}}<b>{{$cal.ClearMissed}}</b> <small class="muted">confirmed cheats out of {{$cal.ClearDecided}} decided clear-band sessions</small>{{else}}<span class="muted">none recorded</span>{{end}}</dd>
+      <dt>Analyst agreement</dt>
+      <dd>{{if $cal.AnalystEvaluated}}<b>{{pct1 $cal.AgreementRate}}</b> <small class="muted">({{$cal.AnalystAgreed}}/{{$cal.AnalystEvaluated}} · stub {{$cal.StubAgreed}}/{{$cal.StubEvaluated}}, AI {{$cal.AIAgreed}}/{{$cal.AIEvaluated}})</small>{{else}}<span class="muted">no evaluated sessions yet</span>{{end}}</dd>
+      <dt>Population drift</dt>
+      <dd><span class="tier tier-{{$d.DriftClass}}">{{$cal.DriftLevel}}</span> <small class="muted">{{if $cal.DriftModelID}}model <span class="mono">{{$cal.DriftModelID}}</span> · {{end}}{{$cal.DriftRecent}} recent vs {{$cal.DriftReference}} reference sessions</small></dd>
+    </dl>
+    <p class="note foot-note">Run <span class="mono">carthago-oracle insights</span> or <span class="mono">carthago-oracle drift</span> for full per-signal calibration checks and JSON exports.</p>
+  </section>
+</div>
+
+<section class="card" id="proposals">
+  <div class="card-head">
+    <h2>Ban-learned cheat proposals</h2>
+    <a href="/cheats#proposed">Manage known cheats →</a>
+  </div>
+  <p class="note">Unsigned modules loaded across standing bans (minimum {{$ins.ProposalMeta.MinAccounts}} distinct banned accounts, compared against {{$ins.ProposalMeta.EstablishedClean}} established clean accounts and {{$ins.ProposalMeta.Compared}} unbanned accounts). Nothing is added to the known-cheat list without explicit reviewer approval.</p>
+  {{if $ins.Proposals}}
+  <table class="cheats proposals">
+    <thead>
+      <tr>
+        <th>Loaded as</th>
+        <th>SHA-256</th>
+        <th>Signature</th>
+        <th class="num">Distinct players</th>
+        <th class="num">Banned sessions</th>
+        <th class="num">Clean prevalence</th>
+        <th>Last seen</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {{range $ins.Proposals}}
+      <tr>
+        <td>{{range $i, $n := .Names}}{{if $i}}, {{end}}<b class="mono">{{$n}}</b>{{end}}</td>
+        <td class="mono hash">{{.SHA256}}</td>
+        <td class="sig">{{.Signature}}</td>
+        <td class="num">{{.DistinctPlayers}}</td>
+        <td class="num">{{.BannedSessions}}</td>
+        <td class="num">{{pct .CleanPrevalence}}</td>
+        <td class="when" title="{{when .LastSeen}}"><span class="mono">{{.LastSeen.UTC.Format "01-02 15:04"}}</span><br><small class="muted">{{ago .LastSeen}}</small></td>
+        <td>{{if $d.CanAct}}
+          <form method="post" action="/cheats/proposals/approve" class="liftform">
+            <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="sha256" value="{{.SHA256}}">
+            <input type="text" name="name" maxlength="80" value="{{index .Names 0}}" aria-label="Cheat name for {{index .Names 0}}" autocomplete="off" required>
+            <button type="submit" class="secondary">Approve</button>
+          </form>
+          <form method="post" action="/cheats/proposals/dismiss" class="liftform">
+            <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="sha256" value="{{.SHA256}}">
+            <button type="submit" class="secondary" aria-label="Dismiss {{index .Names 0}}">Dismiss</button>
+          </form>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="empty">No ban-learned cheat file proposals pending review.</p>
+  {{end}}
+</section>
+{{end}}
