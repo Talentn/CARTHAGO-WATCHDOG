@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net"
@@ -50,6 +51,12 @@ type HandshakeLimiter interface {
 	Acquire(ip string) bool
 	Release(ip string)
 	InProgress() int
+}
+
+// StudioHandshakeLimiter is optionally implemented by a HandshakeLimiter that also
+// bounds per-studio handshake start rates once Hello names a tenant.
+type StudioHandshakeLimiter interface {
+	AllowStudio(ctx context.Context, tenant string) bool
 }
 
 // handshakeGate counts handshakes in progress, in total and per remote address, and limits

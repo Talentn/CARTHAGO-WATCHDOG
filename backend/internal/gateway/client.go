@@ -261,6 +261,9 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	if _, ok := g.cfg.Tenants[hello.TenantId]; !ok {
 		return nil, nil, reject("unknown_tenant", "tenant %.64q", hello.TenantId)
 	}
+	if sl, ok := g.handshakes.(StudioHandshakeLimiter); ok && !sl.AllowStudio(ctx, hello.TenantId) {
+		return nil, nil, reject("busy", "too many handshakes for studio")
+	}
 	if err := validateHello(&hello); err != nil {
 		return nil, nil, err
 	}

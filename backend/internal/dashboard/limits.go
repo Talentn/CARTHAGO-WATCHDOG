@@ -93,6 +93,9 @@ type limiter struct {
 	// save and drop write a change through to the store; nil when nothing is kept.
 	save func(store.LoginLimit)
 	drop func(kind, key string)
+	// fetch reads one entry from a shared multi-node store (such as Valkey) so sibling
+	// nodes observe lockouts immediately; nil in single-node mode.
+	fetch func(kind, key string, now time.Time) (store.LoginLimit, bool, error)
 }
 
 func (l *limiter) put(x store.LoginLimit) {
@@ -107,9 +110,64 @@ func (l *limiter) del(kind, key string) {
 	}
 }
 
+func (l *limiter) syncAddrLocked(addr string, now time.Time) {
+	if l.fetch == nil {
+		return
+	}
+	row, ok, err := l.fetch(limitAddr, addr, now)
+	if err != nil {
+		return
+	}
+	if !ok {
+		delete(l.addr, addr)
+		return
+	}
+	if l.addr == nil {
+		l.addr = map[string]addrFails{}
+	}
+	l.addr[addr] = addrFails{n: row.N, first: row.First}
+}
+
+func (l *limiter) syncKnownLocked(pk acctKey, now time.Time) {
+	if l.fetch == nil {
+		return
+	}
+	row, ok, err := l.fetch(limitKnown, keyText(pk), now)
+	if err != nil {
+		return
+	}
+	if !ok {
+		delete(l.known, pk)
+		return
+	}
+	if l.known == nil {
+		l.known = map[acctKey]time.Time{}
+	}
+	l.known[pk] = row.Last
+}
+
+func (l *limiter) syncAcctLocked(m *map[acctKey]acctFails, kind string, k acctKey, now time.Time) {
+	if l.fetch == nil {
+		return
+	}
+	row, ok, err := l.fetch(kind, keyText(k), now)
+	if err != nil {
+		return
+	}
+	if !ok {
+		delete(*m, k)
+		return
+	}
+	if *m == nil {
+		*m = map[acctKey]acctFails{}
+	}
+	(*m)[k] = acctFails{n: row.N, locks: row.Locks, last: row.Last, until: row.Until}
+}
+
 func keyText(k acctKey) string { return hex.EncodeToString(k[:]) }
 
 func (l *limiter) knownLocked(pk acctKey, now time.Time) bool {
+	l.syncKnownLocked(pk, now)
 	t, ok := l.known[pk]
 	if ok && now.Sub(t) > knownFor {
 		delete(l.known, pk)
@@ -121,13 +179,14 @@ func (l *limiter) knownLocked(pk acctKey, now time.Time) bool {
 
 // lockedLocked reports whether the entry under k in m holds a lock now, dropping an
 // entry whose failures are long ago.
-func (l *limiter) lockedLocked(m map[acctKey]acctFails, kind string, k acctKey, now time.Time) bool {
-	f, ok := m[k]
+func (l *limiter) lockedLocked(m *map[acctKey]acctFails, kind string, k acctKey, now time.Time) bool {
+	l.syncAcctLocked(m, kind, k, now)
+	f, ok := (*m)[k]
 	if !ok {
 		return false
 	}
 	if now.Sub(f.last) > acctForget {
-		delete(m, k)
+		delete(*m, k)
 		l.del(kind, keyText(k))
 		return false
 	}
@@ -143,12 +202,13 @@ func (l *limiter) blocked(addr string, acct acctKey, now time.Time) bool {
 		return true
 	}
 	if pk := pairKey(addr, acct); l.knownLocked(pk, now) {
-		return l.lockedLocked(l.pair, limitPair, pk, now)
+		return l.lockedLocked(&l.pair, limitPair, pk, now)
 	}
-	return l.lockedLocked(l.acct, limitAcct, acct, now)
+	return l.lockedLocked(&l.acct, limitAcct, acct, now)
 }
 
 func (l *limiter) addrBlockedLocked(addr string, now time.Time) bool {
+	l.syncAddrLocked(addr, now)
 	if f, ok := l.addr[addr]; ok {
 		if now.Sub(f.first) > failureReset {
 			delete(l.addr, addr)
@@ -202,6 +262,7 @@ func makeRoom[K comparable, V any](m map[K]V, limit int, stale, idle, blocks fun
 }
 
 func (l *limiter) addrFailedLocked(addr string, now time.Time) {
+	l.syncAddrLocked(addr, now)
 	if l.addr == nil {
 		l.addr = map[string]addrFails{}
 	}
@@ -231,15 +292,16 @@ func (l *limiter) failed(addr string, acct acctKey, now time.Time) time.Duration
 	if l.pair == nil {
 		l.pair = map[acctKey]acctFails{}
 	}
-	m, kind, k := l.acct, limitAcct, acct
+	m, kind, k := &l.acct, limitAcct, acct
 	if pk := pairKey(addr, acct); l.knownLocked(pk, now) {
-		m, kind, k = l.pair, limitPair, pk
+		m, kind, k = &l.pair, limitPair, pk
 	}
-	makeRoom(m, maxAcctSlots,
+	l.syncAcctLocked(m, kind, k, now)
+	makeRoom(*m, maxAcctSlots,
 		func(f acctFails) bool { return now.Sub(f.last) > acctForget },
 		func(f acctFails) bool { return f.n <= 1 },
 		func(f acctFails) bool { return now.Before(f.until) })
-	f := m[k]
+	f := (*m)[k]
 	if now.Sub(f.last) > acctForget {
 		f = acctFails{}
 	}
@@ -254,7 +316,7 @@ func (l *limiter) failed(addr string, acct acctKey, now time.Time) time.Duration
 		f.locks++
 		f.until = now.Add(lock)
 	}
-	m[k] = f
+	(*m)[k] = f
 	l.put(store.LoginLimit{Kind: kind, Key: keyText(k), N: f.n, Locks: f.locks, Last: f.last, Until: f.until, Expires: f.last.Add(acctForget)})
 	return lock
 }
@@ -267,12 +329,14 @@ func (l *limiter) succeeded(addr string, acct acctKey, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if pk := pairKey(addr, acct); l.knownLocked(pk, now) {
+		l.syncAcctLocked(&l.pair, limitPair, pk, now)
 		if _, ok := l.pair[pk]; ok {
 			delete(l.pair, pk)
 			l.del(limitPair, keyText(pk))
 		}
 		return
 	}
+	l.syncAcctLocked(&l.acct, limitAcct, acct, now)
 	if _, ok := l.acct[acct]; ok {
 		delete(l.acct, acct)
 		l.del(limitAcct, keyText(acct))

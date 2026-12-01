@@ -57,6 +57,9 @@ type AuthConfig struct {
 	// AuditRetention, when above zero, moves audit entries older than this out of the
 	// database once they are in the journal (which it therefore needs). Zero keeps all.
 	AuditRetention time.Duration
+	// LoginLimits optionally replaces the AuthStore for sign-in rate limits and lockouts
+	// (e.g. with a shared Valkey store across dashboard nodes). Nil uses the AuthStore.
+	LoginLimits store.LoginLimitStore
 }
 
 const (
@@ -157,21 +160,40 @@ func (s *Server) configureAuth(c AuthConfig) error {
 	if s.idleTTL <= 0 {
 		s.idleTTL = defaultIdleTTL
 	}
-	// Sign-in limits are kept in the store, so a restart does not lift a lock.
-	if rows, err := s.au.LoginLimits(context.Background(), s.now()); err != nil {
+	// Sign-in limits are kept in the store (or a shared LoginLimitStore such as Valkey),
+	// so a restart does not lift a lock and peer nodes share rate limits.
+	limStore := c.LoginLimits
+	if limStore == nil {
+		limStore = s.au
+	}
+	if rows, err := limStore.LoginLimits(context.Background(), s.now()); err != nil {
 		s.log.Warn("dashboard sign-in limits not read", "err", err)
 	} else {
 		s.lim.load(rows)
 	}
 	s.lim.save = func(l store.LoginLimit) {
-		if err := s.au.PutLoginLimit(context.Background(), l); err != nil {
+		if err := limStore.PutLoginLimit(context.Background(), l); err != nil {
 			s.log.Warn("dashboard sign-in limit not stored", "err", err)
 		}
 	}
 	s.lim.drop = func(kind, key string) {
-		if err := s.au.DeleteLoginLimit(context.Background(), kind, key); err != nil {
+		if err := limStore.DeleteLoginLimit(context.Background(), kind, key); err != nil {
 			s.log.Warn("dashboard sign-in limit not removed", "err", err)
 		}
+	}
+	type loginLimitReader interface {
+		GetLoginLimit(ctx context.Context, kind, key string, now time.Time) (store.LoginLimit, bool, error)
+	}
+	if r, ok := limStore.(loginLimitReader); ok {
+		s.lim.fetch = func(kind, key string, now time.Time) (store.LoginLimit, bool, error) {
+			row, found, err := r.GetLoginLimit(context.Background(), kind, key, now)
+			if err != nil {
+				s.log.Warn("dashboard sign-in limit not fetched", "kind", kind, "err", err)
+			}
+			return row, found, err
+		}
+	} else {
+		s.lim.fetch = nil
 	}
 	s.reauthWindow, s.maxSessions = c.ReauthWindow, c.MaxSessions
 	if s.reauthWindow <= 0 {
