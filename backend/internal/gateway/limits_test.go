@@ -202,6 +202,7 @@ func TestOversizedHeartbeatKicks(t *testing.T) {
 	for name, hb := range map[string]*pb.Heartbeat{
 		"too many findings": {Findings: make([]*pb.Finding, maxHeartbeatFindings+1)},
 		"long detail":       {Findings: []*pb.Finding{{Detail: strings.Repeat("d", maxFindingDetail+1)}}},
+		"long target":       {Findings: []*pb.Finding{{Target: strings.Repeat("t", maxFindingDetail+1)}}},
 		"long job":          {Findings: []*pb.Finding{{Job: strings.Repeat("j", maxJobName+1)}}},
 		"too much coverage": {Coverage: make([]*pb.JobCoverage, maxCoverageEntries+1)},
 	} {

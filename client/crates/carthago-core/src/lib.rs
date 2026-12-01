@@ -34,6 +34,9 @@ pub const LOG_INFO: u8 = 1;
 pub const LOG_WARN: u8 = 2;
 pub const LOG_ERROR: u8 = 3;
 
+/// Maximum UTF-8 byte length accepted for studio-supplied YARA rule source.
+pub const MAX_YARA_SOURCE_BYTES: usize = carthago_scan::yara::DEFAULT_MAX_SOURCE_BYTES;
+
 pub struct Config {
     pub tenant_id: String,
     pub build_id: String,
@@ -56,6 +59,10 @@ pub struct Config {
     /// session (state [`State::Disconnected`]), as the SDK always did; a policy makes the
     /// SDK open a new session for the same player by itself.
     pub reconnect: Option<Reconnect>,
+    /// Optional studio-supplied YARA rule source compiled on the SDK thread and executed
+    /// incrementally over the game process (loaded modules and allowed executable memory).
+    /// `None` disables YARA scanning.
+    pub yara_rules: Option<String>,
 }
 
 /// Automatic reconnection after an established session lost its connection to the gateway.
@@ -583,6 +590,7 @@ fn harden(inner: &Inner) {
         b: o.failed,
         detail: String::new(),
         file_sha256: Vec::new(),
+        target: String::new(),
     });
 }
 
@@ -600,9 +608,37 @@ fn start_input_monitor(inner: &Inner) {
 fn sdk_thread(inner: Arc<Inner>, rx: Receiver<Cmd>) {
     let t0 = Instant::now();
     harden(&inner);
+    let yara_rules = inner.cfg.yara_rules.as_deref().and_then(|src| {
+        if src.trim().is_empty() {
+            return None;
+        }
+        match carthago_scan::yara::RuleSet::compile(src) {
+            Ok(rs) => {
+                let fp = rs.source_sha256();
+                inner.log(
+                    LOG_INFO,
+                    &format!(
+                        "YARA rules compiled: {} rule(s), sha256={:02x}{:02x}{:02x}{:02x}..",
+                        rs.rule_count(),
+                        fp[0],
+                        fp[1],
+                        fp[2],
+                        fp[3]
+                    ),
+                );
+                Some(Arc::new(rs))
+            }
+            Err(e) => {
+                inner.log(LOG_WARN, &format!("YARA rules rejected: {e}"));
+                None
+            }
+        }
+    });
     let jobs = match lock(&inner.jobs).take() {
         Some(custom) => custom(),
-        None => carthago_scan::phase1_jobs(Arc::new(carthago_scan::detect_dirs())),
+        None => {
+            carthago_scan::phase1_jobs_with_yara(Arc::new(carthago_scan::detect_dirs()), yara_rules)
+        }
     };
     // The worker itself answers the gateway's checks of the SDK's code, so a worker that
     // does not run cannot answer them.
@@ -751,6 +787,7 @@ fn heartbeat(inner: &Inner) -> pb::Heartbeat {
                 b: f.b,
                 detail: f.detail.as_str().into(),
                 file_sha256: f.file_sha256.map(Vec::from).unwrap_or_default(),
+                target: f.target.as_str().into(),
             }));
         let rest: Vec<carthago_sched::Finding> = taken.collect();
         s.requeue_findings(rest);
@@ -1415,6 +1452,7 @@ mod tests {
                 input_monitor: false,
                 jobs: None,
                 reconnect: None,
+                yara_rules: None,
             })
             .unwrap(),
         )
@@ -1455,6 +1493,7 @@ mod tests {
                 input_monitor: false,
                 jobs: Some(Box::new(Vec::new)),
                 reconnect,
+                yara_rules: None,
             })
             .unwrap(),
         );
@@ -1931,6 +1970,7 @@ mod tests {
                 input_monitor: false,
                 jobs: Some(Box::new(Vec::new)),
                 reconnect: None,
+                yara_rules: None,
             })
             .unwrap(),
         );
@@ -2043,6 +2083,7 @@ mod tests {
                 base_delay: Duration::from_millis(20),
                 max_delay: Duration::from_millis(50),
             }),
+            yara_rules: None,
         })
         .unwrap();
         let (ev_tx, ev_rx) = channel();
@@ -2118,6 +2159,7 @@ mod tests {
             input_monitor: false,
             jobs: Some(Box::new(Vec::new)),
             reconnect: None,
+            yara_rules: None,
         })
         .unwrap();
         let (tx, rx) = channel();
@@ -2148,6 +2190,7 @@ mod tests {
             input_monitor: false,
             jobs: Some(Box::new(Vec::new)),
             reconnect: None,
+            yara_rules: None,
         })
         .unwrap();
         let (tx2, rx2) = channel();

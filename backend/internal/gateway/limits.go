@@ -210,8 +210,8 @@ func validateHeartbeat(hb *pb.Heartbeat) error {
 		return fmt.Errorf("%d findings in one heartbeat (limit %d)", len(hb.Findings), maxHeartbeatFindings)
 	}
 	for _, f := range hb.Findings {
-		if len(f.GetDetail()) > maxFindingDetail || len(f.GetJob()) > maxJobName {
-			return fmt.Errorf("finding with a %d-byte detail and %d-byte job name", len(f.GetDetail()), len(f.GetJob()))
+		if len(f.GetDetail()) > maxFindingDetail || len(f.GetTarget()) > maxFindingDetail || len(f.GetJob()) > maxJobName {
+			return fmt.Errorf("finding with a %d-byte detail, %d-byte target and %d-byte job name", len(f.GetDetail()), len(f.GetTarget()), len(f.GetJob()))
 		}
 		if n := len(f.GetFileSha256()); n != 0 && n != sha256.Size {
 			return fmt.Errorf("finding with a %d-byte file hash", n)

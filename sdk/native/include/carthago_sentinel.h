@@ -165,6 +165,10 @@ typedef struct CarthagoConfig {
      * (at most 64), waiting 1 s, 2 s, 4 s ... 30 s between attempts, each wait spread
      * over 0.5 to 1.5 times its length. A kick or a ban is never followed by an attempt. */
     uint32_t reconnect_max_attempts;
+    /* Optional NUL-terminated UTF-8 YARA rule source supplied by the studio (at most
+     * 256 KiB). NULL or empty (and callers built against an older header) disables YARA
+     * scanning. Compiled off the game thread on the SDK thread. */
+    const char* yara_rules;
 } CarthagoConfig;
 
 typedef struct CarthagoStatus {

@@ -72,6 +72,7 @@ fn a_session_is_restored_through_the_c_abi() {
         flags: CARTHAGO_FLAG_NO_TPM | CARTHAGO_FLAG_NO_MITIGATIONS | CARTHAGO_FLAG_NO_INPUT_MONITOR,
         tls_pins_hex: std::ptr::null(),
         reconnect_max_attempts: 3,
+        yara_rules: std::ptr::null(),
     };
     assert_eq!(unsafe { carthago_init(&cfg) }, CARTHAGO_OK);
     assert_eq!(status().session_epoch, 0);

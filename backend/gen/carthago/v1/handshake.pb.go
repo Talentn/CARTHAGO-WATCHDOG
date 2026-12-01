@@ -222,6 +222,13 @@ const (
 	// scanner: a cheat that can change the SDK can also change this check, and security
 	// software changes code too, so the gateway never treats it as proof.
 	FindingCode_FINDING_CODE_SELF_CHECK FindingCode = 19
+	// A studio-supplied YARA rule matched a loaded module or allowed executable memory region
+	// of the game process. a = matched module or region base address, b = match offset in the
+	// low 48 bits plus YaraTargetKind << 48 plus match_count (capped at 255) << 56, detail =
+	// matched rule name (<= 47 bytes), target = matched module base name (<= 47 bytes, never
+	// a full path; empty for memory regions), file_sha256 = SHA-256 of the matched module
+	// file when read from disk (empty for memory regions).
+	FindingCode_FINDING_CODE_YARA_MATCH FindingCode = 20
 )
 
 // Enum value maps for FindingCode.
@@ -247,6 +254,7 @@ var (
 		17: "FINDING_CODE_EXTERNAL_CODE_CHANGE",
 		18: "FINDING_CODE_MODULE_FILE",
 		19: "FINDING_CODE_SELF_CHECK",
+		20: "FINDING_CODE_YARA_MATCH",
 	}
 	FindingCode_value = map[string]int32{
 		"FINDING_CODE_UNSPECIFIED":           0,
@@ -269,6 +277,7 @@ var (
 		"FINDING_CODE_EXTERNAL_CODE_CHANGE":  17,
 		"FINDING_CODE_MODULE_FILE":           18,
 		"FINDING_CODE_SELF_CHECK":            19,
+		"FINDING_CODE_YARA_MATCH":            20,
 	}
 )
 
@@ -297,6 +306,58 @@ func (x FindingCode) Number() protoreflect.EnumNumber {
 // Deprecated: Use FindingCode.Descriptor instead.
 func (FindingCode) EnumDescriptor() ([]byte, []int) {
 	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{2}
+}
+
+// Which kind of game-process target a FINDING_CODE_YARA_MATCH matched (Finding.b >> 48 & 0xff).
+type YaraTargetKind int32
+
+const (
+	YaraTargetKind_YARA_TARGET_KIND_UNSPECIFIED YaraTargetKind = 0
+	// A module loaded into the game process.
+	YaraTargetKind_YARA_TARGET_KIND_MODULE YaraTargetKind = 1
+	// A committed, readable, executable memory region of the game process.
+	YaraTargetKind_YARA_TARGET_KIND_MEMORY_REGION YaraTargetKind = 2
+)
+
+// Enum value maps for YaraTargetKind.
+var (
+	YaraTargetKind_name = map[int32]string{
+		0: "YARA_TARGET_KIND_UNSPECIFIED",
+		1: "YARA_TARGET_KIND_MODULE",
+		2: "YARA_TARGET_KIND_MEMORY_REGION",
+	}
+	YaraTargetKind_value = map[string]int32{
+		"YARA_TARGET_KIND_UNSPECIFIED":   0,
+		"YARA_TARGET_KIND_MODULE":        1,
+		"YARA_TARGET_KIND_MEMORY_REGION": 2,
+	}
+)
+
+func (x YaraTargetKind) Enum() *YaraTargetKind {
+	p := new(YaraTargetKind)
+	*p = x
+	return p
+}
+
+func (x YaraTargetKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (YaraTargetKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_carthago_v1_handshake_proto_enumTypes[3].Descriptor()
+}
+
+func (YaraTargetKind) Type() protoreflect.EnumType {
+	return &file_carthago_v1_handshake_proto_enumTypes[3]
+}
+
+func (x YaraTargetKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use YaraTargetKind.Descriptor instead.
+func (YaraTargetKind) EnumDescriptor() ([]byte, []int) {
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{3}
 }
 
 type SelfCheckKind int32
@@ -332,11 +393,11 @@ func (x SelfCheckKind) String() string {
 }
 
 func (SelfCheckKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[3].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[4].Descriptor()
 }
 
 func (SelfCheckKind) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[3]
+	return &file_carthago_v1_handshake_proto_enumTypes[4]
 }
 
 func (x SelfCheckKind) Number() protoreflect.EnumNumber {
@@ -345,7 +406,7 @@ func (x SelfCheckKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SelfCheckKind.Descriptor instead.
 func (SelfCheckKind) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{3}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{4}
 }
 
 // What a companion knows about when it first saw something. It takes a picture of the game
@@ -413,11 +474,11 @@ func (x ObservedFlags) String() string {
 }
 
 func (ObservedFlags) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[4].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[5].Descriptor()
 }
 
 func (ObservedFlags) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[4]
+	return &file_carthago_v1_handshake_proto_enumTypes[5]
 }
 
 func (x ObservedFlags) Number() protoreflect.EnumNumber {
@@ -426,7 +487,7 @@ func (x ObservedFlags) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ObservedFlags.Descriptor instead.
 func (ObservedFlags) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{4}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{5}
 }
 
 // FINDING_CODE_EXTERNAL_HANDLE b >> 32, bit 16.
@@ -460,11 +521,11 @@ func (x HolderFlags) String() string {
 }
 
 func (HolderFlags) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[5].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[6].Descriptor()
 }
 
 func (HolderFlags) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[5]
+	return &file_carthago_v1_handshake_proto_enumTypes[6]
 }
 
 func (x HolderFlags) Number() protoreflect.EnumNumber {
@@ -473,7 +534,7 @@ func (x HolderFlags) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HolderFlags.Descriptor instead.
 func (HolderFlags) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{5}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{6}
 }
 
 // FINDING_CODE_EXTERNAL_CODE_CHANGE b >> 32: CodeChangeKind in bits 0-3, then about the
@@ -518,11 +579,11 @@ func (x CodeChangeKind) String() string {
 }
 
 func (CodeChangeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[6].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[7].Descriptor()
 }
 
 func (CodeChangeKind) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[6]
+	return &file_carthago_v1_handshake_proto_enumTypes[7]
 }
 
 func (x CodeChangeKind) Number() protoreflect.EnumNumber {
@@ -531,7 +592,7 @@ func (x CodeChangeKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CodeChangeKind.Descriptor instead.
 func (CodeChangeKind) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{6}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{7}
 }
 
 // FINDING_CODE_MODULE_SIGNATURE b & 0xff: what WinVerifyTrust says about the file on disk
@@ -581,11 +642,11 @@ func (x ModuleSignature) String() string {
 }
 
 func (ModuleSignature) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[7].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[8].Descriptor()
 }
 
 func (ModuleSignature) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[7]
+	return &file_carthago_v1_handshake_proto_enumTypes[8]
 }
 
 func (x ModuleSignature) Number() protoreflect.EnumNumber {
@@ -594,7 +655,7 @@ func (x ModuleSignature) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ModuleSignature.Descriptor instead.
 func (ModuleSignature) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{7}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{8}
 }
 
 // Bits in FINDING_CODE_UNBACKED_EXEC b >> 48.
@@ -637,11 +698,11 @@ func (x UnbackedFlags) String() string {
 }
 
 func (UnbackedFlags) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[8].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[9].Descriptor()
 }
 
 func (UnbackedFlags) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[8]
+	return &file_carthago_v1_handshake_proto_enumTypes[9]
 }
 
 func (x UnbackedFlags) Number() protoreflect.EnumNumber {
@@ -650,7 +711,7 @@ func (x UnbackedFlags) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UnbackedFlags.Descriptor instead.
 func (UnbackedFlags) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{8}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{9}
 }
 
 // Bits in FINDING_CODE_DEBUGGER a.
@@ -699,11 +760,11 @@ func (x DebugSignal) String() string {
 }
 
 func (DebugSignal) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[9].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[10].Descriptor()
 }
 
 func (DebugSignal) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[9]
+	return &file_carthago_v1_handshake_proto_enumTypes[10]
 }
 
 func (x DebugSignal) Number() protoreflect.EnumNumber {
@@ -712,7 +773,7 @@ func (x DebugSignal) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DebugSignal.Descriptor instead.
 func (DebugSignal) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{9}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{10}
 }
 
 type ModulePathClass int32
@@ -748,11 +809,11 @@ func (x ModulePathClass) String() string {
 }
 
 func (ModulePathClass) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[10].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[11].Descriptor()
 }
 
 func (ModulePathClass) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[10]
+	return &file_carthago_v1_handshake_proto_enumTypes[11]
 }
 
 func (x ModulePathClass) Number() protoreflect.EnumNumber {
@@ -761,7 +822,7 @@ func (x ModulePathClass) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ModulePathClass.Descriptor instead.
 func (ModulePathClass) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{10}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{11}
 }
 
 // Curated exports checked for inline hooks (timing APIs for speedhacks, loader and query
@@ -832,11 +893,11 @@ func (x WatchedApi) String() string {
 }
 
 func (WatchedApi) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[11].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[12].Descriptor()
 }
 
 func (WatchedApi) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[11]
+	return &file_carthago_v1_handshake_proto_enumTypes[12]
 }
 
 func (x WatchedApi) Number() protoreflect.EnumNumber {
@@ -845,7 +906,7 @@ func (x WatchedApi) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use WatchedApi.Descriptor instead.
 func (WatchedApi) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{11}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{12}
 }
 
 // Why a scan pass could not observe what it is there to observe.
@@ -888,11 +949,11 @@ func (x ScanFail) String() string {
 }
 
 func (ScanFail) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[12].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[13].Descriptor()
 }
 
 func (ScanFail) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[12]
+	return &file_carthago_v1_handshake_proto_enumTypes[13]
 }
 
 func (x ScanFail) Number() protoreflect.EnumNumber {
@@ -901,7 +962,7 @@ func (x ScanFail) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ScanFail.Descriptor instead.
 func (ScanFail) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{12}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{13}
 }
 
 type ScannerState int32
@@ -937,11 +998,11 @@ func (x ScannerState) String() string {
 }
 
 func (ScannerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[13].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[14].Descriptor()
 }
 
 func (ScannerState) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[13]
+	return &file_carthago_v1_handshake_proto_enumTypes[14]
 }
 
 func (x ScannerState) Number() protoreflect.EnumNumber {
@@ -950,7 +1011,7 @@ func (x ScannerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ScannerState.Descriptor instead.
 func (ScannerState) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{13}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{14}
 }
 
 type ScanChallengeKind int32
@@ -988,11 +1049,11 @@ func (x ScanChallengeKind) String() string {
 }
 
 func (ScanChallengeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[14].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[15].Descriptor()
 }
 
 func (ScanChallengeKind) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[14]
+	return &file_carthago_v1_handshake_proto_enumTypes[15]
 }
 
 func (x ScanChallengeKind) Number() protoreflect.EnumNumber {
@@ -1001,7 +1062,7 @@ func (x ScanChallengeKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ScanChallengeKind.Descriptor instead.
 func (ScanChallengeKind) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{14}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{15}
 }
 
 type ScanAnswerStatus int32
@@ -1043,11 +1104,11 @@ func (x ScanAnswerStatus) String() string {
 }
 
 func (ScanAnswerStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[15].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[16].Descriptor()
 }
 
 func (ScanAnswerStatus) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[15]
+	return &file_carthago_v1_handshake_proto_enumTypes[16]
 }
 
 func (x ScanAnswerStatus) Number() protoreflect.EnumNumber {
@@ -1056,7 +1117,7 @@ func (x ScanAnswerStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ScanAnswerStatus.Descriptor instead.
 func (ScanAnswerStatus) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{15}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{16}
 }
 
 // Why a session was flagged, as a broad category. Which rule fired, its scores and its
@@ -1113,11 +1174,11 @@ func (x EnforcementCategory) String() string {
 }
 
 func (EnforcementCategory) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[16].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[17].Descriptor()
 }
 
 func (EnforcementCategory) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[16]
+	return &file_carthago_v1_handshake_proto_enumTypes[17]
 }
 
 func (x EnforcementCategory) Number() protoreflect.EnumNumber {
@@ -1126,7 +1187,7 @@ func (x EnforcementCategory) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EnforcementCategory.Descriptor instead.
 func (EnforcementCategory) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{16}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{17}
 }
 
 type EnforcementSeverity int32
@@ -1165,11 +1226,11 @@ func (x EnforcementSeverity) String() string {
 }
 
 func (EnforcementSeverity) Descriptor() protoreflect.EnumDescriptor {
-	return file_carthago_v1_handshake_proto_enumTypes[17].Descriptor()
+	return file_carthago_v1_handshake_proto_enumTypes[18].Descriptor()
 }
 
 func (EnforcementSeverity) Type() protoreflect.EnumType {
-	return &file_carthago_v1_handshake_proto_enumTypes[17]
+	return &file_carthago_v1_handshake_proto_enumTypes[18]
 }
 
 func (x EnforcementSeverity) Number() protoreflect.EnumNumber {
@@ -1178,7 +1239,7 @@ func (x EnforcementSeverity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EnforcementSeverity.Descriptor instead.
 func (EnforcementSeverity) EnumDescriptor() ([]byte, []int) {
-	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{17}
+	return file_carthago_v1_handshake_proto_rawDescGZIP(), []int{18}
 }
 
 type DeviceKey struct {
@@ -2230,8 +2291,12 @@ type Finding struct {
 	// FINDING_CODE_MODULE_SIGNATURE and FINDING_CODE_MODULE_FILE from a companion: the
 	// SHA-256 of the module's file on disk, 32 bytes, empty when the file could not be read.
 	// The gateway compares it with the studio's list of known cheat files; that list never
-	// leaves the server.
-	FileSha256    []byte `protobuf:"bytes,6,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
+	// leaves the server. For FINDING_CODE_YARA_MATCH on a module, the SHA-256 of that module
+	// file when read.
+	FileSha256 []byte `protobuf:"bytes,6,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
+	// FINDING_CODE_YARA_MATCH: base name of the matched game-process module (<= 47 bytes,
+	// never a full path; empty for memory regions). Empty for all other finding codes.
+	Target        string `protobuf:"bytes,7,opt,name=target,proto3" json:"target,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2306,6 +2371,13 @@ func (x *Finding) GetFileSha256() []byte {
 		return x.FileSha256
 	}
 	return nil
+}
+
+func (x *Finding) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
 }
 
 type SchedSummary struct {
@@ -4000,7 +4072,7 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\fattest_flags\x18\x03 \x01(\x04R\vattestFlags\x12\"\n" +
 	"\rexpires_at_ms\x18\x04 \x01(\x04R\vexpiresAtMs\x12\x14\n" +
 	"\x05notes\x18\x05 \x03(\tR\x05notes\x12!\n" +
-	"\fplayer_bound\x18\x06 \x01(\bR\vplayerBound\"\x84\x01\n" +
+	"\fplayer_bound\x18\x06 \x01(\bR\vplayerBound\"\x9c\x01\n" +
 	"\aFinding\x12\x10\n" +
 	"\x03job\x18\x01 \x01(\tR\x03job\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\rR\x04code\x12\f\n" +
@@ -4008,7 +4080,8 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\x01b\x18\x04 \x01(\x04R\x01b\x12\x16\n" +
 	"\x06detail\x18\x05 \x01(\tR\x06detail\x12\x1f\n" +
 	"\vfile_sha256\x18\x06 \x01(\fR\n" +
-	"fileSha256\"\xb7\x02\n" +
+	"fileSha256\x12\x16\n" +
+	"\x06target\x18\a \x01(\tR\x06target\"\xb7\x02\n" +
 	"\fSchedSummary\x12\"\n" +
 	"\rworker_cpu_ns\x18\x01 \x01(\x04R\vworkerCpuNs\x12\x16\n" +
 	"\x06slices\x18\x02 \x01(\x04R\x06slices\x12'\n" +
@@ -4158,7 +4231,7 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"$DRIVER_LIST_UNAVAILABLE_NO_INTERFACE\x10\x01\x12$\n" +
 	" DRIVER_LIST_UNAVAILABLE_HVCI_OFF\x10\x02\x12#\n" +
 	"\x1fDRIVER_LIST_UNAVAILABLE_VBS_OFF\x10\x03\x12\"\n" +
-	"\x1eDRIVER_LIST_UNAVAILABLE_FAILED\x10\x04*\xaf\x05\n" +
+	"\x1eDRIVER_LIST_UNAVAILABLE_FAILED\x10\x04*\xcc\x05\n" +
 	"\vFindingCode\x12\x1c\n" +
 	"\x18FINDING_CODE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dFINDING_CODE_MODULE_NOT_IMAGE\x10\x01\x12$\n" +
@@ -4180,7 +4253,12 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\"FINDING_CODE_EXTERNAL_MAPPED_IMAGE\x10\x10\x12%\n" +
 	"!FINDING_CODE_EXTERNAL_CODE_CHANGE\x10\x11\x12\x1c\n" +
 	"\x18FINDING_CODE_MODULE_FILE\x10\x12\x12\x1b\n" +
-	"\x17FINDING_CODE_SELF_CHECK\x10\x13*g\n" +
+	"\x17FINDING_CODE_SELF_CHECK\x10\x13\x12\x1b\n" +
+	"\x17FINDING_CODE_YARA_MATCH\x10\x14*s\n" +
+	"\x0eYaraTargetKind\x12 \n" +
+	"\x1cYARA_TARGET_KIND_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17YARA_TARGET_KIND_MODULE\x10\x01\x12\"\n" +
+	"\x1eYARA_TARGET_KIND_MEMORY_REGION\x10\x02*g\n" +
 	"\rSelfCheckKind\x12\x1f\n" +
 	"\x1bSELF_CHECK_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14SELF_CHECK_KIND_CODE\x10\x01\x12\x1b\n" +
@@ -4291,90 +4369,91 @@ func file_carthago_v1_handshake_proto_rawDescGZIP() []byte {
 	return file_carthago_v1_handshake_proto_rawDescData
 }
 
-var file_carthago_v1_handshake_proto_enumTypes = make([]protoimpl.EnumInfo, 18)
+var file_carthago_v1_handshake_proto_enumTypes = make([]protoimpl.EnumInfo, 19)
 var file_carthago_v1_handshake_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_carthago_v1_handshake_proto_goTypes = []any{
 	(DeviceKeyAlg)(0),             // 0: carthago.v1.DeviceKeyAlg
 	(DriverListUnavailable)(0),    // 1: carthago.v1.DriverListUnavailable
 	(FindingCode)(0),              // 2: carthago.v1.FindingCode
-	(SelfCheckKind)(0),            // 3: carthago.v1.SelfCheckKind
-	(ObservedFlags)(0),            // 4: carthago.v1.ObservedFlags
-	(HolderFlags)(0),              // 5: carthago.v1.HolderFlags
-	(CodeChangeKind)(0),           // 6: carthago.v1.CodeChangeKind
-	(ModuleSignature)(0),          // 7: carthago.v1.ModuleSignature
-	(UnbackedFlags)(0),            // 8: carthago.v1.UnbackedFlags
-	(DebugSignal)(0),              // 9: carthago.v1.DebugSignal
-	(ModulePathClass)(0),          // 10: carthago.v1.ModulePathClass
-	(WatchedApi)(0),               // 11: carthago.v1.WatchedApi
-	(ScanFail)(0),                 // 12: carthago.v1.ScanFail
-	(ScannerState)(0),             // 13: carthago.v1.ScannerState
-	(ScanChallengeKind)(0),        // 14: carthago.v1.ScanChallengeKind
-	(ScanAnswerStatus)(0),         // 15: carthago.v1.ScanAnswerStatus
-	(EnforcementCategory)(0),      // 16: carthago.v1.EnforcementCategory
-	(EnforcementSeverity)(0),      // 17: carthago.v1.EnforcementSeverity
-	(*DeviceKey)(nil),             // 18: carthago.v1.DeviceKey
-	(*TpmEnrollment)(nil),         // 19: carthago.v1.TpmEnrollment
-	(*EnvReport)(nil),             // 20: carthago.v1.EnvReport
-	(*Hello)(nil),                 // 21: carthago.v1.Hello
-	(*EkChallenge)(nil),           // 22: carthago.v1.EkChallenge
-	(*AttestRequest)(nil),         // 23: carthago.v1.AttestRequest
-	(*ChallengeBody)(nil),         // 24: carthago.v1.ChallengeBody
-	(*Challenge)(nil),             // 25: carthago.v1.Challenge
-	(*Pcr)(nil),                   // 26: carthago.v1.Pcr
-	(*TpmEvidence)(nil),           // 27: carthago.v1.TpmEvidence
-	(*DriverList)(nil),            // 28: carthago.v1.DriverList
-	(*Prove)(nil),                 // 29: carthago.v1.Prove
-	(*Session)(nil),               // 30: carthago.v1.Session
-	(*Finding)(nil),               // 31: carthago.v1.Finding
-	(*SchedSummary)(nil),          // 32: carthago.v1.SchedSummary
-	(*TimeSample)(nil),            // 33: carthago.v1.TimeSample
-	(*InputStats)(nil),            // 34: carthago.v1.InputStats
-	(*JobCoverage)(nil),           // 35: carthago.v1.JobCoverage
-	(*ScannerStatus)(nil),         // 36: carthago.v1.ScannerStatus
-	(*ScanChallenge)(nil),         // 37: carthago.v1.ScanChallenge
-	(*ScanAnswer)(nil),            // 38: carthago.v1.ScanAnswer
-	(*Heartbeat)(nil),             // 39: carthago.v1.Heartbeat
-	(*HeartbeatAck)(nil),          // 40: carthago.v1.HeartbeatAck
-	(*ReattestRequest)(nil),       // 41: carthago.v1.ReattestRequest
-	(*ReattestAnswer)(nil),        // 42: carthago.v1.ReattestAnswer
-	(*Kicked)(nil),                // 43: carthago.v1.Kicked
-	(*Error)(nil),                 // 44: carthago.v1.Error
-	(*EnforcementNoticeBody)(nil), // 45: carthago.v1.EnforcementNoticeBody
-	(*EnforcementNotice)(nil),     // 46: carthago.v1.EnforcementNotice
-	(*BanRefusalBody)(nil),        // 47: carthago.v1.BanRefusalBody
-	(*BanRefusal)(nil),            // 48: carthago.v1.BanRefusal
-	(*ClientMsg)(nil),             // 49: carthago.v1.ClientMsg
-	(*ServerMsg)(nil),             // 50: carthago.v1.ServerMsg
+	(YaraTargetKind)(0),           // 3: carthago.v1.YaraTargetKind
+	(SelfCheckKind)(0),            // 4: carthago.v1.SelfCheckKind
+	(ObservedFlags)(0),            // 5: carthago.v1.ObservedFlags
+	(HolderFlags)(0),              // 6: carthago.v1.HolderFlags
+	(CodeChangeKind)(0),           // 7: carthago.v1.CodeChangeKind
+	(ModuleSignature)(0),          // 8: carthago.v1.ModuleSignature
+	(UnbackedFlags)(0),            // 9: carthago.v1.UnbackedFlags
+	(DebugSignal)(0),              // 10: carthago.v1.DebugSignal
+	(ModulePathClass)(0),          // 11: carthago.v1.ModulePathClass
+	(WatchedApi)(0),               // 12: carthago.v1.WatchedApi
+	(ScanFail)(0),                 // 13: carthago.v1.ScanFail
+	(ScannerState)(0),             // 14: carthago.v1.ScannerState
+	(ScanChallengeKind)(0),        // 15: carthago.v1.ScanChallengeKind
+	(ScanAnswerStatus)(0),         // 16: carthago.v1.ScanAnswerStatus
+	(EnforcementCategory)(0),      // 17: carthago.v1.EnforcementCategory
+	(EnforcementSeverity)(0),      // 18: carthago.v1.EnforcementSeverity
+	(*DeviceKey)(nil),             // 19: carthago.v1.DeviceKey
+	(*TpmEnrollment)(nil),         // 20: carthago.v1.TpmEnrollment
+	(*EnvReport)(nil),             // 21: carthago.v1.EnvReport
+	(*Hello)(nil),                 // 22: carthago.v1.Hello
+	(*EkChallenge)(nil),           // 23: carthago.v1.EkChallenge
+	(*AttestRequest)(nil),         // 24: carthago.v1.AttestRequest
+	(*ChallengeBody)(nil),         // 25: carthago.v1.ChallengeBody
+	(*Challenge)(nil),             // 26: carthago.v1.Challenge
+	(*Pcr)(nil),                   // 27: carthago.v1.Pcr
+	(*TpmEvidence)(nil),           // 28: carthago.v1.TpmEvidence
+	(*DriverList)(nil),            // 29: carthago.v1.DriverList
+	(*Prove)(nil),                 // 30: carthago.v1.Prove
+	(*Session)(nil),               // 31: carthago.v1.Session
+	(*Finding)(nil),               // 32: carthago.v1.Finding
+	(*SchedSummary)(nil),          // 33: carthago.v1.SchedSummary
+	(*TimeSample)(nil),            // 34: carthago.v1.TimeSample
+	(*InputStats)(nil),            // 35: carthago.v1.InputStats
+	(*JobCoverage)(nil),           // 36: carthago.v1.JobCoverage
+	(*ScannerStatus)(nil),         // 37: carthago.v1.ScannerStatus
+	(*ScanChallenge)(nil),         // 38: carthago.v1.ScanChallenge
+	(*ScanAnswer)(nil),            // 39: carthago.v1.ScanAnswer
+	(*Heartbeat)(nil),             // 40: carthago.v1.Heartbeat
+	(*HeartbeatAck)(nil),          // 41: carthago.v1.HeartbeatAck
+	(*ReattestRequest)(nil),       // 42: carthago.v1.ReattestRequest
+	(*ReattestAnswer)(nil),        // 43: carthago.v1.ReattestAnswer
+	(*Kicked)(nil),                // 44: carthago.v1.Kicked
+	(*Error)(nil),                 // 45: carthago.v1.Error
+	(*EnforcementNoticeBody)(nil), // 46: carthago.v1.EnforcementNoticeBody
+	(*EnforcementNotice)(nil),     // 47: carthago.v1.EnforcementNotice
+	(*BanRefusalBody)(nil),        // 48: carthago.v1.BanRefusalBody
+	(*BanRefusal)(nil),            // 49: carthago.v1.BanRefusal
+	(*ClientMsg)(nil),             // 50: carthago.v1.ClientMsg
+	(*ServerMsg)(nil),             // 51: carthago.v1.ServerMsg
 }
 var file_carthago_v1_handshake_proto_depIdxs = []int32{
 	0,  // 0: carthago.v1.DeviceKey.alg:type_name -> carthago.v1.DeviceKeyAlg
-	18, // 1: carthago.v1.Hello.device_key:type_name -> carthago.v1.DeviceKey
-	20, // 2: carthago.v1.Hello.env:type_name -> carthago.v1.EnvReport
-	19, // 3: carthago.v1.Hello.tpm_enrollment:type_name -> carthago.v1.TpmEnrollment
-	22, // 4: carthago.v1.AttestRequest.ek_challenge:type_name -> carthago.v1.EkChallenge
-	23, // 5: carthago.v1.ChallengeBody.attest:type_name -> carthago.v1.AttestRequest
-	26, // 6: carthago.v1.TpmEvidence.pcrs:type_name -> carthago.v1.Pcr
+	19, // 1: carthago.v1.Hello.device_key:type_name -> carthago.v1.DeviceKey
+	21, // 2: carthago.v1.Hello.env:type_name -> carthago.v1.EnvReport
+	20, // 3: carthago.v1.Hello.tpm_enrollment:type_name -> carthago.v1.TpmEnrollment
+	23, // 4: carthago.v1.AttestRequest.ek_challenge:type_name -> carthago.v1.EkChallenge
+	24, // 5: carthago.v1.ChallengeBody.attest:type_name -> carthago.v1.AttestRequest
+	27, // 6: carthago.v1.TpmEvidence.pcrs:type_name -> carthago.v1.Pcr
 	1,  // 7: carthago.v1.DriverList.unavailable:type_name -> carthago.v1.DriverListUnavailable
-	27, // 8: carthago.v1.Prove.attestation:type_name -> carthago.v1.TpmEvidence
-	28, // 9: carthago.v1.Prove.driver_list:type_name -> carthago.v1.DriverList
-	32, // 10: carthago.v1.Heartbeat.sched:type_name -> carthago.v1.SchedSummary
-	31, // 11: carthago.v1.Heartbeat.findings:type_name -> carthago.v1.Finding
-	33, // 12: carthago.v1.Heartbeat.time:type_name -> carthago.v1.TimeSample
-	34, // 13: carthago.v1.Heartbeat.input:type_name -> carthago.v1.InputStats
-	35, // 14: carthago.v1.Heartbeat.coverage:type_name -> carthago.v1.JobCoverage
-	36, // 15: carthago.v1.Heartbeat.scanner:type_name -> carthago.v1.ScannerStatus
-	38, // 16: carthago.v1.Heartbeat.answers:type_name -> carthago.v1.ScanAnswer
-	42, // 17: carthago.v1.Heartbeat.reattest:type_name -> carthago.v1.ReattestAnswer
-	37, // 18: carthago.v1.HeartbeatAck.challenge:type_name -> carthago.v1.ScanChallenge
-	41, // 19: carthago.v1.HeartbeatAck.reattest:type_name -> carthago.v1.ReattestRequest
-	29, // 20: carthago.v1.ClientMsg.prove:type_name -> carthago.v1.Prove
-	39, // 21: carthago.v1.ClientMsg.heartbeat:type_name -> carthago.v1.Heartbeat
-	30, // 22: carthago.v1.ServerMsg.session:type_name -> carthago.v1.Session
-	40, // 23: carthago.v1.ServerMsg.heartbeat_ack:type_name -> carthago.v1.HeartbeatAck
-	43, // 24: carthago.v1.ServerMsg.kicked:type_name -> carthago.v1.Kicked
-	44, // 25: carthago.v1.ServerMsg.error:type_name -> carthago.v1.Error
-	46, // 26: carthago.v1.ServerMsg.enforcement_notice:type_name -> carthago.v1.EnforcementNotice
-	48, // 27: carthago.v1.ServerMsg.banned:type_name -> carthago.v1.BanRefusal
+	28, // 8: carthago.v1.Prove.attestation:type_name -> carthago.v1.TpmEvidence
+	29, // 9: carthago.v1.Prove.driver_list:type_name -> carthago.v1.DriverList
+	33, // 10: carthago.v1.Heartbeat.sched:type_name -> carthago.v1.SchedSummary
+	32, // 11: carthago.v1.Heartbeat.findings:type_name -> carthago.v1.Finding
+	34, // 12: carthago.v1.Heartbeat.time:type_name -> carthago.v1.TimeSample
+	35, // 13: carthago.v1.Heartbeat.input:type_name -> carthago.v1.InputStats
+	36, // 14: carthago.v1.Heartbeat.coverage:type_name -> carthago.v1.JobCoverage
+	37, // 15: carthago.v1.Heartbeat.scanner:type_name -> carthago.v1.ScannerStatus
+	39, // 16: carthago.v1.Heartbeat.answers:type_name -> carthago.v1.ScanAnswer
+	43, // 17: carthago.v1.Heartbeat.reattest:type_name -> carthago.v1.ReattestAnswer
+	38, // 18: carthago.v1.HeartbeatAck.challenge:type_name -> carthago.v1.ScanChallenge
+	42, // 19: carthago.v1.HeartbeatAck.reattest:type_name -> carthago.v1.ReattestRequest
+	30, // 20: carthago.v1.ClientMsg.prove:type_name -> carthago.v1.Prove
+	40, // 21: carthago.v1.ClientMsg.heartbeat:type_name -> carthago.v1.Heartbeat
+	31, // 22: carthago.v1.ServerMsg.session:type_name -> carthago.v1.Session
+	41, // 23: carthago.v1.ServerMsg.heartbeat_ack:type_name -> carthago.v1.HeartbeatAck
+	44, // 24: carthago.v1.ServerMsg.kicked:type_name -> carthago.v1.Kicked
+	45, // 25: carthago.v1.ServerMsg.error:type_name -> carthago.v1.Error
+	47, // 26: carthago.v1.ServerMsg.enforcement_notice:type_name -> carthago.v1.EnforcementNotice
+	49, // 27: carthago.v1.ServerMsg.banned:type_name -> carthago.v1.BanRefusal
 	28, // [28:28] is the sub-list for method output_type
 	28, // [28:28] is the sub-list for method input_type
 	28, // [28:28] is the sub-list for extension type_name
@@ -4404,7 +4483,7 @@ func file_carthago_v1_handshake_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_carthago_v1_handshake_proto_rawDesc), len(file_carthago_v1_handshake_proto_rawDesc)),
-			NumEnums:      18,
+			NumEnums:      19,
 			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   0,

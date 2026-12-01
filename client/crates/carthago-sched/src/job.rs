@@ -107,6 +107,8 @@ pub struct Finding {
     pub a: u64,
     pub b: u64,
     pub detail: Detail,
+    /// Optional target base name (e.g. matched game module for YARA findings; never a path).
+    pub target: Detail,
     /// SHA-256 of the file a module finding is about, when the job has it.
     pub file_sha256: Option<[u8; 32]>,
 }
@@ -173,12 +175,26 @@ impl Ctx<'_> {
         detail: &str,
         file_sha256: Option<[u8; 32]>,
     ) {
+        self.report_target(code, a, b, detail, "", file_sha256);
+    }
+
+    /// A finding with an inline detail, an optional target base name, and an optional file hash.
+    pub fn report_target(
+        &self,
+        code: u32,
+        a: u64,
+        b: u64,
+        detail: &str,
+        target: &str,
+        file_sha256: Option<[u8; 32]>,
+    ) {
         let f = Finding {
             job: self.job,
             code,
             a,
             b,
             detail: Detail::new(detail),
+            target: Detail::new(target),
             file_sha256,
         };
         if let Err(TrySendError::Full(_)) = self.tx.try_send(f) {

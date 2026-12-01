@@ -177,6 +177,10 @@ pub struct CarthagoConfig {
     /// Attempts to open a new session after an established one lost its connection;
     /// 0 (and every caller built before this field existed) ends the session instead.
     pub reconnect_max_attempts: u32,
+    /// Optional NUL-terminated UTF-8 YARA rule source supplied by the studio (at most
+    /// 256 KiB). NULL or empty (and callers built before this field existed) disables YARA
+    /// scanning. Compiled off the game thread on the SDK thread.
+    pub yara_rules: *const c_char,
 }
 
 /// The smallest `CarthagoConfig` accepted: the layout before `tls_pins_hex` was added.
@@ -218,6 +222,7 @@ const MAX_ID: usize = 128;
 const MAX_TICKET: usize = 1024;
 const MAX_URL: usize = 2048;
 const MAX_PINS: usize = 2048;
+const MAX_YARA_RULES: usize = carthago_core::MAX_YARA_SOURCE_BYTES;
 /// More attempts than this are not more patience, they are a loop: with the waits capped
 /// at 30 s this is about half an hour.
 const MAX_RECONNECT_ATTEMPTS: u32 = 64;
@@ -326,6 +331,14 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
         let Ok(tls_pins) = carthago_net::parse_pins(&pins_hex) else {
             return CARTHAGO_ERR_INVALID_ARG;
         };
+        let yara_rules = if cfg.yara_rules.is_null() {
+            None
+        } else {
+            let Some(src) = (unsafe { str_arg(cfg.yara_rules, MAX_YARA_RULES) }) else {
+                return CARTHAGO_ERR_INVALID_ARG;
+            };
+            (!src.trim().is_empty()).then_some(src)
+        };
         let (Some(tenant_id), Some(build_id), Some(gateway_url), Some(key_hex)) = (unsafe {
             (
                 str_arg(cfg.tenant_id, MAX_ID),
@@ -372,6 +385,7 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
                     cfg.reconnect_max_attempts.min(MAX_RECONNECT_ATTEMPTS),
                 )
             }),
+            yara_rules,
         };
         match Runtime::start(config) {
             Ok(rt) => {
@@ -829,6 +843,7 @@ mod tests {
             flags: CARTHAGO_FLAG_NO_TPM,
             tls_pins_hex: std::ptr::null(),
             reconnect_max_attempts: 0,
+            yara_rules: std::ptr::null(),
         }
     }
 
@@ -1071,6 +1086,16 @@ mod tests {
             let bad_pair = CString::new(format!("{},", good_key.to_str().unwrap())).unwrap();
             let c = cfg(bad_pair.as_c_str());
             assert_eq!(carthago_init(&c), CARTHAGO_ERR_INVALID_ARG);
+
+            // Oversized YARA rule source is rejected immediately; valid synthetic source is accepted.
+            let huge_yara = CString::new("a".repeat(MAX_YARA_RULES + 1)).unwrap();
+            let mut c = cfg(good_key);
+            c.yara_rules = huge_yara.as_ptr();
+            assert_eq!(carthago_init(&c), CARTHAGO_ERR_INVALID_ARG);
+            let mut c = cfg(good_key);
+            c.yara_rules = c"rule synthetic_init { condition: false }".as_ptr();
+            assert_eq!(carthago_init(&c), CARTHAGO_OK);
+            carthago_shutdown();
         }
     }
 }

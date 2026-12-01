@@ -131,6 +131,7 @@ fn rust_side() -> Vec<(String, i128)> {
             flags,
             tls_pins_hex,
             reconnect_max_attempts,
+            yara_rules,
         }
     );
     layout!(

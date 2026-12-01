@@ -11,6 +11,14 @@ carthago-proto = { path = "../carthago-proto" }
 carthago-sched = { path = "../carthago-sched" }
 hmac = "0.13.0"
 sha2 = "0.11.1"
+yara-x = { version = "1.25.0", default-features = false, features = [
+    "constant-folding",
+    "exact-atoms",
+    "fast-regexp",
+    "pulley",
+    "math-module",
+    "string-module",
+] }
 
 [dev-dependencies]
 hex = "0.4.3"
