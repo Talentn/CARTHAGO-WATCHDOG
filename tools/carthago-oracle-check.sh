@@ -121,7 +121,7 @@ while :; do
   missing=""
   for s in "${flagged[@]}"; do
     p=$(page "$s") || fail "session page for slot $s"
-    grep -qE 'class="lead olead"|No opinion:' <<<"$p" || missing="$missing $s"
+    grep -qE 'class="lead olead"|AI opinion ready · hidden until you decide|No opinion:' <<<"$p" || missing="$missing $s"
   done
   [[ -z "$missing" ]] && break
   [[ $SECONDS -lt $deadline ]] || fail "no analyst opinion for slots$missing"
@@ -136,11 +136,17 @@ done
 echo "ok   all $(wc -l <"$run/sessions.txt") sessions are scored"
 for s in "${flagged[@]}"; do
   p=$(page "$s")
-  grep -qF 'class="lead olead"' <<<"$p" || fail "slot $s: the analyst gave no opinion: $(grep -o 'No opinion:[^<]*' <<<"$p")"
+  if [[ "$analyst" == "stub" ]]; then
+    grep -qF 'class="lead olead"' <<<"$p" || fail "slot $s: the analyst gave no opinion: $(grep -o 'No opinion:[^<]*' <<<"$p")"
+    kind=$(grep -o 'class="lead olead">[^<]*' <<<"$p" | sed 's/.*>//')
+    cites=$(grep -o 'href="/evidence/[0-9]*">E[0-9]*' <<<"$p" | wc -l)
+    echo "ok   slot $s: $kind, $cites cited evidence rows"
+  else
+    grep -qF 'AI opinion ready · hidden until you decide' <<<"$p" || fail "slot $s: AI opinion was not gated before a reviewer label"
+    ! grep -qF 'class="lead olead"' <<<"$p" || fail "slot $s: AI opinion was revealed before a reviewer label"
+    echo "ok   slot $s: AI opinion stored and hidden until labelled"
+  fi
   grep -qF 'It is advisory: it never kicks, bans or changes a player' <<<"$p" || fail "slot $s: the opinion is not marked as advisory"
-  kind=$(grep -o 'class="lead olead">[^<]*' <<<"$p" | sed 's/.*>//')
-  cites=$(grep -o 'href="/evidence/[0-9]*">E[0-9]*' <<<"$p" | wc -l)
-  echo "ok   slot $s: $kind, $cites cited evidence rows"
 done
 if [[ "$analyst" == "stub" ]]; then
   p=$(page 4)

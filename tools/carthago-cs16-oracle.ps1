@@ -37,10 +37,10 @@ function OracleRuntimeDir {
     return $null
 }
 function OracleHasBundle($dir) { Test-Path -LiteralPath (J $dir "manifest.json") -PathType Leaf }
-# The analyst the gateway will use needs the downloaded model only when it is the local one.
+# The analyst the gateway will use needs the downloaded model only when opted in to local.
 function OracleWantsLocalModel {
     $kind = "$env:CARTHAGO_ORACLE_ANALYST"
-    return ($kind -eq "" -or $kind -eq "auto" -or $kind -eq "local")
+    return ($kind -eq "local")
 }
 function OracleModelInstalled($bundleDir) {
     $dir = OracleRuntimeDir
@@ -175,7 +175,9 @@ function OracleStatus($log) {
     if ($ready -match ' analyst=(\S+)') { $analyst = $Matches[1] }
     Note "Carthago Oracle: on, bundle $bundle from $script:oracleDir"
     if ($analyst -eq "local") {
-        Note "    analyst: the local language model; it reviews a flagged session after the game has closed"
+        Note "    analyst: the local language model (opt-in); it reviews a flagged session after the game has closed"
+    } elseif ($analyst -eq "stub" -and -not $env:CARTHAGO_ORACLE_ANALYST) {
+        Note "    analyst: stub (built-in rules; set CARTHAGO_ORACLE_ANALYST=local for the local language model)"
     } elseif ($analyst -eq "off") {
         $reason = ""
         $offLine = $lines | Where-Object { $_ -match 'analyst off' } | Select-Object -First 1

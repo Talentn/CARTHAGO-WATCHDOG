@@ -46,16 +46,25 @@ go run ./cmd/carthago-oracle train -seed <a number of your own> -out ../oracle-b
 ../tools/carthago-oracle-fetch.sh                        # Linux
 powershell -ExecutionPolicy Bypass -File ..\tools\carthago-oracle-fetch.ps1   # Windows
 
-# 3. Run the gateway with the bundle.
+# 3. Run the gateway with the bundle (default analyst: the deterministic rule stub).
 go run ./cmd/carthago-gateway -oracle-dir ../oracle-bundle
-#   level=INFO msg="Carthago Oracle ready" bundle=cb-… behaviour_model=cob-… analyst=local …
+#   level=INFO msg="Carthago Oracle ready" bundle=cb-… behaviour_model=cob-… analyst=stub …
+
+# To opt in to the local language model instead:
+go run ./cmd/carthago-gateway -oracle-dir ../oracle-bundle -oracle-analyst local
 ```
 
 Without a bundle the gateway runs exactly as before and logs `Carthago Oracle off: no
-bundle`. With a bundle but without the fetched runtime it scores sessions and logs `Carthago
-Oracle analyst off: sessions are scored, no opinions are written`, with the reason.
-`-oracle-analyst stub` gives a deterministic rule-based analyst that needs no model and no
-network; the tests and the check script use it.
+bundle`. With a bundle the default analyst is `stub`, a deterministic rule-based analyst that
+needs no model and no network; it stays the default even when a local model is installed on
+the machine. The local language model is opt-in (`-oracle-analyst local`). On the synthetic
+evaluation below, the rule stub beat every small local model on classification, accuracy on
+flagged honest sessions, and speed, so a language model is only worth enabling if a studio
+wants prose summaries — and when a language model writes an opinion, the dashboard labels it
+as an **AI opinion** and hides it until a reviewer saves their own label, so it cannot steer
+the first decision. With `-oracle-analyst local` and no fetched runtime, sessions are still
+scored and the gateway logs `Carthago Oracle analyst off: sessions are scored, no opinions
+are written`, with the reason.
 
 `tools/carthago-oracle-check.sh` runs the whole thing end to end on Linux with synthetic
 traffic (about three minutes; add `--local` to use the fetched model instead of the stub).
@@ -83,7 +92,8 @@ powershell -ExecutionPolicy Bypass -File tools\carthago-cs16.ps1 -NoPlugin -Orac
   Oracle even when a bundle exists; `-OracleSeed` and `-OracleMatches` are passed to the
   training.
 - The other `CARTHAGO_ORACLE_*` variables reach the gateway unchanged, for example
-  `set CARTHAGO_ORACLE_ANALYST=stub` for the rule-based stand-in analyst.
+  `set CARTHAGO_ORACLE_ANALYST=local` to opt in to the local language model (the default is
+  the deterministic rule stub).
 
 The score appears on the session's page while the game runs. The analyst reviews a flagged
 session after the game has closed, which takes a few minutes with the local model; the script
@@ -277,12 +287,16 @@ giving up after seven days — across restarts and without waiting for new sessi
 
 | Value | What runs | Data leaves the host |
 | --- | --- | --- |
-| `auto` (default) | `local` when the runtime and model are installed, otherwise off | No |
-| `local` | The fetched model under llama.cpp, started and stopped by the gateway | No |
-| `stub` | Deterministic rules over the case file; no model | No |
-| `openai` | Any OpenAI-compatible HTTP endpoint | Yes |
-| `anthropic` | The Anthropic Messages API | Yes |
+| `stub` (default; `auto` is an alias) | Deterministic rules over the case file; no model, even when a local model is installed | No |
+| `local` | Opt-in: the fetched model under llama.cpp, started and stopped by the gateway | No |
+| `openai` | Opt-in: any OpenAI-compatible HTTP endpoint | Yes |
+| `anthropic` | Opt-in: the Anthropic Messages API | Yes |
 | `off` | Nothing; sessions are still scored | No |
+
+Opinions from `local`, `openai` and `anthropic` are labelled as **AI opinion** / **AI summary**
+in the dashboard and are hidden on both the session page and the player page until a reviewer
+saves a label on the session (automatic ban labels do not reveal them). Stub opinions are
+deterministic summaries of the stored findings and are shown immediately.
 
 The hosted providers are off unless `CARTHAGO_ORACLE_API_KEY` is set, and the key, the
 endpoint (`CARTHAGO_ORACLE_ENDPOINT`) and the model name (`CARTHAGO_ORACLE_MODEL`) are read
