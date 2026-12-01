@@ -81,6 +81,9 @@ var sqliteDashboardAuditSeal string
 //go:embed sqlite/0052_dashboard_login_limits.sql
 var sqliteDashboardLoginLimits string
 
+//go:embed sqlite/0070_oracle_case_queue.sql
+var sqliteOracleCaseQueue string
+
 // SQLiteNumbered lists the numbered migrations in ascending order. They run after every
 // migration in SQLite.
 var SQLiteNumbered = []Numbered{
@@ -104,4 +107,5 @@ var SQLiteNumbered = []Numbered{
 	{Number: 50, Name: "dashboard_reauth_passkeys", SQL: sqliteDashboardReauthPasskeys},
 	{Number: 51, Name: "dashboard_audit_seal", SQL: sqliteDashboardAuditSeal},
 	{Number: 52, Name: "dashboard_login_limits", SQL: sqliteDashboardLoginLimits},
+	{Number: 70, Name: "oracle_case_queue", SQL: sqliteOracleCaseQueue},
 }

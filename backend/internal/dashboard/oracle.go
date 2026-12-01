@@ -48,9 +48,10 @@ type signalRow struct {
 }
 
 type verdictView struct {
-	V     *store.OracleVerdict
-	Cited []citedRow
-	OK    bool
+	V        *store.OracleVerdict
+	Cited    []citedRow
+	OK       bool
+	Retrying bool
 }
 
 type citedRow struct {
@@ -116,8 +117,16 @@ func (s *Server) oracleFor(ctx context.Context, tenant string, sess *store.Sessi
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
+	oc, err := s.st.GetOracleCase(ctx, tenant, sess.SessionID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
 	if vd != nil {
-		vv := &verdictView{V: vd, OK: vd.Status == store.OracleVerdictOK}
+		vv := &verdictView{
+			V:        vd,
+			OK:       vd.Status == store.OracleVerdictOK,
+			Retrying: vd.Status != store.OracleVerdictOK && oc != nil && oc.State == store.OracleCaseWaiting && oc.Attempts > 0,
+		}
 		var cited []citedRow
 		if json.Unmarshal([]byte(vd.Cited), &cited) == nil {
 			vv.Cited = cited

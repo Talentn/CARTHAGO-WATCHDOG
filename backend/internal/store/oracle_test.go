@@ -130,3 +130,94 @@ func TestOracleStores(t *testing.T) {
 		})
 	}
 }
+
+// The analyst's queue: a case waits until it is due, a failed case keeps its place and
+// its next time when the session is queued again, and a finished one starts over.
+func TestOracleCaseQueue(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "q.db")
+	sq, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { sq.Close() }()
+	for name, st := range map[string]OracleStore{"sqlite": sq, "memory": NewMemory()} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			at := time.UnixMilli(1_700_000_000_000).UTC()
+			if c, err := st.GetOracleCase(ctx, "t1", "s1"); !errors.Is(err, ErrNotFound) || c != nil {
+				t.Fatalf("missing case: %v %v", c, err)
+			}
+			c, err := st.QueueOracleCase(ctx, &OracleCase{TenantID: "t1", SessionID: "s1", PlayerHash: "p1", DueAt: at.Add(20 * time.Second), CreatedAt: at})
+			if err != nil || c.State != OracleCaseWaiting || c.Attempts != 0 || !c.DueAt.Equal(at.Add(20*time.Second)) || !c.CreatedAt.Equal(at) || c.PlayerHash != "p1" {
+				t.Fatalf("queued: %+v %v", c, err)
+			}
+			_, _ = st.QueueOracleCase(ctx, &OracleCase{TenantID: "t2", SessionID: "s1", PlayerHash: "p9", DueAt: at.Add(5 * time.Second), CreatedAt: at})
+			if due, err := st.DueOracleCases(ctx, at.Add(time.Second), 10); err != nil || len(due) != 0 {
+				t.Fatalf("nothing is due yet: %+v %v", due, err)
+			}
+			// The whole queue is swept, longest due first.
+			if due, _ := st.DueOracleCases(ctx, at.Add(time.Minute), 10); len(due) != 2 || due[0].TenantID != "t2" || due[1].TenantID != "t1" {
+				t.Fatalf("due: %+v", due)
+			}
+			if due, _ := st.DueOracleCases(ctx, at.Add(time.Minute), 1); len(due) != 1 {
+				t.Fatalf("limit: %+v", due)
+			}
+			// More activity before the first try moves the case's time.
+			c, _ = st.QueueOracleCase(ctx, &OracleCase{TenantID: "t1", SessionID: "s1", PlayerHash: "p1", DueAt: at.Add(40 * time.Second), CreatedAt: at.Add(20 * time.Second)})
+			if !c.DueAt.Equal(at.Add(40*time.Second)) || !c.CreatedAt.Equal(at) {
+				t.Fatalf("queued again before a try: %+v", c)
+			}
+			// A failed try: the case waits for its next one, and queueing the session again
+			// does not bring that forward.
+			c.Attempts, c.Reason, c.DueAt, c.UpdatedAt = 1, "rate_limited", at.Add(10*time.Minute), at.Add(time.Minute)
+			if err := st.SetOracleCase(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			c, _ = st.QueueOracleCase(ctx, &OracleCase{TenantID: "t1", SessionID: "s1", PlayerHash: "p1", DueAt: at.Add(2 * time.Minute), CreatedAt: at.Add(time.Minute)})
+			if c.Attempts != 1 || c.Reason != "rate_limited" || !c.DueAt.Equal(at.Add(10*time.Minute)) || c.State != OracleCaseWaiting {
+				t.Fatalf("queued again after a failed try: %+v", c)
+			}
+			if waiting, retrying, err := st.CountOracleCases(ctx); err != nil || waiting != 2 || retrying != 1 {
+				t.Fatalf("count: %d waiting, %d retrying, %v", waiting, retrying, err)
+			}
+			// Done: not due any more, and a later change to the session starts it over.
+			c.State, c.Reason, c.Attempts = OracleCaseDone, "", 2
+			_ = st.SetOracleCase(ctx, c)
+			if due, _ := st.DueOracleCases(ctx, at.Add(time.Hour), 10); len(due) != 1 || due[0].TenantID != "t2" {
+				t.Fatalf("due after done: %+v", due)
+			}
+			c, _ = st.QueueOracleCase(ctx, &OracleCase{TenantID: "t1", SessionID: "s1", PlayerHash: "p1", DueAt: at.Add(2 * time.Hour), CreatedAt: at.Add(time.Hour)})
+			if c.State != OracleCaseWaiting || c.Attempts != 0 || c.Reason != "" || !c.CreatedAt.Equal(at.Add(time.Hour)) || !c.DueAt.Equal(at.Add(2*time.Hour)) {
+				t.Fatalf("queued again after done: %+v", c)
+			}
+			// Setting a case that is not queued adds nothing.
+			_ = st.SetOracleCase(ctx, &OracleCase{TenantID: "t1", SessionID: "nope", State: OracleCaseWaiting, DueAt: at})
+			if _, err := st.GetOracleCase(ctx, "t1", "nope"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("set made a row: %v", err)
+			}
+			if err := st.DeleteOracleCase(ctx, "t2", "s1"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.GetOracleCase(ctx, "t2", "s1"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("deleted: %v", err)
+			}
+		})
+	}
+
+	// The queue is in the database: it is there after the store is closed and opened.
+	ctx := context.Background()
+	if err := sq.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if sq, err = OpenSQLite(path); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := sq.GetOracleCase(ctx, "t1", "s1"); err != nil || c.State != OracleCaseWaiting {
+		t.Fatalf("after reopening: %+v %v", c, err)
+	}
+	// A case goes with its session when the session is pruned.
+	tables, err := sq.sessionTables(ctx)
+	if err != nil || !tables["oracle_cases"] {
+		t.Fatalf("oracle_cases is not pruned with its session: %v %v", tables, err)
+	}
+}

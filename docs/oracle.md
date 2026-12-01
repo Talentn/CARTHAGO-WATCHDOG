@@ -111,9 +111,12 @@ stand-in game under Wine.
    (The gateway records a session whose client stopped sending heartbeats as "kicked" with
    the reason `heartbeat_timeout`. That is its ordinary end-of-session record and was there
    before the Oracle; it is not an Oracle action.)
-5. Cases are reviewed one at a time. The verdict is checked, stored and shown on the
-   session page as "Analyst opinion" with links to the evidence rows it cites. A case that
-   could not be judged is stored with the reason, and the evidence stands on its own.
+5. Waiting cases are kept in the database (`oracle_cases`), not in memory, so a restart
+   loses none of them. A timer sweeps due cases and reviews them one at a time. The verdict is
+   checked, stored and shown on the session page with links to the evidence rows it cites. A
+   case that could not be judged is stored with the reason, and the evidence stands on its
+   own; failed, timed-out, rate-limited and over-budget cases stay queued and are tried again
+   on the timer.
 
 ## The bundle
 
@@ -265,8 +268,10 @@ output is also constrained to the schema while it is generated.
 **Limits per studio.** 30 cases an hour, 200 cases a day and 400,000 tokens a day by default
 (`-oracle-cases-per-hour`, `-oracle-cases-per-day`, `-oracle-tokens-per-day`); two minutes per
 case (`-oracle-timeout`). A verdict is cached under the hash of the case, the prompt version
-and the model, so an unchanged session is never judged twice. A failed case is retried after
-ten minutes at the earliest.
+and the model, so an unchanged session is never judged twice. The analyst's case queue lives
+in the database (`oracle_cases`). A failed, timed-out, rate-limited or over-budget case stays
+queued and is retried on a timer — starting after ten minutes and doubling up to six hours,
+giving up after seven days — across restarts and without waiting for new session activity.
 
 **Providers** (`-oracle-analyst`):
 
