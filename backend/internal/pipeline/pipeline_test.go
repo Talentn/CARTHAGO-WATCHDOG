@@ -462,6 +462,7 @@ func TestFindingsPriorityQueueWaitsThenDrops(t *testing.T) {
 	block, started := make(chan struct{}), make(chan struct{})
 	p.enqueue(func() { close(started); <-block })
 	<-started
+	p.enqueue(func() {}) // fill main queue so findings spill into priority queue
 	f1 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x1000, 0x100, "a.dll>?")
 	f2 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x2000, 0x100, "b.dll>?")
 	if !p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 1, Findings: []*pb.Finding{f1}}, analyzer.Link{}) {
@@ -483,6 +484,7 @@ func TestFindingsPriorityQueueWaitsThenDrops(t *testing.T) {
 	block2, started2 := make(chan struct{}), make(chan struct{})
 	p.enqueue(func() { close(started2); <-block2 })
 	<-started2
+	p.enqueue(func() {}) // fill main queue so findings spill into priority queue
 	f3 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x3000, 0x100, "c.dll>?")
 	f4 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x4000, 0x100, "d.dll>?")
 	if !p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 3, Findings: []*pb.Finding{f3}}, analyzer.Link{}) {
@@ -507,13 +509,13 @@ func TestFindingsPriorityQueueWaitsThenDrops(t *testing.T) {
 // ordinary heartbeat sitting in the main queue for the same session, the older heartbeat
 // must not trigger false clock_restarted / telemetry_replay alerts or rewind telemetry.
 func TestOvertakenOrdinaryHeartbeatDoesNotRewindClock(t *testing.T) {
-	p, st, _ := newTest(t, Config{QueueSize: 4, FindingsQueueSize: 4})
+	p, st, _ := newTest(t, Config{QueueSize: 1, FindingsQueueSize: 4})
 	s := session(st, "s1", "t1", "alice")
 	block, started := make(chan struct{}), make(chan struct{})
 	p.enqueue(func() { close(started); <-block })
 	<-started
 
-	// Queue seq 1 (ordinary) in main queue with earlier clocks.
+	// Queue seq 1 (ordinary) filling the main queue with earlier clocks.
 	hb1 := &pb.Heartbeat{
 		Seq:     1,
 		Time:    &pb.TimeSample{QpcNs: 10_000_000_000, TickCountMs: 10_000, InterruptTime_100Ns: 100_000_000},

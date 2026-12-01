@@ -530,6 +530,11 @@ func (p *Pipeline) Heartbeat(sess store.Session, hb *pb.Heartbeat) {
 func (p *Pipeline) HeartbeatFrom(sess store.Session, hb *pb.Heartbeat, link analyzer.Link) bool {
 	at := p.cfg.Now()
 	if carriesFindings(hb, link) {
+		// Preserve strict FIFO order with ordinary heartbeats and gameplay batches while
+		// the main queue has room and no findings are already spilled to the priority lane.
+		if len(p.prio) == 0 && p.enqueue(func() { p.heartbeat(sess, hb, link, at, false) }) {
+			return true
+		}
 		if !p.enqueuePriority(func() { p.heartbeat(sess, hb, link, at, true) }) {
 			p.findingsDropped.Add(1)
 			p.dropped.Add(1)
