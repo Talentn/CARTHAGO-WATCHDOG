@@ -143,6 +143,30 @@ sessions were written as active when they began.
 The listener for players has HTTP limits: 10 s for request headers, 30 s for a request,
 60 s for an answer, 2 minutes idle, 64 KiB of headers; WebSockets have their own limits.
 
+## Network edge and handshake limits
+
+The gateway bounds handshake work itself:
+
+- **Timeouts:** 5 s for `Hello` (`HelloTimeout`), 10 s for `Prove` when no TPM attestation
+  was requested (`ProveTimeoutNoAttest`), and 60 s for `Prove` only when a TPM quote or EK
+  enrollment challenge was requested (`ProveTimeout`).
+- **Slots and per-IP rate:** `-max-handshakes` (default 1024 in flight),
+  `-max-handshakes-per-ip` (default 32 in flight per IPv4 or IPv6 `/64`, burst 64, steady
+  rate 2/s). Stalled connections release their slot when their timeout fires.
+- **Early rejection:** handshakes without a valid studio player ticket (in the default
+  `required` mode) are rejected on `Hello` before any store write or TPM work.
+
+What the gateway **cannot** filter on its own and must sit in front of it on a public host:
+
+- **Distributed connection floods (L4/L7 DDoS):** a botnet spread across thousands of source
+  IPs bypasses per-IP limits and can still saturate `-max-handshakes` or the kernel accept
+  queue for 5 s at a time. Place an edge proxy/DDoS shield (TCP SYN cookies, rate limiting
+  per ASN/prefix, connection-rate caps) in front of `-listen`.
+- **TLS / TCP exhaustion before WebSocket upgrade:** keep TLS termination or L4 filtering
+  ahead of the gateway if exposed directly to the public internet (note: if a reverse proxy
+  terminates TLS, clients pin that proxy's SPKI and the proxy must preserve real client
+  addresses or raise `-max-handshakes-per-ip` accordingly).
+
 ## Backup and restore
 
 ```

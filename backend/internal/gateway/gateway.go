@@ -42,10 +42,12 @@ type Config struct {
 	TokenTTL          time.Duration
 	// RenewBefore: a heartbeat ack carries a fresh token once the current one is this close to expiry.
 	RenewBefore time.Duration
-	// HelloTimeout bounds the wait for Hello; ProveTimeout the wait for Prove (TPM work
-	// on first contact includes AK creation, which takes seconds).
-	HelloTimeout time.Duration
-	ProveTimeout time.Duration
+	// HelloTimeout bounds the wait for Hello (default 5 s); ProveTimeout bounds Prove when
+	// the Challenge asks for TPM attestation (default 60 s); ProveTimeoutNoAttest bounds
+	// Prove when no TPM work was requested (default 10 s, capped at ProveTimeout).
+	HelloTimeout         time.Duration
+	ProveTimeout         time.Duration
+	ProveTimeoutNoAttest time.Duration
 	// FetchEKCerts allows contacting TPM manufacturer services for EK certificates not in NV
 	// and following AIA URLs for missing EK chain intermediates.
 	FetchEKCerts bool
@@ -153,10 +155,13 @@ func (c *Config) defaults() {
 		c.RenewBefore = c.TokenTTL / 3
 	}
 	if c.HelloTimeout == 0 {
-		c.HelloTimeout = 10 * time.Second
+		c.HelloTimeout = 5 * time.Second
 	}
 	if c.ProveTimeout == 0 {
 		c.ProveTimeout = 60 * time.Second
+	}
+	if c.ProveTimeoutNoAttest == 0 {
+		c.ProveTimeoutNoAttest = min(10*time.Second, c.ProveTimeout)
 	}
 	if c.MaxHandshakes <= 0 {
 		c.MaxHandshakes = defaultMaxHandshakes

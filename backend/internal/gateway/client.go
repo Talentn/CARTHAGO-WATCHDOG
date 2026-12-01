@@ -363,10 +363,12 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	}
 	sc = &sealedConn{ws: ws, sid: sid, sendKey: s2c, recvKey: c2s, g: g, sessionID: hex.EncodeToString(sid)}
 
+	proveTimeout := g.cfg.ProveTimeoutNoAttest
 	if attestReq != nil {
 		ws.SetReadLimit(proveReadLimit)
+		proveTimeout = g.cfg.ProveTimeout
 	}
-	proveFrame, err := readFrame(ctx, ws, g.cfg.ProveTimeout, protocol.FrameSealed)
+	proveFrame, err := readFrame(ctx, ws, proveTimeout, protocol.FrameSealed)
 	if err != nil {
 		return sc, nil, err
 	}

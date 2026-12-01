@@ -320,3 +320,139 @@ func TestHandshakeStartRate(t *testing.T) {
 		t.Fatalf("%d handshakes after 8 s, want 2", started)
 	}
 }
+
+// A client that opens a WebSocket and never sends Hello, or sends a non-attested Hello
+// and stalls before Prove, must be dropped at the short timeouts and release its slot.
+// A client that was asked for TPM attestation still gets the full ProveTimeout.
+func TestStalledHandshakeTimeoutsAndSlotRelease(t *testing.T) {
+	e := newEnv(t)
+	e.gw.cfg.HelloTimeout = 80 * time.Millisecond
+	e.gw.cfg.ProveTimeoutNoAttest = 100 * time.Millisecond
+	e.gw.cfg.ProveTimeout = 5 * time.Second
+	ctx := context.Background()
+
+	// 1. Stall before Hello: dropped within HelloTimeout and slot freed.
+	t0 := time.Now()
+	ws, _, err := websocket.Dial(ctx, e.url("/v1/client"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if _, _, err := ws.Read(ctx); err == nil {
+		t.Fatal("stalled pre-Hello connection was not closed")
+	}
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("pre-Hello stall took %v, want ~%v", d, e.gw.cfg.HelloTimeout)
+	}
+	waitFor(t, "pre-Hello slot released", func() bool {
+		e.gw.handshakes.mu.Lock()
+		defer e.gw.handshakes.mu.Unlock()
+		return e.gw.handshakes.total == 0
+	})
+
+	// 2. Software-key Hello (no TPM attestation requested), stall before Prove: dropped
+	// within ProveTimeoutNoAttest (100 ms), NOT the 5 s ProveTimeout.
+	key := softwareKey()
+	ephSec := make([]byte, 32)
+	ephSec[0] = 7
+	ephPub, err := protocol.X25519Public(ephSec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := protocol.NewTicket("demo", "player-1", "", time.Now(), time.Minute)
+	signed, err := protocol.IssueTicket(protocol.TicketKey("test-server-key"), ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helloBytes, err := proto.Marshal(&pb.Hello{
+		ProtocolVersion: protocol.ProtocolVersion,
+		TenantId:        "demo",
+		BuildId:         "test",
+		ClientEphPub:    ephPub,
+		DeviceKey:       &pb.DeviceKey{Alg: key.alg, PublicKey: key.pub},
+		PlayerIdHash:    "player-1",
+		PlayerTicket:    signed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws2, _, err := websocket.Dial(ctx, e.url("/v1/client"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws2.CloseNow()
+	if err := ws2.Write(ctx, websocket.MessageBinary, append([]byte{protocol.FrameHello}, helloBytes...)); err != nil {
+		t.Fatal(err)
+	}
+	if _, frame, err := ws2.Read(ctx); err != nil || len(frame) == 0 || frame[0] != protocol.FrameChallenge {
+		t.Fatalf("expected Challenge, got err=%v len=%d", err, len(frame))
+	}
+	t1 := time.Now()
+	if _, _, err := ws2.Read(ctx); err == nil {
+		t.Fatal("stalled non-attested Prove connection was not closed")
+	}
+	if d := time.Since(t1); d > time.Second {
+		t.Fatalf("non-attested Prove stall took %v, want ~%v (not %v)", d, e.gw.cfg.ProveTimeoutNoAttest, e.gw.cfg.ProveTimeout)
+	}
+	waitFor(t, "Prove slot released", func() bool {
+		e.gw.handshakes.mu.Lock()
+		defer e.gw.handshakes.mu.Unlock()
+		return e.gw.handshakes.total == 0
+	})
+
+	// 3. TPM-attested Hello (attestReq != nil) gets ProveTimeout, not ProveTimeoutNoAttest.
+	e.gw.cfg.ProveTimeout = 350 * time.Millisecond
+	tpmKey := p256Key()
+	tpmDevID := protocol.DeviceID(uint8(tpmKey.alg), tpmKey.pub)
+	if err := e.st.UpsertDevice(ctx, &store.Device{
+		DeviceID:  tpmDevID,
+		TenantID:  "demo",
+		KeyAlg:    int32(tpmKey.alg),
+		PublicKey: tpmKey.pub,
+		AKPublic:  []byte{1, 2, 3, 4},
+		FirstSeen: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ticket2 := protocol.NewTicket("demo", "player-1", "", time.Now(), time.Minute)
+	signed2, err := protocol.IssueTicket(protocol.TicketKey("test-server-key"), ticket2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpmHello, err := proto.Marshal(&pb.Hello{
+		ProtocolVersion:         protocol.ProtocolVersion,
+		TenantId:                "demo",
+		BuildId:                 "test",
+		ClientEphPub:            ephPub,
+		DeviceKey:               &pb.DeviceKey{Alg: tpmKey.alg, PublicKey: tpmKey.pub},
+		PlayerIdHash:            "player-1",
+		PlayerTicket:            signed2,
+		TpmAttestationAvailable: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws3, _, err := websocket.Dial(ctx, e.url("/v1/client"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws3.CloseNow()
+	if err := ws3.Write(ctx, websocket.MessageBinary, append([]byte{protocol.FrameHello}, tpmHello...)); err != nil {
+		t.Fatal(err)
+	}
+	if _, frame, err := ws3.Read(ctx); err != nil || len(frame) == 0 || frame[0] != protocol.FrameChallenge {
+		t.Fatalf("expected TPM Challenge, got err=%v len=%d", err, len(frame))
+	}
+	t2 := time.Now()
+	if _, _, err := ws3.Read(ctx); err == nil {
+		t.Fatal("stalled TPM Prove connection was not closed")
+	}
+	if d := time.Since(t2); d < 250*time.Millisecond || d > time.Second {
+		t.Fatalf("TPM Prove stall took %v, want ~%v (longer than %v)", d, e.gw.cfg.ProveTimeout, e.gw.cfg.ProveTimeoutNoAttest)
+	}
+	waitFor(t, "TPM Prove slot released", func() bool {
+		e.gw.handshakes.mu.Lock()
+		defer e.gw.handshakes.mu.Unlock()
+		return e.gw.handshakes.total == 0
+	})
+}

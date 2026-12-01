@@ -44,9 +44,9 @@ const (
 )
 
 // handshakeGate counts handshakes in progress, in total and per remote address, and limits
-// how fast one address may start them. Every completed handshake creates a session and
-// possibly a device row without any authentication of the player, so the start rate is
-// what bounds store growth caused by one address.
+// how fast one address may start them. Even though player tickets are required by default,
+// handshakes before Hello is verified still hold a socket and a slot, so the start rate
+// and short Hello/Prove timeouts bound what one address can consume.
 type handshakeGate struct {
 	mu       sync.Mutex
 	total    int
