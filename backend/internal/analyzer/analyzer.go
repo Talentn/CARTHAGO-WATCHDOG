@@ -135,6 +135,11 @@ type Config struct {
 	ClockToleranceRatio float64 // allowed |client/server elapsed - 1| before a clock divergence
 	CoverageMinRuns     uint64  // a job completing fewer passes than this is "blind"
 
+	// Server-side phantom decoy interaction thresholds (decoy_interaction.go).
+	DecoyMinInteractions   int     // minimum corroborated decoy interactions before flagging
+	DecoyMinDistinctDecoys int     // minimum distinct invisible decoy IDs before flagging
+	DecoyMaxAimErrorDeg    float64 // maximum angular error (degrees) counted as an interaction
+
 	// Trial names the rules that run flag-only: their evidence is recorded as ClassTrial,
 	// with what the rule found, and has no other effect (no risk, no notice, no kick, no
 	// part in a ban decision). Defaults() starts it from TrialByDefault.
@@ -194,6 +199,9 @@ func Defaults() Config {
 		TriggerMaxCV:            0.02,
 		ClockToleranceRatio:     0.02,
 		CoverageMinRuns:         1,
+		DecoyMinInteractions:    3,
+		DecoyMinDistinctDecoys:  2,
+		DecoyMaxAimErrorDeg:     6.0,
 	}
 }
 
@@ -302,9 +310,9 @@ func (c Config) ClassifyFinding(code uint32, a, b uint64, detail string) (Eviden
 	case pb.FindingCode_FINDING_CODE_INPUT_ANOMALY:
 		return c.ClassifyInputAnomalyFinding(&pb.Finding{Code: code, A: a, B: b, Detail: detail})
 	case pb.FindingCode_FINDING_CODE_MITIGATIONS, pb.FindingCode_FINDING_CODE_MODULE_LOADED, pb.FindingCode_FINDING_CODE_THREAD_START_LOADER,
-		pb.FindingCode_FINDING_CODE_MODULE_FILE:
-		// A module's file hash is evidence only when the pipeline finds it on the studio's
-		// list of known cheat files (KnownCheat).
+		pb.FindingCode_FINDING_CODE_MODULE_FILE, pb.FindingCode_FINDING_CODE_DECOY_INTERACTION:
+		// Module file hashes are looked up against known cheats; FINDING_CODE_DECOY_INTERACTION
+		// is exclusively accepted from authenticated game servers and never from client heartbeats.
 		return Evidence{}, false
 	}
 	return Evidence{}, false

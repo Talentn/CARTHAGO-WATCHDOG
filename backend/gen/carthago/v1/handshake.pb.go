@@ -291,6 +291,10 @@ const (
 	// bits 40-47: suspicious HID VID/PID profile matches, bits 48-63: polling quantization
 	// score x1000), detail = sanitized ASCII indicator summary (<= 47 bytes).
 	FindingCode_FINDING_CODE_INPUT_ANOMALY FindingCode = 21
+	// Server-side phantom decoy entity interaction reported exclusively by an authenticated
+	// game server (via POST /v1/decoys/interactions or GameplayBatch.decoy_interactions).
+	// Client heartbeats carrying this code are always ignored by the gateway.
+	FindingCode_FINDING_CODE_DECOY_INTERACTION FindingCode = 22
 )
 
 // Enum value maps for FindingCode.
@@ -318,6 +322,7 @@ var (
 		19: "FINDING_CODE_SELF_CHECK",
 		20: "FINDING_CODE_YARA_MATCH",
 		21: "FINDING_CODE_INPUT_ANOMALY",
+		22: "FINDING_CODE_DECOY_INTERACTION",
 	}
 	FindingCode_value = map[string]int32{
 		"FINDING_CODE_UNSPECIFIED":           0,
@@ -342,6 +347,7 @@ var (
 		"FINDING_CODE_SELF_CHECK":            19,
 		"FINDING_CODE_YARA_MATCH":            20,
 		"FINDING_CODE_INPUT_ANOMALY":         21,
+		"FINDING_CODE_DECOY_INTERACTION":     22,
 	}
 )
 
@@ -4373,7 +4379,7 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"$DRIVER_LIST_UNAVAILABLE_NO_INTERFACE\x10\x01\x12$\n" +
 	" DRIVER_LIST_UNAVAILABLE_HVCI_OFF\x10\x02\x12#\n" +
 	"\x1fDRIVER_LIST_UNAVAILABLE_VBS_OFF\x10\x03\x12\"\n" +
-	"\x1eDRIVER_LIST_UNAVAILABLE_FAILED\x10\x04*\xec\x05\n" +
+	"\x1eDRIVER_LIST_UNAVAILABLE_FAILED\x10\x04*\x90\x06\n" +
 	"\vFindingCode\x12\x1c\n" +
 	"\x18FINDING_CODE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dFINDING_CODE_MODULE_NOT_IMAGE\x10\x01\x12$\n" +
@@ -4397,7 +4403,8 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\x18FINDING_CODE_MODULE_FILE\x10\x12\x12\x1b\n" +
 	"\x17FINDING_CODE_SELF_CHECK\x10\x13\x12\x1b\n" +
 	"\x17FINDING_CODE_YARA_MATCH\x10\x14\x12\x1e\n" +
-	"\x1aFINDING_CODE_INPUT_ANOMALY\x10\x15*\x84\x02\n" +
+	"\x1aFINDING_CODE_INPUT_ANOMALY\x10\x15\x12\"\n" +
+	"\x1eFINDING_CODE_DECOY_INTERACTION\x10\x16*\x84\x02\n" +
 	"\x10InputAnomalyFlag\x12\x1b\n" +
 	"\x17INPUT_ANOMALY_FLAG_NONE\x10\x00\x12(\n" +
 	"$INPUT_ANOMALY_FLAG_NULL_DEVICE_BURST\x10\x01\x12%\n" +

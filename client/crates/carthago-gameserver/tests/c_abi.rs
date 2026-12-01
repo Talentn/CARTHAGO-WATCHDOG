@@ -423,6 +423,26 @@ fn a_match_is_recorded_and_delivered() {
         carthago_gs_match_visibility(m, 0, 1, 10, 1);
         carthago_gs_match_crosshair(m, 0, 1, 20);
         carthago_gs_match_trigger(m, 0, 123_456);
+        assert_eq!(
+            carthago_gs_match_decoy_interaction(
+                m,
+                0,
+                7,
+                25,
+                CARTHAGO_GS_DECOY_AIM_SNAP,
+                1.25,
+                18.0
+            ),
+            CARTHAGO_GS_OK
+        );
+        assert_eq!(
+            carthago_gs_match_decoy_interaction(m, 0, 0, 25, CARTHAGO_GS_DECOY_AIM_SNAP, 1.0, 10.0),
+            CARTHAGO_GS_ERR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            carthago_gs_match_decoy_interaction(m, 0, 7, 25, 99, 1.0, 10.0),
+            CARTHAGO_GS_ERR_INVALID_ARGUMENT
+        );
         let shot = CarthagoGsShot {
             struct_size: std::mem::size_of::<CarthagoGsShot>() as u32,
             slot: 0,

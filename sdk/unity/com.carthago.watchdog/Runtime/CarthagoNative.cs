@@ -85,6 +85,10 @@ namespace Carthago
         public const uint GsEventBatchRefused = 6;
         public const uint GsEventBatchWarning = 7;
 
+        public const uint GsDecoyAimTrack = 1;
+        public const uint GsDecoyAimSnap = 2;
+        public const uint GsDecoyFire = 3;
+
         public const int GsSessionIdLen = 40;
         public const int GsPlayerLen = 136;
         public const int GsTextLen = 128;
@@ -230,6 +234,7 @@ namespace Carthago
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_match_visibility(IntPtr m, uint observer_slot, uint target_slot, uint tick, int visible);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_match_crosshair(IntPtr m, uint slot, uint target_slot, uint tick);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_match_trigger(IntPtr m, uint slot, ulong client_time_us);
+        [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_match_decoy_interaction(IntPtr m, uint slot, uint decoy_id, uint tick, uint kind, float aim_error_deg, float distance_m);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_match_flush(IntPtr m);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_match_end(IntPtr m);
 

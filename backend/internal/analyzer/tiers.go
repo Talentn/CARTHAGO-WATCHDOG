@@ -173,6 +173,7 @@ var ruleTable = map[string]RuleInfo{
 	// How somebody aims and reacts.
 	"angle_snap": {TierSuspicious, ClassBehavioural, MechGameplay}, "information_leak": {TierSuspicious, ClassBehavioural, MechGameplay},
 	"information_leak_live": {TierSuspicious, ClassBehavioural, MechGameplay}, "decoy_reaction": {TierSuspicious, ClassBehavioural, MechGameplay},
+	RuleDecoyInteraction: {TierSuspicious, ClassBehavioural, MechGameplay},
 	// The Oracle's score and opinion are advice to a reviewer and are not evidence rules at
 	// all; they are named here so that nobody adds them above.
 	"oracle_score": {TierAdvisory, ClassAdvisory, MechOracle}, "oracle_opinion": {TierAdvisory, ClassAdvisory, MechOracle},
@@ -235,6 +236,9 @@ const RuleVulnerableDriver = "vulnerable_driver"
 // RuleInputAnomaly is the rule of client-reported mouse Raw Input / HID forensics findings.
 const RuleInputAnomaly = "input_anomaly"
 
+// RuleDecoyInteraction is the rule of authenticated game-server phantom decoy interactions.
+const RuleDecoyInteraction = "decoy_interaction"
+
 // KnownCheat is the evidence for a module of the game whose file has the SHA-256 of an
 // entry of the studio's list of known cheat files. The hash decides: the file's name, its
 // folder, its signature and whether an earlier start already had it do not matter.
@@ -251,7 +255,7 @@ func KnownCheat(cheat, module, sha256 string) Evidence {
 // StatisticalRules are the rules that score play or input, with the advice of the Oracle.
 // None of them may be strong, and none is of a class that enforcement reads.
 var StatisticalRules = []string{
-	"angle_snap", "headshot_rate", "time_to_damage", RuleReactionBaseline, "information_leak", "information_leak_live", "decoy_reaction",
+	"angle_snap", "headshot_rate", "time_to_damage", RuleReactionBaseline, "information_leak", "information_leak_live", "decoy_reaction", RuleDecoyInteraction,
 	"macro_interval", "command_rate", "injected_input", RuleInputAnomaly, "oracle_score", "oracle_opinion", "economy_over_limit",
 }
 
@@ -275,6 +279,9 @@ var TrialByDefault = map[string]bool{
 	// User-mode mouse Raw Input (WM_INPUT) / HID forensics: strictly trial/advisory
 	// with zero risk by default and never standalone auto-ban or auto-kick even if promoted.
 	RuleInputAnomaly: true,
+	// Authenticated game-server phantom decoy interaction telemetry: requires repeated
+	// corroborated interactions across distinct invisible decoys and starts flag-only.
+	RuleDecoyInteraction: true,
 }
 
 // Triable reports whether a rule can be put on trial: it is a rule of the table whose

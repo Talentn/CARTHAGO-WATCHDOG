@@ -271,6 +271,10 @@ enum FindingCode {
   // bits 40-47: suspicious HID VID/PID profile matches, bits 48-63: polling quantization
   // score x1000), detail = sanitized ASCII indicator summary (<= 47 bytes).
   FINDING_CODE_INPUT_ANOMALY = 21;
+  // Server-side phantom decoy entity interaction reported exclusively by an authenticated
+  // game server (via POST /v1/decoys/interactions or GameplayBatch.decoy_interactions).
+  // Client heartbeats carrying this code are always ignored by the gateway.
+  FINDING_CODE_DECOY_INTERACTION = 22;
 }
 
 // Indicator bitmask carried in Finding.a for FINDING_CODE_INPUT_ANOMALY.

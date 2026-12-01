@@ -10,6 +10,14 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FCarthagoKickEvent, const FString
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FCarthagoTrustEvent, const FString&, SessionId, int32, TrustLevel, int64, AttestFlags);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FCarthagoSessionEvent, const FString&, SessionId);
 
+UENUM(BlueprintType)
+enum class ECarthagoDecoyInteractionKind : uint8
+{
+	AimTrack = 1,
+	AimSnap = 2,
+	Fire = 3,
+};
+
 /** The game-server SDK for a dedicated server: created only there. It admits players on
  *  their session tokens, reports what the gateway decides, and records match telemetry.
  *  It makes no enforcement decision: bind OnKick and remove the player there. */
@@ -42,6 +50,10 @@ public:
 	/** Starts recording a match; ends the one in progress. False without an ingest URL. */
 	bool BeginMatch(const FString& MatchId, uint32 TickRate);
 	void EndMatch();
+	/** Reports an authoritative server-observed interaction between a player slot and an
+	 *  invisible phantom decoy entity placed outside legitimate visibility. */
+	UFUNCTION(BlueprintCallable, Category = "Carthago")
+	bool ReportDecoyInteraction(int32 Slot, int32 DecoyId, int32 Tick, ECarthagoDecoyInteractionKind Kind, float AimErrorDeg, float DistanceM);
 	/** The match in progress, for the game's own per-tick calls (aim, shots, visibility).
 	 *  Check it with `if (Match())` first. Game thread only. */
 	carthago::Match& Match() { return CurrentMatch; }

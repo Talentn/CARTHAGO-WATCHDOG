@@ -93,6 +93,7 @@ pub struct MatchRecorder {
     decoys: BTreeMap<u32, DecoyBuf>,
     decoys_done: Vec<pb::DecoyTrack>,
     decoy_samples: usize,
+    decoy_interactions: Vec<pb::DecoyInteraction>,
 }
 
 fn cm(m: f32) -> i32 {
@@ -133,6 +134,7 @@ impl MatchRecorder {
             decoys: BTreeMap::new(),
             decoys_done: Vec::new(),
             decoy_samples: 0,
+            decoy_interactions: Vec::new(),
         }
     }
 
@@ -550,6 +552,41 @@ impl MatchRecorder {
         self.triggers.entry(slot).or_default().push(client_time_us);
     }
 
+    /// Server-observed interaction between `slot` and an invisible phantom decoy entity.
+    /// Bounded per batch so a misbehaving caller cannot grow batch memory unboundedly.
+    pub fn decoy_interaction(
+        &mut self,
+        slot: u32,
+        decoy_id: u32,
+        tick: u32,
+        kind: pb::DecoyInteractionKind,
+        aim_error_deg: f32,
+        distance_m: f32,
+    ) {
+        const MAX_DECOY_INTERACTIONS_PER_BATCH: usize = 128;
+        if decoy_id == 0
+            || kind == pb::DecoyInteractionKind::Unspecified
+            || !aim_error_deg.is_finite()
+            || aim_error_deg < 0.0
+            || !distance_m.is_finite()
+            || distance_m < 0.0
+        {
+            return;
+        }
+        if self.decoy_interactions.len() >= MAX_DECOY_INTERACTIONS_PER_BATCH {
+            self.dropped = self.dropped.saturating_add(1);
+            return;
+        }
+        self.decoy_interactions.push(pb::DecoyInteraction {
+            slot,
+            decoy_id,
+            tick,
+            kind: kind as i32,
+            aim_error_deg,
+            distance_m,
+        });
+    }
+
     pub fn match_id(&self) -> &str {
         &self.match_id
     }
@@ -632,6 +669,7 @@ impl MatchRecorder {
             items: std::mem::take(&mut self.items),
             dropped_events: std::mem::take(&mut self.dropped),
             decoys,
+            decoy_interactions: std::mem::take(&mut self.decoy_interactions),
         }
     }
 }
@@ -1327,5 +1365,21 @@ mod tests {
         let t = Instant::now();
         drop(stream);
         assert!(t.elapsed() < Duration::from_secs(15));
+    }
+
+    #[test]
+    fn decoy_interactions_are_recorded_and_bounded() {
+        let mut r = MatchRecorder::new("m-decoy", 64);
+        r.decoy_interaction(1, 42, 100, pb::DecoyInteractionKind::AimSnap, 1.2, 19.5);
+        // Invalid decoy_id (0) and negative aim error are ignored.
+        r.decoy_interaction(1, 0, 101, pb::DecoyInteractionKind::Fire, 0.5, 10.0);
+        r.decoy_interaction(1, 42, 102, pb::DecoyInteractionKind::Fire, -1.0, 10.0);
+        let b = r.flush(false);
+        assert_eq!(b.decoy_interactions.len(), 1);
+        assert_eq!(b.decoy_interactions[0].decoy_id, 42);
+        assert_eq!(
+            b.decoy_interactions[0].kind,
+            pb::DecoyInteractionKind::AimSnap as i32
+        );
     }
 }

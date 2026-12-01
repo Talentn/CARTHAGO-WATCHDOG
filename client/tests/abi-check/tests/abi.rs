@@ -109,6 +109,9 @@ fn rust_side() -> Vec<(String, i128)> {
         gs::CARTHAGO_GS_SESSION_ID_LEN,
         gs::CARTHAGO_GS_PLAYER_LEN,
         gs::CARTHAGO_GS_TEXT_LEN,
+        gs::CARTHAGO_GS_DECOY_AIM_TRACK,
+        gs::CARTHAGO_GS_DECOY_AIM_SNAP,
+        gs::CARTHAGO_GS_DECOY_FIRE,
     ];
     // The attestation flags are named once, in the crypto crate.
     for (bit, name) in trust::FLAG_NAMES {

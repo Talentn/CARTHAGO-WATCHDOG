@@ -170,6 +170,7 @@ type Pipeline struct {
 	// worker-owned
 	clients     map[string]*clientState
 	matches     map[[2]string]*matchState
+	decoys      map[[3]string]*decoyTrackState
 	openMatches map[string]int // per tenant
 	// baselines are the tenants' cross-match baselines for the gameplay rules
 	// (analyzer.Baseline): in memory, bounded, and empty after a restart.
@@ -1110,6 +1111,11 @@ func (p *Pipeline) prune() {
 			p.behaviour(k[0], k[1], m, nil, true, now)
 			p.matchFinished(k, m, now)
 			p.closeMatch(k)
+		}
+	}
+	for k, d := range p.decoys {
+		if now.Sub(d.lastSeen) > p.cfg.MatchIdle {
+			delete(p.decoys, k)
 		}
 	}
 	if d := p.dropped.Load(); d != p.droppedLogged {

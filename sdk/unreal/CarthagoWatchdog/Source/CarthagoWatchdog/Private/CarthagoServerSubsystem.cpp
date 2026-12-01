@@ -112,6 +112,21 @@ void UCarthagoServerSubsystem::EndMatch()
 	CurrentMatch.end();
 }
 
+bool UCarthagoServerSubsystem::ReportDecoyInteraction(int32 Slot, int32 DecoyId, int32 Tick, ECarthagoDecoyInteractionKind Kind, float AimErrorDeg, float DistanceM)
+{
+	if (!CurrentMatch || Slot < 0 || DecoyId <= 0 || Tick < 0)
+	{
+		return false;
+	}
+	return CurrentMatch.decoy_interaction(
+		static_cast<uint32>(Slot),
+		static_cast<uint32>(DecoyId),
+		static_cast<uint32>(Tick),
+		static_cast<uint32>(Kind),
+		AimErrorDeg,
+		DistanceM) == CARTHAGO_GS_OK;
+}
+
 void UCarthagoServerSubsystem::Tick(float DeltaTime)
 {
 	CarthagoGsEvent Event;

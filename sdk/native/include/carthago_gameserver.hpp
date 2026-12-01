@@ -74,6 +74,10 @@ class Match {
   CarthagoGsResult trigger(uint32_t slot, uint64_t client_time_us) {
     return carthago_gs_match_trigger(m_, slot, client_time_us);
   }
+  CarthagoGsResult decoy_interaction(uint32_t slot, uint32_t decoy_id, uint32_t tick, uint32_t kind,
+                                     float aim_error_deg, float distance_m) {
+    return carthago_gs_match_decoy_interaction(m_, slot, decoy_id, tick, kind, aim_error_deg, distance_m);
+  }
   // About once a second. CARTHAGO_GS_ERR_QUEUE_FULL means "kept, sent with the next flush".
   CarthagoGsResult flush() { return carthago_gs_match_flush(m_); }
   // Sends the last batch, marked as the end of the match. Also done by the destructor.

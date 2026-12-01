@@ -141,6 +141,8 @@ func main() {
 	ekRootsDir := flag.String("ek-roots-dir", "", "directory of extra trusted EK root CA certificates (PEM or DER), e.g. a development swtpm CA")
 	requireDMA := flag.Bool("require-dma-protection", false, "require Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) for trust level 3 (Ranked boot)")
 	byovdBlocklist := flag.String("byovd-blocklist", "", "path to a BYOVD blocklist policy file (Microsoft Vulnerable Driver Blocklist SiPolicy XML or Carthago JSON)")
+	decoyMinInteractions := flag.Int("decoy-min-interactions", 3, "minimum corroborated server-side phantom decoy interactions before flagging decoy_interaction")
+	decoyMinDistinct := flag.Int("decoy-min-distinct", 2, "minimum distinct invisible phantom decoy IDs before flagging decoy_interaction")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate chain (PEM); with -tls-key serves wss://")
 	tlsKey := flag.String("tls-key", "", "TLS private key (PEM)")
 	tlsDev := flag.Bool("tls-dev-cert", false, "serve wss:// with a self-signed certificate kept in -data (created on first use)")
@@ -382,6 +384,12 @@ func main() {
 		log.Info("byovd blocklist loaded", "file", *byovdBlocklist, "hashes", byovdMatcher.HashCount(), "names", byovdMatcher.NameCount())
 	}
 	pcfg.Rules.BYOVD = byovdMatcher
+	if *decoyMinInteractions > 0 {
+		pcfg.Rules.DecoyMinInteractions = *decoyMinInteractions
+	}
+	if *decoyMinDistinct > 0 {
+		pcfg.Rules.DecoyMinDistinctDecoys = *decoyMinDistinct
+	}
 	if *mapPins != "" {
 		if pcfg.MapPins, err = loadMapPins(*mapPins); err != nil {
 			log.Error("map-pins", "err", err)

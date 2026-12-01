@@ -55,6 +55,9 @@ pub const CARTHAGO_GS_EVENT_BATCH_WARNING: u32 = 7;
 pub const CARTHAGO_GS_SESSION_ID_LEN: usize = 40;
 pub const CARTHAGO_GS_PLAYER_LEN: usize = 136;
 pub const CARTHAGO_GS_TEXT_LEN: usize = 128;
+pub const CARTHAGO_GS_DECOY_AIM_TRACK: u32 = 1;
+pub const CARTHAGO_GS_DECOY_AIM_SNAP: u32 = 2;
+pub const CARTHAGO_GS_DECOY_FIRE: u32 = 3;
 
 const MAX_URL: usize = 2048;
 const MAX_ID: usize = 128;
@@ -961,6 +964,46 @@ pub unsafe extern "C" fn carthago_gs_match_trigger(
     unsafe {
         with_match(m, |m| {
             m.recorder.trigger(slot, client_time_us);
+            CARTHAGO_GS_OK
+        })
+    }
+}
+
+/// Server-observed interaction between a player slot and an invisible phantom decoy entity.
+/// `kind` is one of `CARTHAGO_GS_DECOY_AIM_TRACK`, `CARTHAGO_GS_DECOY_AIM_SNAP`, or
+/// `CARTHAGO_GS_DECOY_FIRE`.
+///
+/// # Safety
+/// `m` is a live match.
+#[no_mangle]
+pub unsafe extern "C" fn carthago_gs_match_decoy_interaction(
+    m: *mut CarthagoGsMatch,
+    slot: u32,
+    decoy_id: u32,
+    tick: u32,
+    kind: u32,
+    aim_error_deg: f32,
+    distance_m: f32,
+) -> i32 {
+    let pb_kind = match kind {
+        CARTHAGO_GS_DECOY_AIM_TRACK => carthago_server::pb::DecoyInteractionKind::AimTrack,
+        CARTHAGO_GS_DECOY_AIM_SNAP => carthago_server::pb::DecoyInteractionKind::AimSnap,
+        CARTHAGO_GS_DECOY_FIRE => carthago_server::pb::DecoyInteractionKind::Fire,
+        _ => return CARTHAGO_GS_ERR_INVALID_ARGUMENT,
+    };
+    if decoy_id == 0
+        || !aim_error_deg.is_finite()
+        || aim_error_deg < 0.0
+        || !distance_m.is_finite()
+        || distance_m < 0.0
+    {
+        return CARTHAGO_GS_ERR_INVALID_ARGUMENT;
+    }
+    // SAFETY: a live match per the contract.
+    unsafe {
+        with_match(m, |m| {
+            m.recorder
+                .decoy_interaction(slot, decoy_id, tick, pb_kind, aim_error_deg, distance_m);
             CARTHAGO_GS_OK
         })
     }

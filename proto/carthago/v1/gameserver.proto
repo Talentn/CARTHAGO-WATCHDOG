@@ -302,6 +302,26 @@ message DecoyTrack {
   int32 cloned_from_slot = 7;     // the real player whose movement it imitates; -1 = none
 }
 
+// Kind of interaction a game server observed between a player and an invisible phantom
+// decoy entity placed outside legitimate visibility.
+enum DecoyInteractionKind {
+  DECOY_INTERACTION_KIND_UNSPECIFIED = 0;
+  DECOY_INTERACTION_KIND_AIM_TRACK = 1; // sustained aim tracking toward the invisible decoy
+  DECOY_INTERACTION_KIND_AIM_SNAP = 2;  // rapid angular snap onto the invisible decoy
+  DECOY_INTERACTION_KIND_FIRE = 3;      // firing toward the invisible decoy
+}
+
+// One server-observed interaction with an invisible phantom decoy entity. Reported
+// exclusively by the authoritative game server, never by the untrusted client.
+message DecoyInteraction {
+  uint32 slot = 1;
+  uint32 decoy_id = 2; // non-zero server-assigned phantom decoy id
+  uint32 tick = 3;
+  DecoyInteractionKind kind = 4;
+  float aim_error_deg = 5; // angular error to the decoy in degrees (>= 0)
+  float distance_m = 6;    // distance to the decoy in metres (>= 0)
+}
+
 message GameplayBatch {
   string match_id = 1;
   uint64 batch_seq = 2; // strictly increasing per match
@@ -325,6 +345,7 @@ message GameplayBatch {
   uint32 dropped_events = 19; // v2 samples or events the recorder dropped at its per-batch caps
   repeated DecoyTrack decoys = 20;
   repeated CrosshairEvent crosshair = 21; // optional; without it the fire-timing signal stays unknown
+  repeated DecoyInteraction decoy_interactions = 22; // server-observed phantom decoy interactions
 }
 
 message IngestAck {

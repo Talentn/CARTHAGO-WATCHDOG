@@ -187,6 +187,14 @@ namespace Carthago
         public void Crosshair(uint slot, uint targetSlot, uint tick) { CarthagoNative.carthago_gs_match_crosshair(handle, slot, targetSlot, tick); }
         public void Trigger(uint slot, ulong clientTimeUs) { CarthagoNative.carthago_gs_match_trigger(handle, slot, clientTimeUs); }
 
+        /// <summary>Server-observed interaction between a player slot and an invisible
+        /// phantom decoy entity. kind is one of CarthagoNative.GsDecoyAimTrack,
+        /// GsDecoyAimSnap, or GsDecoyFire.</summary>
+        public int DecoyInteraction(uint slot, uint decoyId, uint tick, uint kind, float aimErrorDeg, float distanceM)
+        {
+            return CarthagoNative.carthago_gs_match_decoy_interaction(handle, slot, decoyId, tick, kind, aimErrorDeg, distanceM);
+        }
+
         /// <summary>A shot as the server resolved it. Shots without a weapon name do not
         /// allocate.</summary>
         public void Shot(uint slot, uint tick, int targetSlot, bool hit, bool headshot, bool kill, float distanceM, string weapon)

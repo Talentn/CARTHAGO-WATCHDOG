@@ -277,6 +277,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/gs", g.handleGameServer)
 	if g.cfg.Detections != nil {
 		mux.HandleFunc("GET /v1/ingest", g.handleIngest)
+		mux.HandleFunc("POST /v1/decoys/interactions", g.handleDecoyInteractions)
 	}
 	if g.cfg.Economy != nil {
 		mux.HandleFunc("POST /v1/economy/events", g.handleEconomyEvents)

@@ -73,6 +73,8 @@ type Player struct {
 	haveCmd        bool
 
 	triggerUs []uint64
+
+	decoyTracker DecoyTracker
 }
 
 const (
@@ -227,6 +229,23 @@ func (m *Match) Add(b *pb.GameplayBatch) {
 		if n := len(p.triggerUs); n > maxTriggerSamples {
 			p.triggerUs = append(p.triggerUs[:0], p.triggerUs[n-maxTriggerSamples:]...)
 		}
+	}
+	for _, di := range b.DecoyInteractions {
+		p := m.player(di.Slot)
+		if p == nil || di.DecoyId == 0 {
+			continue
+		}
+		kind, ok := DecoyKindFromProto(di.Kind)
+		if !ok {
+			continue
+		}
+		p.decoyTracker.Add(DecoyEvent{
+			DecoyID:     fmt.Sprintf("%d", di.DecoyId),
+			Kind:        kind,
+			Tick:        di.Tick,
+			AimErrorDeg: float64(di.AimErrorDeg),
+			DistanceM:   float64(di.DistanceM),
+		}, m.cfg.DecoyMaxAimErrorDeg)
 	}
 }
 
@@ -548,6 +567,9 @@ func (m *Match) Evaluate() map[uint32][]Evidence {
 		if cv, n, ok := triggerCV(p.triggerUs, c.TriggerMaxCV); ok && n >= c.TriggerMinPresses && cv < c.TriggerMaxCV {
 			add(slot, Evidence{Rule: "macro_interval", Severity: SeverityMedium, Score: score(c.TriggerMaxCV, cv+1e-9) * 0.9,
 				Summary: fmt.Sprintf("trigger presses %d with interval CV %.4f (scripted below %.2f)", n, cv, c.TriggerMaxCV)})
+		}
+		if e, ok := p.decoyTracker.Evaluate(c); ok {
+			add(slot, e)
 		}
 	}
 	return out

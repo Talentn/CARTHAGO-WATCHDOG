@@ -82,6 +82,11 @@ typedef int32_t CarthagoGsResult;
 #define CARTHAGO_GS_PLAYER_LEN 136
 #define CARTHAGO_GS_TEXT_LEN 128
 
+/* Server-observed phantom decoy interaction kinds (carthago_gs_match_decoy_interaction). */
+#define CARTHAGO_GS_DECOY_AIM_TRACK 1u
+#define CARTHAGO_GS_DECOY_AIM_SNAP 2u
+#define CARTHAGO_GS_DECOY_FIRE 3u
+
 typedef struct CarthagoGs CarthagoGs;
 typedef struct CarthagoGsMatch CarthagoGsMatch;
 
@@ -192,6 +197,9 @@ CarthagoGsResult carthago_gs_match_shot(CarthagoGsMatch* m, const CarthagoGsShot
 CarthagoGsResult carthago_gs_match_visibility(CarthagoGsMatch* m, uint32_t observer_slot, uint32_t target_slot, uint32_t tick, int32_t visible);
 CarthagoGsResult carthago_gs_match_crosshair(CarthagoGsMatch* m, uint32_t slot, uint32_t target_slot, uint32_t tick);
 CarthagoGsResult carthago_gs_match_trigger(CarthagoGsMatch* m, uint32_t slot, uint64_t client_time_us);
+/* Server-observed interaction with an invisible phantom decoy entity placed outside
+ * legitimate player visibility. kind is one of CARTHAGO_GS_DECOY_*. */
+CarthagoGsResult carthago_gs_match_decoy_interaction(CarthagoGsMatch* m, uint32_t slot, uint32_t decoy_id, uint32_t tick, uint32_t kind, float aim_error_deg, float distance_m);
 /* Hands what was recorded since the last flush to the delivery thread; about once a
  * second. Delivery is in order and at least once, across reconnects. */
 CarthagoGsResult carthago_gs_match_flush(CarthagoGsMatch* m);
