@@ -268,6 +268,52 @@ file does not shrink by itself. A backup is written without the free pages.
 
 Pruning works in transactions of 200 sessions, so heartbeats are not held up behind it.
 
-There is no command yet that erases one player on request; see OPS-03 in
-[`SECURITY-AUDIT.md`](SECURITY-AUDIT.md) and
-[`PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md).
+## Player export and erasure (OPS-03)
+
+To answer a player's data-access or erasure request for one studio without touching any
+other player or studio:
+
+```
+# Export everything stored for one player as JSON (stdout, or -out FILE mode 0600)
+carthago-gateway player export -data /var/lib/carthago -tenant <studio> -player <player_hash> -out player.json
+
+# Preview what erasure would delete, scrub, and keep (no writes)
+carthago-gateway player erase -data /var/lib/carthago -tenant <studio> -player <player_hash> -dry-run
+
+# Erase the player's data in one atomic transaction
+carthago-gateway player erase -data /var/lib/carthago -tenant <studio> -player <player_hash> -yes
+```
+
+`player erase` refuses if the player currently has an active session unless `-include-active`
+is passed (kick or wait for active sessions to end first so live heartbeats do not recreate
+rows).
+
+What `player erase` deletes or scrubs (for the named studio only):
+
+- **Deleted:** `sessions` and every per-session table (`attestations`, `session_telemetry`,
+  `session_drivers`, `oracle_scores`, `oracle_verdicts`), `evidence`, `gameplay_sessions`,
+  `match_replay_players` (unlinking the player from anonymous match replay blobs),
+  `session_labels`, `toxicity_findings`, `player_reports` (both filed and received,
+  including free-text notes), `review_cases`, `review_assignments`, `review_badges`,
+  `ban_proposals`, `economy_entries`, `economy_flags`, and any `devices` used only by
+  that player's deleted sessions (not referenced by any remaining session, attestation, or
+  ban).
+- **Scrubbed in place:** `counterparty` and `dirty_from` references to the player in
+  other players' `economy_entries` rows are cleared to `''`, preserving other players'
+  balances while removing the erased player's identifier.
+
+What `player erase` preserves on purpose (and reports in its output):
+
+- **`bans` and `ban_appeals`** (and any `devices` row referenced by a kept ban): kept so
+  an erasure request cannot undo an enforcement decision or erase ban-appeal history.
+- **`session_label_audit`**: append-only log of staff label changes; holds no
+  `player_hash` column (only staff reviewer name and session UUID, whose link to the
+  player is gone once `sessions` and `session_labels` are deleted).
+- **`dashboard_audit` and external audit journal**: hash-chained and HMAC-sealed;
+  rewriting or deleting rows would break tamper-evidence (`dashboard-audit verify`
+  continues to pass after erasure).
+
+Note that SQLite pages freed by erasure stay in the file until the next `backup`
+(`VACUUM INTO`), and existing backups keep historical snapshots until they age out. See
+[`PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md) section 2.12 for the legal review
+items studios must sign off on before production.

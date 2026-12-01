@@ -89,6 +89,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "prune" {
 		os.Exit(pruneCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "player" {
+		os.Exit(playerCommand(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "shadow" {
 		os.Exit(shadowCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
