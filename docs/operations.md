@@ -322,7 +322,7 @@ SQLite tables fall into three groups for growth and pruning:
 | Behaviour findings (`toxicity_findings`) and player reports (`player_reports`) | Pruned after 90 days | Same |
 | Dashboard sessions (`dashboard_sessions`) | Pruned when expired or idle | Same |
 | Ended sessions with **no telemetry and no evidence** (abandoned handshakes), their attestations/orphaned devices, and expired `spent_tickets` nonces | Pruned after 24 h (`-prune-empty-after`, `0` disables; metric `carthago_hygiene_rows_pruned_total`) | Same |
-| Ended sessions with telemetry/evidence, attestations, driver lists, Oracle scores/verdicts, unlinked evidence, unlinked `gameplay_sessions`, finished `matches`, unused `devices` | Kept until `-retention-days` or `carthago-gateway prune` is run | Pruned hourly once older than N days (held if an active ban, open proposal, or label needs them) |
+| Ended sessions with telemetry/evidence, attestations, driver lists, Oracle scores/verdicts/cases, unlinked evidence, unlinked `gameplay_sessions`, finished `matches`, unused `devices` | Kept until `-retention-days` or `carthago-gateway prune` is run | Pruned hourly once older than N days (held if an active ban, open proposal, or label needs them) |
 | Dashboard audit log (`dashboard_audit`) | Kept | Pruned when `-dashboard-audit-retention` is set and an external audit journal is configured |
 | Bans, proposals, appeals, labels, review cases, economy ledger, dashboard accounts | Kept (record of decisions) | Kept (record of decisions) |
 
@@ -384,7 +384,7 @@ rows).
 What `player erase` deletes or scrubs (for the named studio only):
 
 - **Deleted:** `sessions` and every per-session table (`attestations`, `session_telemetry`,
-  `session_drivers`, `oracle_scores`, `oracle_verdicts`), `evidence`, `gameplay_sessions`,
+  `session_drivers`, `oracle_scores`, `oracle_verdicts`, `oracle_cases`), `evidence`, `gameplay_sessions`,
   `match_replay_players` (unlinking the player from anonymous match replay blobs),
   `session_labels`, `toxicity_findings`, `player_reports` (both filed and received,
   including free-text notes), `review_cases`, `review_assignments`, `review_badges`,

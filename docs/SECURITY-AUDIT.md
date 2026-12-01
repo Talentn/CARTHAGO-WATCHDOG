@@ -77,7 +77,7 @@ players of a real game.
 | ENF-06 | High | Evidence carries no provenance | Phase 2 | fixed 3d5e190 |
 | ENF-07 | High | No reviewer approval, no appeal, no record of a decision's inputs | Phase 2 | fixed 3d5e190 |
 | ENF-08 | Medium | A reviewer can ban for good on no evidence; no audited override | Phase 2 | fixed 3d5e190 |
-| ENF-09 | Medium | An automatic ban labels 30 days of sessions as confirmed cheating | Phase 2 | fixed 3d5e190 |
+| ENF-09 | Medium | An automatic ban labels 30 days of sessions as confirmed cheating | Phase 2 | fixed 3d5e190, strengthened a698eed (`tune.Export` re-checks `learning.Teaches(ban)` against the standing ban record; `CLT-17` in 817bef9 closes the client identity-framing path) |
 | ENF-10 | Medium | A lift needs no reason and the command line's lift bypasses the dashboard's rules | Phase 2 | fixed 3d5e190 |
 | ENF-11 | Low | `-auto-kick` acts on a single client finding | Phase 2 | documented 4b60c1d (the behaviour is unchanged, off by default) |
 | ENF-12 | Medium | A device-key ban refuses every account on a shared PC, and a software key is replaced by deleting a file | Phase 5 | open |
@@ -120,7 +120,7 @@ players of a real game.
 | DET-08 | Low | Overlay allowlist matches base names; injected-input rule hits accessibility tools | Phase 3 | open; ba13bef adds a corpus test that none of what ordinary software triggers is strong evidence, integrity evidence or a notice |
 | DET-09 | Info | No detector for hardware or DMA cheats | Phase 3 | open (stated limit, `docs/detection-validation.md`) |
 | ML-01 | Medium | No drift monitoring; rollback is manual | Phase 3 | partly bfbac44: `carthago-oracle drift` (population stability of scores and inputs between two windows, `-fail-on-drift`). Left: nothing runs it by itself, the dashboard does not show it, its levels are convention and not calibrated; rollback is still replacing a directory |
-| ML-02 | Medium | Oracle figures read as production figures | Phase 3 | partly 02dcf17 (`docs/oracle.md` says "synthetic" at the table). Left: the dashboard does not carry the caveat |
+| ML-02 | Medium | Oracle figures read as production figures | Phase 3 | partly 02dcf17, 40e41d7 (`docs/oracle.md` labels both single-match and multi-match calibration tables synthetic). Left: the dashboard does not carry the caveat |
 | ML-03 | Info | The Oracle cannot ban or kick; the CS2CD dataset is not in the repository | n/a | confirmed |
 | BE-01 | High | A 28 MB gateway binary is committed | Phase 5 | fixed 21ff044 (history not rewritten) |
 | BE-02 | High | Live sessions are not recovered after a restart | Phase 4 | fixed 85d0bb9, 0fcdf4e, acb6146 (sessions open in the database are loaded at start and given `-restart-grace` to sign in again; measured with 5,000 and 10,000 sessions) |
@@ -130,7 +130,7 @@ players of a real game.
 | BE-06 | Medium | Economy writes are not one transaction | Phase 4 | open |
 | BE-07 | Medium | No rotation for identity, token or review keys | Phase 5 | partly ca5a8d1: `carthago-gateway keys rotate-token` (3-phase zero-downtime overlap via `token.next.key`/`token.prev.key`, no client update) and `rotate-identity` (3-phase overlap via `identity.next.key`/`server_identity_backup` + dual-pin client support; clients pinned only to the old single key still require a game update before promote), plus `-phase force` for compromise, rehearsed end to end. Open: `review.key`, `dashboard-secret.key`, and `oracle-pseudonym.key` still lack overlap rotation |
 | BE-08 | Medium | A device key belongs to the first tenant that sees it | Phase 4 | open. The backend review argues for Low: client keys are made per tenant and a key is registered only after its signature is verified, so another studio's player cannot reach the binding. Severity not changed here |
-| BE-09 | Medium | Heartbeat analyses and Oracle events are dropped silently under load | Phase 4 | partly 85d0bb9, a7b8cde: heartbeats carrying findings (or failed re-attestation / challenge mismatches) now use a dedicated priority queue drained ahead of ordinary heartbeats and wait up to 2 s before dropping (counted in `carthago_pipeline_findings_dropped_total` and logged at `ERROR`); ordinary heartbeats and Oracle events still shed under overload with counters and logs |
+| BE-09 | Medium | Heartbeat analyses and Oracle events are dropped silently under load | Phase 4 | partly 85d0bb9, a7b8cde, 4d0b327: heartbeats carrying findings (or failed re-attestation / challenge mismatches) preserve FIFO order while the main queue has room and spill to a dedicated priority queue drained ahead of ordinary heartbeats, waiting up to 2 s before dropping (counted in `carthago_pipeline_findings_dropped_total` and logged at `ERROR`); ordinary heartbeats and Oracle events still shed under overload with counters and logs |
 | BE-10 | Low | Notice signing under the session lock | Phase 4 | fixed 85d0bb9 |
 | BE-11 | Medium | Review links cannot be revoked | Phase 4 | open |
 | BE-12 | Low | Reports are limited per reporter, not per server key | Phase 4 | fixed a781aae (a limit per studio per hour, `-reports-per-hour`; per studio, not per server key, and held in memory) |
@@ -1321,3 +1321,27 @@ Commits on top of `f730e66`:
   `identity.key` (publishes `server_identity_backup`; Rust/C client SDKs accept
   comma-separated current,backup identity pins; clients pinned only to the old single key
   still require a game build before promote), rehearsed end to end in Go and Rust tests.
+- `4635bbe` (merged `oracle-review`, commits `a698eed`..`e91a8cf`):
+  - Re-checks `learning.Teaches(ban)` at `tune.Export` time so lifted/orphaned/unreviewed
+    single-observation automatic ban labels cannot enter training exports (`ENF-09`).
+  - Persistent SQLite/Memory analyst case queue (`oracle_cases`, migration `0070`), timer
+    retry with exponential backoff across restarts, and stored `external_not_allowed`
+    verdicts; integrated into `player export` and atomic `player erase` (`OPS-03`).
+  - Default `-oracle-analyst` set to `"stub"` (`"local"` explicit opt-in) with AI opinions
+    gated behind the reviewer's own label on session/player pages.
+  - Synthetic multi-match session calibration (`-session-matches 4`, `Report.ByMatches`);
+    real-player accuracy remains open (`DET-06`).
+  - Per-start local GGUF SHA-256 verification, severity-before-recency selection under the
+    500-finding cap, ratio-based known-cheat proposals over established clean accounts, and
+    `carthago-oracle disagreement`. Open Oracle items: offline Ed25519 bundle signing
+    (needs owner key), real-player blind trial, and private production training configs.
+- `948ee85` (merged `yara-rules`, commits `260051c`..`abfe5cc`):
+  - Additive `FINDING_CODE_YARA_MATCH`, `YaraTargetKind`, and `Finding.target` (<= 47 B
+    sanitized module base filename; validated <= 64 B in gateway).
+  - Pure-Rust `yara-x` + `pulley` bytecode interpreter (no JIT RWX pages, zero C code)
+    bounded to the game process's loaded modules (excluding browser/user-dir paths) and
+    committed executable memory, with strict source/rule/byte/time budgets and trailing
+    optional `CarthagoConfig.yara_rules` C ABI field.
+  - Classified under `RuleYaraMatch` in `TrialByDefault` (`TierSuspicious`,
+    `Integrity: false`): zero risk, no notice, no auto-kick, and no standalone automatic
+    ban by default or after promotion.

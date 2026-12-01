@@ -32,6 +32,7 @@ type PlayerExport struct {
 	MatchReplayPlayers     []map[string]any `json:"match_replay_players,omitempty"`
 	OracleScores           []map[string]any `json:"oracle_scores,omitempty"`
 	OracleVerdicts         []map[string]any `json:"oracle_verdicts,omitempty"`
+	OracleCases            []map[string]any `json:"oracle_cases,omitempty"`
 	SessionLabels          []map[string]any `json:"session_labels,omitempty"`
 	ToxicityFindings       []map[string]any `json:"toxicity_findings,omitempty"`
 	PlayerReportsFiled     []map[string]any `json:"player_reports_filed,omitempty"`
@@ -143,6 +144,7 @@ func (s *SQLite) ExportPlayer(ctx context.Context, tenant, playerHash string) (*
 	run(&out.MatchReplayPlayers, `SELECT * FROM match_replay_players WHERE tenant_id = ? AND (player_hash = ? OR session_id IN (SELECT session_id FROM sessions WHERE tenant_id = ? AND player_hash = ?)) ORDER BY match_id, slot`, tenant, playerHash, tenant, playerHash)
 	run(&out.OracleScores, `SELECT * FROM oracle_scores WHERE tenant_id = ? AND (player_hash = ? OR session_id IN (SELECT session_id FROM sessions WHERE tenant_id = ? AND player_hash = ?)) ORDER BY updated_ms`, tenant, playerHash, tenant, playerHash)
 	run(&out.OracleVerdicts, `SELECT * FROM oracle_verdicts WHERE tenant_id = ? AND (player_hash = ? OR session_id IN (SELECT session_id FROM sessions WHERE tenant_id = ? AND player_hash = ?)) ORDER BY created_ms`, tenant, playerHash, tenant, playerHash)
+	run(&out.OracleCases, `SELECT * FROM oracle_cases WHERE tenant_id = ? AND (player_hash = ? OR session_id IN (SELECT session_id FROM sessions WHERE tenant_id = ? AND player_hash = ?)) ORDER BY updated_ms`, tenant, playerHash, tenant, playerHash)
 	run(&out.SessionLabels, `SELECT * FROM session_labels WHERE tenant_id = ? AND (player_hash = ? OR session_id IN (SELECT session_id FROM sessions WHERE tenant_id = ? AND player_hash = ?)) ORDER BY labelled_ms`, tenant, playerHash, tenant, playerHash)
 	run(&out.ToxicityFindings, `SELECT * FROM toxicity_findings WHERE tenant_id = ? AND player_hash = ? ORDER BY observed_ms, id`, tenant, playerHash)
 	run(&out.PlayerReportsFiled, `SELECT * FROM player_reports WHERE tenant_id = ? AND reporter = ? ORDER BY created_ms, id`, tenant, playerHash)
@@ -288,6 +290,7 @@ func (s *SQLite) ErasePlayer(ctx context.Context, tenant, playerHash string, opt
 		{"match_replay_players", `DELETE FROM match_replay_players WHERE tenant_id = ? AND player_hash = ?`, []any{tenant, playerHash}},
 		{"oracle_scores", `DELETE FROM oracle_scores WHERE tenant_id = ? AND player_hash = ?`, []any{tenant, playerHash}},
 		{"oracle_verdicts", `DELETE FROM oracle_verdicts WHERE tenant_id = ? AND player_hash = ?`, []any{tenant, playerHash}},
+		{"oracle_cases", `DELETE FROM oracle_cases WHERE tenant_id = ? AND player_hash = ?`, []any{tenant, playerHash}},
 		{"session_labels", `DELETE FROM session_labels WHERE tenant_id = ? AND player_hash = ?`, []any{tenant, playerHash}},
 		{"session_drivers", `DELETE FROM session_drivers WHERE tenant_id = ? AND player_hash = ?`, []any{tenant, playerHash}},
 		{"toxicity_findings", `DELETE FROM toxicity_findings WHERE tenant_id = ? AND player_hash = ?`, []any{tenant, playerHash}},

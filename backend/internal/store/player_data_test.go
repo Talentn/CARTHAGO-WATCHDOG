@@ -87,6 +87,7 @@ func TestPlayerExportAndErase(t *testing.T) {
 	exec(`INSERT INTO match_replay_players (tenant_id, match_id, slot, player_hash, session_id) VALUES ('t1','m1',1,'alice','s-alice-1'), ('t1','m1',2,'bob','s-bob')`)
 	exec(`INSERT INTO oracle_scores (tenant_id, session_id, player_hash, model_id, feature_version, score, band, updated_ms) VALUES ('t1','s-alice-1','alice','m',1,0.8,'review',?), ('t1','s-bob','bob','m',1,0.1,'clear',?)`, ms(now), ms(now))
 	exec(`INSERT INTO oracle_verdicts (tenant_id, session_id, player_hash, case_hash, status, created_ms) VALUES ('t1','s-alice-1','alice','h1','ok',?)`, ms(now))
+	exec(`INSERT INTO oracle_cases (tenant_id, session_id, player_hash, state, reason, attempts, due_ms, created_ms, updated_ms) VALUES ('t1','s-alice-1','alice','waiting','rate_limited',1,?,?,?), ('t1','s-bob','bob','done','',1,?,?,?)`, ms(now), ms(now), ms(now), ms(now), ms(now), ms(now))
 	exec(`INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1','s-alice-1','alice','confirmed_cheat',?)`, ms(now))
 	exec(`INSERT INTO session_label_audit (tenant_id, session_id, action, label, at_ms) VALUES ('t1','s-alice-1','set','confirmed_cheat',?)`, ms(now))
 	exec(`INSERT INTO session_drivers (tenant_id, session_id, player_hash, status, received_ms) VALUES ('t1','s-alice-1','alice','verified',?)`, ms(now))
@@ -117,10 +118,11 @@ func TestPlayerExportAndErase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(exp.Sessions) != 3 || len(exp.Devices) != 3 || len(exp.Evidence) != 2 ||
+		len(exp.OracleCases) != 1 ||
 		len(exp.PlayerReportsFiled) != 1 || len(exp.PlayerReportsReceived) != 1 ||
 		len(exp.Bans) != 1 || len(exp.BanAppeals) != 1 || len(exp.DashboardAuditMentions) != 1 {
-		t.Fatalf("unexpected export counts: sessions=%d devices=%d ev=%d repF=%d repR=%d bans=%d appeals=%d audit=%d",
-			len(exp.Sessions), len(exp.Devices), len(exp.Evidence), len(exp.PlayerReportsFiled),
+		t.Fatalf("unexpected export counts: sessions=%d devices=%d ev=%d cases=%d repF=%d repR=%d bans=%d appeals=%d audit=%d",
+			len(exp.Sessions), len(exp.Devices), len(exp.Evidence), len(exp.OracleCases), len(exp.PlayerReportsFiled),
 			len(exp.PlayerReportsReceived), len(exp.Bans), len(exp.BanAppeals), len(exp.DashboardAuditMentions))
 	}
 	if _, err := json.Marshal(exp); err != nil {
@@ -171,6 +173,7 @@ func TestPlayerExportAndErase(t *testing.T) {
 		{"match_replay_players", `SELECT COUNT(*) FROM match_replay_players WHERE tenant_id = 't1' AND player_hash = 'alice'`},
 		{"oracle_scores", `SELECT COUNT(*) FROM oracle_scores WHERE tenant_id = 't1' AND player_hash = 'alice'`},
 		{"oracle_verdicts", `SELECT COUNT(*) FROM oracle_verdicts WHERE tenant_id = 't1' AND player_hash = 'alice'`},
+		{"oracle_cases", `SELECT COUNT(*) FROM oracle_cases WHERE tenant_id = 't1' AND player_hash = 'alice'`},
 		{"session_labels", `SELECT COUNT(*) FROM session_labels WHERE tenant_id = 't1' AND player_hash = 'alice'`},
 		{"session_drivers", `SELECT COUNT(*) FROM session_drivers WHERE tenant_id = 't1' AND player_hash = 'alice'`},
 		{"toxicity_findings", `SELECT COUNT(*) FROM toxicity_findings WHERE tenant_id = 't1' AND player_hash = 'alice'`},
@@ -208,6 +211,9 @@ func TestPlayerExportAndErase(t *testing.T) {
 	}
 	if count(`SELECT COUNT(*) FROM evidence WHERE (tenant_id = 't1' AND player_hash = 'bob') OR (tenant_id = 't2' AND player_hash = 'alice')`) != 2 {
 		t.Fatal("other player or other tenant evidence was affected")
+	}
+	if count(`SELECT COUNT(*) FROM oracle_cases WHERE tenant_id = 't1' AND player_hash = 'bob'`) != 1 {
+		t.Fatal("other player oracle_cases row was affected")
 	}
 	if count(`SELECT COUNT(*) FROM player_reports WHERE tenant_id = 't1' AND reporter = 'bob' AND reported = 'carol'`) != 1 {
 		t.Fatal("unrelated player report was affected")
@@ -250,6 +256,7 @@ func TestPlayerEraseCoversTheSchema(t *testing.T) {
 		"match_replay_players": "erased",
 		"oracle_scores":        "erased",
 		"oracle_verdicts":      "erased",
+		"oracle_cases":         "erased",
 		"session_labels":       "erased",
 		"session_drivers":      "erased",
 		"toxicity_findings":    "erased",

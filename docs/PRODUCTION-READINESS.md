@@ -276,7 +276,7 @@ Limits:
 | Raw gameplay batches | 72 hours | fixed in the code |
 | Match replays | 30 days after the last batch | fixed in the code |
 | Chat findings, player reports | 90 days | fixed in the code |
-| Ended sessions with their attestations, telemetry, evidence, driver lists, Oracle scores; unused device keys | for good, unless `-retention-days N` (N at least 90) | off by default |
+| Ended sessions with their attestations, telemetry, evidence, driver lists, Oracle scores/verdicts/cases; unused device keys | for good, unless `-retention-days N` (N at least 90) | off by default |
 | Dashboard audit log | for good, unless `-dashboard-audit-retention`; the journal files are never deleted by the gateway | off by default |
 | Bans, proposals, appeals, labels, review cases, the economy ledger, dashboard accounts | for good | none |
 | Logs | whatever the collector keeps | the operator |
@@ -343,7 +343,7 @@ players in the EU are processed.
   transaction (OPS-03).
 - **Erasure.** `carthago-gateway player erase -data DIR -tenant ID -player HASH [-dry-run] -yes`
   erases one player's sessions, attestations, telemetry, drivers, evidence, gameplay
-  summaries, replay links, Oracle scores/verdicts, session labels, behaviour findings,
+  summaries, replay links, Oracle scores/verdicts/cases, session labels, behaviour findings,
   player reports, community review records, ban proposals, economy entries/flags (and
   scrubs cross-player `counterparty`/`dirty_from` references), and orphaned device keys
   in one atomic transaction (OPS-03). Preserved on purpose: `bans` and `ban_appeals` (so
@@ -375,7 +375,12 @@ Exists:
 - **What the gateway knows about a client build.** A studio registers the SDK file it
   ships (`carthago-gateway sdk add`); a session from an unregistered build is visible as
   such and is not treated as cheating.
-- **Oracle bundles** are checked against the hashes in their manifest at start.
+- **Oracle bundles** are checked against the hashes in their manifest at start, and the
+  optional local GGUF model's SHA-256 is re-checked before every runtime start (cryptographic
+  signing of `manifest.json` remains open pending an owner release signing key).
+- **Client YARA scanning** runs pure-Rust `yara-x` (`pulley` interpreter, no JIT RWX pages)
+  strictly over the game process and starts on `TrialByDefault` (`TierSuspicious`,
+  `Integrity: false`), so standalone YARA matches never auto-kick or auto-ban.
 - **Supply chain.** Go and Rust dependencies are locked; `govulncheck`, `gosec` and
   `cargo audit` run in CI; the workflow actions are pinned by commit.
 
