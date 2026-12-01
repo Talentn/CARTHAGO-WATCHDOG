@@ -352,7 +352,7 @@ func (e *Engine) handle(ctx context.Context, ev event) {
 // the session's best one if it scores higher under the session's current client evidence.
 func (e *Engine) score(ctx context.Context, s *sessionState, match *Vector, own BaselineOwn, matchID string, at time.Time) {
 	sess := s.sess
-	evidence, err := e.st.ListEvidence(ctx, sess.TenantID, store.EvidenceFilter{SessionID: sess.SessionID, Limit: 500})
+	evidence, err := LoadSessionEvidence(ctx, e.st, sess.TenantID, sess.SessionID, DefaultEvidenceLimit)
 	if err != nil {
 		e.log.Warn("Carthago Oracle: read evidence", "session", sess.SessionID, "err", err)
 		return
@@ -535,7 +535,7 @@ const (
 // buildCase assembles a session's case and decides whether it needs a (new) verdict.
 func (e *Engine) buildCase(ctx context.Context, sess store.Session, queued store.OracleCase, now time.Time) (caseJob, casePlan, string, time.Time) {
 	a := e.cfg.Analyst
-	evidence, err := e.st.ListEvidence(ctx, sess.TenantID, store.EvidenceFilter{SessionID: sess.SessionID, Limit: 500})
+	evidence, err := LoadSessionEvidence(ctx, e.st, sess.TenantID, sess.SessionID, DefaultEvidenceLimit)
 	if err != nil {
 		return caseJob{}, planSkip, "", time.Time{}
 	}

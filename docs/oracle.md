@@ -524,6 +524,13 @@ writes two files, readable by the owner only:
 
 It prints how many sessions of each class it found and what is still missing.
 
+**Reviewer disagreement.** `carthago-oracle disagreement -data <gateway data dir> -tenant <studio>`
+(add `-json` for machine-readable output) compares reviewers' own labels (excluding automatic
+ban labels) against the behaviour model's score bands (`clear`, `watch`, `review`) and
+against the analyst's opinions, split between the rule stub and language-model AI opinions.
+Use it during a trial period to check how often reviewers clear sessions in the review band
+or disagree with an AI summary before deciding whether to keep the language model turned on.
+
 **How many labels before retraining is worth it.** From the learning curves on synthetic
 sessions (`carthago-oracle curve`; honest and cheating sessions in the proportion 70:30,
 measured on the same 1,200 held-out sessions):

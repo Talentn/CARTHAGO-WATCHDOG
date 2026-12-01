@@ -411,3 +411,44 @@ func (p *spyExternalProvider) Complete(ctx context.Context, r analyst.Request) (
 	p.sent.Add(1)
 	return p.scriptedProvider.Complete(ctx, r)
 }
+
+// A flood of low-severity findings (> 500) must not push an earlier high/critical finding
+// out of scoring or out of the analyst's case file: severity comes before recency.
+func TestEngineSelectsFindingsBySeverityBeforeRecency(t *testing.T) {
+	h := newHarness(t, true, nil)
+	ctx := context.Background()
+	s := h.session("s-flood", "p-flood", 2)
+	// First: one critical tampering finding at t0.
+	t0 := h.clock()
+	if err := h.st.AddEvidence(ctx, []store.Evidence{{
+		TenantID: "studio", PlayerHash: "p-flood", SessionID: "s-flood",
+		Source: store.SourceClient, Rule: "code_patch", Severity: 4, Score: 0.95,
+		Integrity: true, Summary: "early critical patch", ObservedAt: t0,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Then flood 550 newer low-severity findings, exceeding the 500-row cap.
+	flood := make([]store.Evidence, 550)
+	for i := range flood {
+		flood[i] = store.Evidence{
+			TenantID: "studio", PlayerHash: "p-flood", SessionID: "s-flood",
+			Source: store.SourceClient, Rule: "overlay_window", Severity: 1, Score: 0.1,
+			ObservedAt: t0.Add(time.Duration(i+1) * time.Millisecond),
+		}
+	}
+	if err := h.st.AddEvidence(ctx, flood); err != nil {
+		t.Fatal(err)
+	}
+
+	h.eng.SessionActivity(s, true, t0.Add(time.Second))
+	h.flush()
+
+	sc, err := h.st.GetOracleScore(ctx, "studio", "s-flood")
+	if err != nil || sc.Band != store.OracleBandReview {
+		t.Fatalf("score after low-severity flood: %+v %v (expected review band)", sc, err)
+	}
+	v, err := h.st.GetOracleVerdict(ctx, "studio", "s-flood")
+	if err != nil || v.Status != store.OracleVerdictOK || v.CheatType != analyst.TypeTampering {
+		t.Fatalf("verdict after low-severity flood: %+v %v (expected client_tampering)", v, err)
+	}
+}

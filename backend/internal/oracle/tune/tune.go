@@ -167,7 +167,7 @@ func Export(ctx context.Context, st Store, p *analyst.Pseudonymiser, tenant stri
 		if err != nil {
 			return nil, nil, stats, err
 		}
-		evidence, err := st.ListEvidence(ctx, tenant, store.EvidenceFilter{SessionID: l.SessionID, Limit: maxExportedEvidence})
+		evidence, err := oracle.LoadSessionEvidence(ctx, st, tenant, l.SessionID, maxExportedEvidence)
 		if err != nil {
 			return nil, nil, stats, err
 		}
