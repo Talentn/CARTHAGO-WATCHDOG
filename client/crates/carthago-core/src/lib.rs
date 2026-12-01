@@ -39,6 +39,8 @@ pub struct Config {
     pub build_id: String,
     pub gateway_url: String,
     pub server_identity: VerifyingKey,
+    /// Optional backup gateway identity keys accepted during key rotation (BE-07).
+    pub server_identity_backups: Vec<VerifyingKey>,
     /// Pinned gateway TLS keys (SHA-256 of the SPKI); required for a wss:// gateway_url.
     pub tls_pins: Vec<carthago_net::Pin>,
     pub allow_tpm: bool,
@@ -859,6 +861,9 @@ fn open_session(
     player_ticket: &str,
     resume_token: &str,
 ) -> Result<session::Established, OpenError> {
+    let mut server_identities = Vec::with_capacity(1 + inner.cfg.server_identity_backups.len());
+    server_identities.push(inner.cfg.server_identity);
+    server_identities.extend(inner.cfg.server_identity_backups.iter().copied());
     let params = session::Params {
         gateway_url: inner.cfg.gateway_url.clone(),
         tenant_id: inner.cfg.tenant_id.clone(),
@@ -866,7 +871,7 @@ fn open_session(
         player_id_hash: player_id_hash.to_owned(),
         player_ticket: player_ticket.to_owned(),
         resume_token: resume_token.to_owned(),
-        server_identity: inner.cfg.server_identity,
+        server_identities,
         tls_pins: inner.cfg.tls_pins.clone(),
     };
     let log = |l: u8, m: &str| inner.log(l, m);
@@ -1220,7 +1225,7 @@ fn serve(
                             return End::Kicked;
                         }
                         Some(pb::server_msg::Body::EnforcementNotice(n)) => {
-                            accept_notice(inner, &n, est.chan.session_id())
+                            accept_notice(inner, &est.server_identity, &n, est.chan.session_id())
                         }
                         Some(pb::server_msg::Body::Error(e)) => inner.log(
                             LOG_WARN,
@@ -1261,8 +1266,13 @@ fn serve(
 
 /// Verifies a notice from the gateway, queues it and tells the game. A notice that does not
 /// verify, or is about another session, is dropped.
-fn accept_notice(inner: &Inner, n: &pb::EnforcementNotice, session_id: &[u8]) {
-    let notice = match Notice::verify_for_session(&inner.cfg.server_identity, n, session_id) {
+fn accept_notice(
+    inner: &Inner,
+    server_identity: &VerifyingKey,
+    n: &pb::EnforcementNotice,
+    session_id: &[u8],
+) {
+    let notice = match Notice::verify_for_session(server_identity, n, session_id) {
         Ok(notice) => notice,
         Err(e) => {
             inner.log(
@@ -1397,6 +1407,7 @@ mod tests {
                 build_id: "test".into(),
                 gateway_url,
                 server_identity: VerifyingKey::from_bytes(&key.try_into().unwrap()).unwrap(),
+                server_identity_backups: Vec::new(),
                 tls_pins: Vec::new(),
                 allow_tpm: false,
                 log: None,
@@ -1436,6 +1447,7 @@ mod tests {
                 build_id: "test".into(),
                 gateway_url: gw.url(),
                 server_identity: gw.identity(),
+                server_identity_backups: Vec::new(),
                 tls_pins: Vec::new(),
                 allow_tpm: false,
                 log: None,
@@ -1911,6 +1923,7 @@ mod tests {
                 build_id: "test".into(),
                 gateway_url: gw.url(),
                 server_identity: gw.identity(),
+                server_identity_backups: Vec::new(),
                 tls_pins: Vec::new(),
                 allow_tpm: false,
                 log: None,
@@ -1952,13 +1965,14 @@ mod tests {
         })));
         let rt2 = rt.clone();
         let wire2 = wire.clone();
+        let vk = sk.verifying_key();
         within(
             Duration::from_secs(10),
             "notice callback that clears itself",
-            move || accept_notice(&rt2.inner, &wire2, &session_id),
+            move || accept_notice(&rt2.inner, &vk, &wire2, &session_id),
         );
         assert_eq!(rx.try_recv().unwrap(), crate::notice::CATEGORY_TEST);
-        accept_notice(&rt.inner, &wire, &session_id);
+        accept_notice(&rt.inner, &sk.verifying_key(), &wire, &session_id);
         assert!(
             rx.try_recv().is_err(),
             "the cleared notice callback was called again"
@@ -2017,6 +2031,7 @@ mod tests {
             build_id: "test".into(),
             gateway_url: gw.url(),
             server_identity: gw.identity(),
+            server_identity_backups: Vec::new(),
             tls_pins: Vec::new(),
             allow_tpm: false,
             log: None,
@@ -2083,5 +2098,73 @@ mod tests {
         );
         assert_eq!(gw.resumes(), vec!["", first_token.as_str(), ""]);
         rt.shutdown();
+    }
+
+    #[test]
+    fn backup_server_identity_key_allows_rotation() {
+        let gw = carthago_testgw::TestGateway::start();
+        let old_key = carthago_crypto::SigningKey::from_bytes(&[0x99; 32]).verifying_key();
+        // Client pins old_key as primary and gw.identity() as backup -> connects seamlessly.
+        let rt = Runtime::start(Config {
+            tenant_id: "demo".into(),
+            build_id: "test".into(),
+            gateway_url: gw.url(),
+            server_identity: old_key,
+            server_identity_backups: vec![gw.identity()],
+            tls_pins: Vec::new(),
+            allow_tpm: false,
+            log: None,
+            mitigations: MitigationProfile::Off,
+            input_monitor: false,
+            jobs: Some(Box::new(Vec::new)),
+            reconnect: None,
+        })
+        .unwrap();
+        let (tx, rx) = channel();
+        assert!(rt.begin_session(
+            "alice".into(),
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        ));
+        let _ready = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("ready")
+            .expect("session should verify against backup identity key");
+        assert!(rt.token().is_some());
+        rt.shutdown();
+
+        // Client pinned only to old_key (no backup) fails verification against gw.identity().
+        let rt_old = Runtime::start(Config {
+            tenant_id: "demo".into(),
+            build_id: "test".into(),
+            gateway_url: gw.url(),
+            server_identity: old_key,
+            server_identity_backups: Vec::new(),
+            tls_pins: Vec::new(),
+            allow_tpm: false,
+            log: None,
+            mitigations: MitigationProfile::Off,
+            input_monitor: false,
+            jobs: Some(Box::new(Vec::new)),
+            reconnect: None,
+        })
+        .unwrap();
+        let (tx2, rx2) = channel();
+        assert!(rt_old.begin_session(
+            "alice".into(),
+            Box::new(move |r| {
+                let _ = tx2.send(r);
+            }),
+        ));
+        let err = rx2
+            .recv_timeout(Duration::from_secs(10))
+            .expect("ready")
+            .expect_err("old single-pin client must fail against rotated gateway key");
+        assert!(
+            err.contains("unpinned"),
+            "unexpected error for unpinned key: {err}"
+        );
+        rt_old.shutdown();
     }
 }

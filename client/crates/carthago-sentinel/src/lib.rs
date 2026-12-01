@@ -261,6 +261,27 @@ fn is_name(s: &str) -> bool {
     !s.chars().any(char::is_control)
 }
 
+const MAX_IDENTITY_KEYS: usize = 4;
+
+fn parse_identity_keys(raw: &str) -> Option<(VerifyingKey, Vec<VerifyingKey>)> {
+    let mut keys = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let bytes: [u8; 32] = hex::decode(trimmed).ok()?.try_into().ok()?;
+        let vk = VerifyingKey::from_bytes(&bytes).ok()?;
+        keys.push(vk);
+        if keys.len() > MAX_IDENTITY_KEYS {
+            return None;
+        }
+    }
+    let mut it = keys.into_iter();
+    let primary = it.next()?;
+    Some((primary, it.collect()))
+}
+
 /// Copies the caller's config without reading past the `struct_size` it declares: fields a
 /// caller built against an older header does not have read as zero (null).
 unsafe fn read_config(p: *const CarthagoConfig) -> Result<CarthagoConfig, i32> {
@@ -310,7 +331,7 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
                 str_arg(cfg.tenant_id, MAX_ID),
                 str_arg(cfg.build_id, MAX_ID),
                 str_arg(cfg.gateway_url, MAX_URL),
-                str_arg(cfg.server_identity_key_hex, MAX_ID),
+                str_arg(cfg.server_identity_key_hex, MAX_PINS),
             )
         }) else {
             return CARTHAGO_ERR_INVALID_ARG;
@@ -318,11 +339,7 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
         if tenant_id.is_empty() || !is_name(&tenant_id) || !is_name(&build_id) {
             return CARTHAGO_ERR_INVALID_ARG;
         }
-        let Some(server_identity) = hex::decode(key_hex.trim())
-            .ok()
-            .and_then(|b| <[u8; 32]>::try_from(b).ok())
-            .and_then(|b| VerifyingKey::from_bytes(&b).ok())
-        else {
+        let Some((server_identity, server_identity_backups)) = parse_identity_keys(&key_hex) else {
             return CARTHAGO_ERR_INVALID_ARG;
         };
         let mut slot = RT.write().unwrap_or_else(|e| e.into_inner());
@@ -343,6 +360,7 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
             build_id,
             gateway_url,
             server_identity,
+            server_identity_backups,
             tls_pins,
             allow_tpm: cfg.flags & CARTHAGO_FLAG_NO_TPM == 0,
             log,
@@ -1038,6 +1056,21 @@ mod tests {
             c.tls_pins_hex = pins.as_ptr();
             assert_eq!(carthago_init(&c), CARTHAGO_OK);
             carthago_shutdown();
+
+            // Comma-separated current,backup server identity keys are accepted; malformed pairs are rejected.
+            let backup = carthago_crypto::SigningKey::from_bytes(&[0x77; 32]).verifying_key();
+            let pair = CString::new(format!(
+                "{},{}",
+                good_key.to_str().unwrap(),
+                hex::encode(backup.as_bytes())
+            ))
+            .unwrap();
+            let c = cfg(pair.as_c_str());
+            assert_eq!(carthago_init(&c), CARTHAGO_OK);
+            carthago_shutdown();
+            let bad_pair = CString::new(format!("{},", good_key.to_str().unwrap())).unwrap();
+            let c = cfg(bad_pair.as_c_str());
+            assert_eq!(carthago_init(&c), CARTHAGO_ERR_INVALID_ARG);
         }
     }
 }

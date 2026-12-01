@@ -152,7 +152,7 @@ typedef struct CarthagoConfig {
     const char* tenant_id;
     const char* build_id;
     const char* gateway_url;             /* wss://host:port/v1/client, or ws:// on loopback only */
-    const char* server_identity_key_hex; /* pinned gateway identity key (64 hex chars) */
+    const char* server_identity_key_hex; /* pinned gateway identity key (64 hex chars), or comma-separated current,backup keys for rotation */
     CarthagoLogFn log;                   /* optional */
     void* log_user;
     uint32_t flags;

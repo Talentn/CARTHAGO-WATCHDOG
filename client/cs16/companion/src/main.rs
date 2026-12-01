@@ -458,6 +458,7 @@ mod win {
             build_id: o.build.clone(),
             gateway_url: o.gateway.clone(),
             server_identity: keys.server_identity,
+            server_identity_backups: keys.server_identity_backups,
             tls_pins: keys.tls_pins,
             allow_tpm: o.allow_tpm,
             log: Some(Arc::new(move |level, msg| {

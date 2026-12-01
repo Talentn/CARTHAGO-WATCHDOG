@@ -17,11 +17,14 @@ struct PublishedKey {
 #[derive(Debug, Deserialize)]
 pub struct PublicKeysJson {
     server_identity: PublishedKey,
+    #[serde(default)]
+    server_identity_backup: Option<PublishedKey>,
     token_keys: Vec<PublishedKey>,
 }
 
 pub struct PublicKeys {
     pub server_identity: VerifyingKey,
+    pub server_identity_backup: Option<VerifyingKey>,
     pub token_keys: TokenKeys,
 }
 
@@ -30,6 +33,11 @@ impl PublicKeys {
         let j: PublicKeysJson =
             serde_json::from_str(json).map_err(|e| format!("public keys json: {e}"))?;
         let server_identity = parse_key(&j.server_identity)?;
+        let server_identity_backup = j
+            .server_identity_backup
+            .as_ref()
+            .map(parse_key)
+            .transpose()?;
         let mut token_keys = TokenKeys::new();
         for k in &j.token_keys {
             token_keys.insert(parse_key(k)?);
@@ -39,6 +47,7 @@ impl PublicKeys {
         }
         Ok(Self {
             server_identity,
+            server_identity_backup,
             token_keys,
         })
     }

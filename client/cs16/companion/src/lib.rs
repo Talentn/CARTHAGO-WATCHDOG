@@ -240,20 +240,34 @@ pub fn parse_args(argv: &[String]) -> Result<Options, String> {
 /// What the companion pins from the gateway's `public-keys.json`.
 pub struct GatewayKeys {
     pub server_identity: VerifyingKey,
+    pub server_identity_backups: Vec<VerifyingKey>,
     pub tls_pins: Vec<carthago_net::Pin>,
 }
 
 pub fn parse_keys(json: &str) -> Result<GatewayKeys, String> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("public keys json: {e}"))?;
-    let key_hex = v["server_identity"]["public_key"]
-        .as_str()
-        .ok_or("public keys json: no server_identity.public_key")?;
-    let server_identity = hex::decode(key_hex.trim())
-        .ok()
-        .and_then(|b| <[u8; 32]>::try_from(b).ok())
-        .and_then(|b| VerifyingKey::from_bytes(&b).ok())
-        .ok_or("public keys json: server identity is not an Ed25519 key")?;
+    let parse_vk = |val: &serde_json::Value, label: &str| -> Result<VerifyingKey, String> {
+        let key_hex = val
+            .as_str()
+            .ok_or_else(|| format!("public keys json: no {label}"))?;
+        hex::decode(key_hex.trim())
+            .ok()
+            .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+            .ok_or_else(|| format!("public keys json: {label} is not an Ed25519 key"))
+    };
+    let server_identity = parse_vk(
+        &v["server_identity"]["public_key"],
+        "server_identity.public_key",
+    )?;
+    let mut server_identity_backups = Vec::new();
+    if !v["server_identity_backup"].is_null() {
+        server_identity_backups.push(parse_vk(
+            &v["server_identity_backup"]["public_key"],
+            "server_identity_backup.public_key",
+        )?);
+    }
     let pins: Vec<&str> = match &v["tls_spki_sha256"] {
         serde_json::Value::Array(a) => a.iter().filter_map(|p| p.as_str()).collect(),
         serde_json::Value::String(s) => vec![s.as_str()],
@@ -262,6 +276,7 @@ pub fn parse_keys(json: &str) -> Result<GatewayKeys, String> {
     let tls_pins = carthago_net::parse_pins(&pins.join(","))?;
     Ok(GatewayKeys {
         server_identity,
+        server_identity_backups,
         tls_pins,
     })
 }

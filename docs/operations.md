@@ -171,6 +171,99 @@ What the gateway **cannot** filter on its own and must sit in front of it on a p
   terminates TLS, clients pin that proxy's SPKI and the proxy must preserve real client
   addresses or raise `-max-handshakes-per-ip` accordingly).
 
+## Key rotation (BE-07 / OPS-04)
+
+Inspect current, staged (`*.next.key`), and retiring (`*.prev.key`) keys at any time
+(public keys and key IDs only; private seeds are never printed):
+
+```
+carthago-gateway keys status -data /var/lib/carthago
+```
+
+### Session-token key (`token.key`) — zero downtime, no game client update
+
+Game servers verify session tokens offline against every key listed in `token_keys` of
+`public-keys.json` (also served at `GET /v1/keys`). Rotate `token.key` in three phases:
+
+1. **Stage** the next key before signing with it:
+   ```
+   carthago-gateway keys rotate-token -data /var/lib/carthago -phase stage
+   ```
+   Creates `token.next.key` (mode `0600`) and updates `public-keys.json` to list
+   `[active, next]`. Restart the gateway and distribute `public-keys.json` to all game
+   servers. The gateway still signs tokens with `active`.
+2. **Promote** once every game server has loaded the new `public-keys.json`:
+   ```
+   carthago-gateway keys rotate-token -data /var/lib/carthago -phase promote
+   ```
+   Moves `token.key` → `token.prev.key` and `token.next.key` → `token.key`;
+   `public-keys.json` now lists `[new-active, prev]`. Restart the gateway. New and
+   renewed tokens are signed with `new-active` while tokens minted before the restart
+   remain valid on game servers until `-token-ttl` expires.
+3. **Retire** once at least one `-token-ttl` has elapsed:
+   ```
+   carthago-gateway keys rotate-token -data /var/lib/carthago -phase retire
+   ```
+   Removes `token.prev.key` and updates `public-keys.json` to list `[new-active]` only.
+   Restart the gateway and refresh `public-keys.json` on game servers.
+
+### Server identity key (`identity.key`) — backup pin overlap
+
+Because clients pin the gateway's Ed25519 identity public key inside the game binary,
+**rotating `identity.key` still requires shipping a game client build carrying the new
+pin before promoting**. The SDK accepts comma-separated pins in
+`CarthagoConfig.server_identity_key_hex` (`"<current_hex>,<backup_hex>"`, up to 4 keys;
+Rust `Config.server_identity_backups`), allowing zero-downtime cutover once players are
+on a dual-pin build:
+
+1. **Stage** the next identity key:
+   ```
+   carthago-gateway keys rotate-identity -data /var/lib/carthago -phase stage
+   ```
+   Creates `identity.next.key` (mode `0600`), publishes `server_identity_backup` in
+   `public-keys.json`, and prints the comma-separated `<current>,<backup>` pin pair.
+   Restart the gateway and ship a game client update pinned to both keys. Wait until
+   players have updated: any client still built with only the old single pin will fail
+   the handshake after `promote` until it updates.
+2. **Promote** once players are on the dual-pin build:
+   ```
+   carthago-gateway keys rotate-identity -data /var/lib/carthago -phase promote
+   ```
+   Moves `identity.key` → `identity.prev.key` (kept on disk for rollback only) and
+   `identity.next.key` → `identity.key`. Restart the gateway. Dual-pin clients reconnect
+   without downtime; notices and ban refusals verify against whichever pinned key signed
+   the session's Challenge.
+3. **Retire** once rollback is no longer needed:
+   ```
+   carthago-gateway keys rotate-identity -data /var/lib/carthago -phase retire
+   ```
+   Removes `identity.prev.key`. The next game build can drop the old pin.
+
+### Emergency compromise rotation (`-phase force`)
+
+If a private key may have leaked and you cannot wait for an overlap window:
+
+```
+carthago-gateway keys rotate-token    -data /var/lib/carthago -phase force -yes
+carthago-gateway keys rotate-identity -data /var/lib/carthago -phase force -yes
+```
+
+`-phase force` replaces the active key immediately and removes any `*.next.key` /
+`*.prev.key` files. Restart the gateway immediately, roll out the new `public-keys.json`
+to game servers (for `token.key`), and ship an updated game build with the new
+`server_identity` pin (for `identity.key`, which invalidates old single-pin clients).
+
+### Studio server keys (`-tenant-keys` / `CARTHAGO_TENANT_KEYS`)
+
+List two comma-separated keys for the studio (`studio=new_key,old_key`), restart the
+gateway so it accepts both keys on game-server APIs and player tickets, roll game servers
+onto `new_key`, then remove `old_key` and restart again.
+
+Rehearsals: automated end-to-end tests cover all three phases and `-phase force` for both
+`token.key` and `identity.key` (`TestTokenKeyRotationEndToEnd`,
+`TestIdentityKeyRotationEndToEnd`, `TestForceKeyRotationRevokesImmediately`, and Rust
+`backup_server_identity_key_allows_rotation`).
+
 ## Backup and restore
 
 ```

@@ -42,8 +42,8 @@ pub struct Params {
     pub player_ticket: String,
     /// Token of this device's earlier bound session, used when reconnecting without a new ticket.
     pub resume_token: String,
-    /// Pinned server identity key (plan §5.1: embedded and obfuscated in production builds).
-    pub server_identity: VerifyingKey,
+    /// Pinned server identity keys (current, plus optional backup keys for rotation).
+    pub server_identities: Vec<VerifyingKey>,
     /// Pinned gateway TLS keys (SHA-256 of the SPKI), current plus backup; required for wss://.
     pub tls_pins: Vec<Pin>,
 }
@@ -52,6 +52,9 @@ pub struct Established {
     pub ws: WebSocket<Stream>,
     pub chan: Channel,
     pub session: pb::Session,
+    /// The pinned server identity key that signed this session's Challenge (used to verify
+    /// notices for this session).
+    pub server_identity: VerifyingKey,
     /// The gateway's timestamp on the Session message: the first heartbeat echoes it.
     pub server_ts_ms: u64,
     pub heartbeat_interval: Duration,
@@ -187,15 +190,18 @@ pub fn handshake(
     }
     let ch = pb::Challenge::decode(&ch[1..])
         .map_err(|e| SessionError::Protocol(format!("decode Challenge: {e}")))?;
-    if ch.server_key_id != carthago_crypto::key_id(&p.server_identity) {
-        return Err(SessionError::ServerIdentity(
+    let matched_identity = p
+        .server_identities
+        .iter()
+        .copied()
+        .find(|k| ch.server_key_id == carthago_crypto::key_id(k))
+        .ok_or(SessionError::ServerIdentity(
             "Challenge signed by an unpinned key id",
-        ));
-    }
+        ))?;
     let th = carthago_crypto::transcript_hash(&hello, &ch.body);
     let sig = ed25519_dalek::Signature::from_slice(&ch.server_sig)
         .map_err(|_| SessionError::ServerIdentity("bad signature encoding"))?;
-    p.server_identity
+    matched_identity
         .verify(&carthago_crypto::challenge_sig_input(&th), &sig)
         .map_err(|_| {
             SessionError::ServerIdentity("Challenge signature does not verify under the pinned key")
@@ -263,6 +269,7 @@ pub fn handshake(
             ws,
             chan,
             session,
+            server_identity: matched_identity,
             server_ts_ms,
             heartbeat_interval: Duration::from_millis(body.heartbeat_interval_ms.max(500) as u64),
             heartbeat_timeout: Duration::from_millis(body.heartbeat_timeout_ms as u64),
@@ -276,7 +283,7 @@ pub fn handshake(
         // Only a refusal signed for this handshake counts: anything else is a failed
         // handshake, so nobody on the path can show a player a ban that does not exist.
         Some(pb::server_msg::Body::Banned(b)) => match crate::ban::BanRefusal::verify_for_session(
-            &p.server_identity,
+            &matched_identity,
             &b,
             &body.session_id,
         ) {
