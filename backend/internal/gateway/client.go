@@ -139,13 +139,13 @@ func (g *Gateway) handleClient(w http.ResponseWriter, r *http.Request) {
 	defer leave()
 	// Refuse before the upgrade when too many handshakes are already in progress.
 	ip := remoteIP(r.RemoteAddr)
-	if !g.handshakes.acquire(ip) {
+	if !g.handshakes.Acquire(ip) {
 		g.met.handshakes.With("busy").Inc()
 		g.log.Warn("handshake refused: too many in progress", "remote", r.RemoteAddr)
 		http.Error(w, "too many handshakes in progress", http.StatusServiceUnavailable)
 		return
 	}
-	release := sync.OnceFunc(func() { g.handshakes.release(ip) })
+	release := sync.OnceFunc(func() { g.handshakes.Release(ip) })
 	defer release()
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {

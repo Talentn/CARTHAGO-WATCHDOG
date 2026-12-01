@@ -59,6 +59,15 @@ type Config struct {
 	// limit when clients reach the gateway through a proxy that hides their address.
 	MaxHandshakes      int
 	MaxHandshakesPerIP int
+	// HandshakeLimiter optionally replaces the in-process handshake rate/concurrency
+	// limiter (e.g. with a shared Valkey-backed limiter across gateway nodes).
+	HandshakeLimiter HandshakeLimiter
+	// Tickets optionally replaces the store's spent-ticket replay table (e.g. with a
+	// Valkey-backed TTL store). Nil uses the gateway's Store.
+	Tickets store.TicketStore
+	// KickDispatcher optionally fans out session and player kicks to peer gateway nodes
+	// (e.g. via Valkey Pub/Sub). Nil uses LocalKickDispatcher.
+	KickDispatcher KickDispatcher
 
 	// Detections receives every accepted heartbeat and serves /v1/ingest; nil disables both.
 	Detections Detections
@@ -185,9 +194,10 @@ type Gateway struct {
 	cfg        Config
 	keys       *Keys
 	store      store.Store
+	tickets    store.TicketStore
 	sessions   *Manager
 	log        *slog.Logger
-	handshakes *handshakeGate
+	handshakes HandshakeLimiter
 
 	buildMu sync.Mutex
 	builds  map[string]*sdkref.Ref // decoded SDK builds by tenant and build id
@@ -199,7 +209,19 @@ type Gateway struct {
 
 func New(cfg Config, keys *Keys, st store.Store, log *slog.Logger) *Gateway {
 	cfg.defaults()
-	g := &Gateway{cfg: cfg, keys: keys, store: st, sessions: NewManager(st, log, cfg.Now), log: log, handshakes: newHandshakeGate(cfg.MaxHandshakes, cfg.MaxHandshakesPerIP)}
+	tickets := cfg.Tickets
+	if tickets == nil {
+		tickets = st
+	}
+	hs := cfg.HandshakeLimiter
+	if hs == nil {
+		hs = newHandshakeGate(cfg.MaxHandshakes, cfg.MaxHandshakesPerIP)
+	}
+	mgr := NewManager(st, log, cfg.Now)
+	if cfg.KickDispatcher != nil {
+		mgr.SetKickDispatcher(cfg.KickDispatcher)
+	}
+	g := &Gateway{cfg: cfg, keys: keys, store: st, tickets: tickets, sessions: mgr, log: log, handshakes: hs}
 	g.life.ctx, g.life.cancel = context.WithCancel(context.Background())
 	reg := cfg.Metrics
 	if reg == nil {

@@ -5,7 +5,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"carthago/backend/internal/pipeline"
 	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestPlayerTicketValidationAndReplay(t *testing.T) {
@@ -88,9 +88,10 @@ func TestPlayerTicketValidationAndReplay(t *testing.T) {
 	}
 }
 
-func TestPlayerTicketReplaySurvivesRestartSQLite(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "gateway.db")
-	st1, err := store.OpenSQLite(dbPath)
+func TestPlayerTicketReplaySurvivesRestartPostgres(t *testing.T) {
+	ctx := context.Background()
+	dsn := pgtest.Schema(t)
+	st1, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +121,8 @@ func TestPlayerTicketReplaySurvivesRestartSQLite(t *testing.T) {
 	e1.srv.Close()
 	_ = st1.Close()
 
-	// Reopen SQLite (simulating a gateway restart) and replay the ticket.
-	st2, err := store.OpenSQLite(dbPath)
+	// Reopen PostgreSQL (simulating a gateway restart) and replay the ticket.
+	st2, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

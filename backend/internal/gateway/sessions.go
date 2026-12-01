@@ -28,9 +28,31 @@ type Manager struct {
 	sessions map[string]*liveSession
 	watchers map[string]map[*gsConn]struct{}
 	// active counts the sessions in state active; stopped is set by Stop.
-	active  int
-	stopped bool
-	met     sessionMetrics
+	active     int
+	stopped    bool
+	dispatcher KickDispatcher
+	met        sessionMetrics
+}
+
+// SetKickDispatcher sets the cross-node kick dispatcher used to broadcast session and
+// player kicks to peer gateway nodes (for example via Valkey Pub/Sub). Passing nil resets
+// to LocalKickDispatcher.
+func (m *Manager) SetKickDispatcher(d KickDispatcher) {
+	m.mu.Lock()
+	m.dispatcher = d
+	m.mu.Unlock()
+}
+
+// ApplyRemoteKick handles a KickEvent received from a peer node without re-broadcasting.
+func (m *Manager) ApplyRemoteKick(ev KickEvent) int {
+	if ev.SessionID != "" {
+		m.kick(ev.SessionID, ev.Reason, false)
+		return 1
+	}
+	if ev.TenantID != "" {
+		return m.endSessionsLocal(ev.TenantID, ev.PlayerHash, ev.DeviceID, ev.Reason)
+	}
+	return 0
 }
 
 // sessionMetrics are the manager's series (see Gateway.instrument).
@@ -354,8 +376,19 @@ func (m *Manager) Notify(id string, category uint32, build func(rec store.Sessio
 }
 
 // Kick ends an active session: it is recorded as kicked, the game servers watching it
-// are told and so is its client, if one is connected.
-func (m *Manager) Kick(id, reason string) { m.kick(id, reason, false) }
+// are told and so is its client, if one is connected. When a cross-node KickDispatcher is
+// configured, the kick is also dispatched to peer gateway nodes.
+func (m *Manager) Kick(id, reason string) {
+	m.kick(id, reason, false)
+	m.mu.Lock()
+	d := m.dispatcher
+	m.mu.Unlock()
+	if d != nil {
+		if err := d.DispatchSessionKick(context.Background(), id, reason); err != nil {
+			m.log.Warn("kick dispatch", "session", id, "err", err)
+		}
+	}
+}
 
 // kick is Kick; deadline says the call comes from the session's own timer.
 func (m *Manager) kick(id, reason string, deadline bool) {
@@ -450,8 +483,22 @@ func (m *Manager) Prune(keep time.Duration) {
 }
 
 // EndSessions kicks the tenant's active sessions of an account, and of a device key when
-// one is named. It returns how many it ended.
+// one is named. It returns how many local sessions it ended, and dispatches the player
+// kick to peer nodes when a cross-node KickDispatcher is configured.
 func (m *Manager) EndSessions(tenant, playerHash, deviceID, reason string) int {
+	n := m.endSessionsLocal(tenant, playerHash, deviceID, reason)
+	m.mu.Lock()
+	d := m.dispatcher
+	m.mu.Unlock()
+	if d != nil {
+		if err := d.DispatchPlayerKick(context.Background(), tenant, playerHash, deviceID, reason); err != nil {
+			m.log.Warn("player kick dispatch", "tenant", tenant, "player", playerHash, "err", err)
+		}
+	}
+	return n
+}
+
+func (m *Manager) endSessionsLocal(tenant, playerHash, deviceID, reason string) int {
 	m.mu.Lock()
 	var ids []string
 	for id, ls := range m.sessions {
@@ -462,7 +509,7 @@ func (m *Manager) EndSessions(tenant, playerHash, deviceID, reason string) int {
 	}
 	m.mu.Unlock()
 	for _, id := range ids {
-		m.Kick(id, reason)
+		m.kick(id, reason, false)
 	}
 	return len(ids)
 }

@@ -52,7 +52,7 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-// Store is what the dashboard reads; store.SQLite and store.Memory implement it.
+// Store is what the dashboard reads; store.Postgres and store.Memory implement it.
 type Store interface {
 	store.EvidenceStore
 	store.OracleStore

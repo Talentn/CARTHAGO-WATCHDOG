@@ -43,6 +43,15 @@ const (
 	defaultMaxHandshakesPerIP = 32
 )
 
+// HandshakeLimiter bounds client handshakes in progress and per-address start rates.
+// Extracted as an interface so multi-node deployments can back handshake throttling with
+// a shared hot-state store (such as Valkey) without changing the gateway handshake path.
+type HandshakeLimiter interface {
+	Acquire(ip string) bool
+	Release(ip string)
+	InProgress() int
+}
+
 // handshakeGate counts handshakes in progress, in total and per remote address, and limits
 // how fast one address may start them. Even though player tickets are required by default,
 // handshakes before Hello is verified still hold a socket and a slot, so the start rate
@@ -89,6 +98,12 @@ func remoteIP(remoteAddr string) string {
 	}
 	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
+
+func (h *handshakeGate) Acquire(ip string) bool { return h.acquire(ip) }
+func (h *handshakeGate) Release(ip string)      { h.release(ip) }
+func (h *handshakeGate) InProgress() int        { return h.inProgress() }
+
+var _ HandshakeLimiter = (*handshakeGate)(nil)
 
 func (h *handshakeGate) acquire(ip string) bool {
 	h.mu.Lock()

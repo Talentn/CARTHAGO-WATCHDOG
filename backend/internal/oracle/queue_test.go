@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"carthago/backend/internal/oracle/analyst"
 	"carthago/backend/internal/pipeline"
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 // scriptedProvider fails the first N calls, then delegates to Stub.
@@ -187,10 +187,10 @@ func TestEngineRetriesRateLimitedCase(t *testing.T) {
 	}
 }
 
-// Waiting cases in SQLite survive a gateway restart: a new Engine opened on the same
-// database picks them up on its timer without any new session events.
+// Waiting cases in PostgreSQL survive a gateway restart: a new Engine opened on the same
+// database picks them up without any new session events.
 func TestEngineQueueSurvivesRestart(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "oracle.db")
+	dsn := pgtest.Schema(t)
 	bundleDir := t.TempDir()
 	writeTestBundle(t, bundleDir, Thresholds{Watch: 0.2, Review: 0.6})
 	bundle, err := LoadBundle(bundleDir)
@@ -230,7 +230,7 @@ func TestEngineQueueSurvivesRestart(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	sq, err := store.OpenSQLite(dbPath)
+	sq, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestEngineQueueSurvivesRestart(t *testing.T) {
 	}
 	fcancel()
 	stop1()
-	// Confirm both cases are persisted in SQLite before closing the database: s-retry
+	// Confirm both cases are persisted in PostgreSQL before closing the store: s-retry
 	// failed once and is waiting for backoff; s-live is still waiting for its session to end.
 	if c1, err := sq.GetOracleCase(ctx, "studio", "s-retry"); err != nil || c1.State != store.OracleCaseWaiting || c1.Attempts != 1 {
 		t.Fatalf("before restart, s-retry case: %+v %v", c1, err)
@@ -274,7 +274,7 @@ func TestEngineQueueSurvivesRestart(t *testing.T) {
 
 	// Reopen the database in Process 2 with a working analyst. Close s-live and move the
 	// clock past RetryAfter. Send NO events to Process 2.
-	sq2, err := store.OpenSQLite(dbPath)
+	sq2, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

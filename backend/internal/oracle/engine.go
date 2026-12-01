@@ -25,10 +25,20 @@ type Store interface {
 	GetSession(ctx context.Context, sessionID string) (*store.Session, error)
 }
 
+// CaseEnqueuer persists an Oracle score and queued case together with a durable River
+// background job inside one PostgreSQL transaction.
+type CaseEnqueuer interface {
+	PutOracleScoreAndEnqueueCase(ctx context.Context, score *store.OracleScore, c *store.OracleCase) error
+	EnqueueOracleCase(ctx context.Context, tenant, sessionID string, dueAt time.Time) error
+}
+
 type Config struct {
 	Bundle *Bundle
 	// Analyst is nil when the analyst is off; sessions are still scored.
 	Analyst *analyst.Analyst
+	// Enqueuer, when set, runs analyst case reviews and retries through durable River jobs
+	// on PostgreSQL instead of the in-process polling loop.
+	Enqueuer CaseEnqueuer
 	// PseudonymKey keys the pseudonyms in case files. It should outlive a restart, or the
 	// same case gets a new name and is judged again.
 	PseudonymKey []byte
@@ -91,6 +101,10 @@ type Engine struct {
 	inFlight     map[[2]string]bool
 	deferredLive map[[2]string]time.Time
 	waiters      []chan struct{}
+
+	// seenMu guards lastSeen for ProcessCase calls arriving from River worker goroutines.
+	seenMu   sync.RWMutex
+	lastSeen map[[2]string]time.Time
 }
 
 type event struct {
@@ -166,6 +180,7 @@ func New(cfg Config, st Store, log *slog.Logger) (*Engine, error) {
 		sessions:     map[[2]string]*sessionState{},
 		inFlight:     map[[2]string]bool{},
 		deferredLive: map[[2]string]time.Time{},
+		lastSeen:     map[[2]string]time.Time{},
 	}, nil
 }
 
@@ -200,19 +215,30 @@ func (e *Engine) SessionActivity(sess store.Session, newEvidence bool, at time.T
 	e.offer(event{sess: sess, fresh: newEvidence, at: at})
 }
 
-// Run scores sessions and reviews cases until ctx is done.
+// Run scores sessions and reviews cases until ctx is done. When Config.Enqueuer is set
+// (PostgreSQL + River), analyst reviews are executed by River workers via ProcessCase
+// instead of an in-process polling goroutine.
 func (e *Engine) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		e.reviewLoop(ctx)
-	}()
+	if e.cfg.Enqueuer == nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e.reviewLoop(ctx)
+		}()
+	} else {
+		e.requeueWaiting(ctx)
+	}
 	interval := max(min(e.cfg.Settle, 5*time.Second)/2, 5*time.Millisecond)
+	if e.cfg.Enqueuer != nil {
+		interval = time.Minute
+	}
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	// Pick up any cases left waiting in the store before this process started.
-	e.sweep(ctx)
+	if e.cfg.Enqueuer == nil {
+		// Pick up any cases left waiting in the store before this process started.
+		e.sweep(ctx)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -227,12 +253,50 @@ func (e *Engine) Run(ctx context.Context) {
 			delete(e.inFlight, k)
 			e.checkWaiters(ctx)
 		case <-tick.C:
-			e.sweep(ctx)
+			if e.cfg.Enqueuer == nil {
+				e.sweep(ctx)
+			} else {
+				e.pruneSessionCache()
+			}
 			e.checkWaiters(ctx)
 		case w := <-e.flushReq:
 			e.waiters = append(e.waiters, w)
-			e.sweep(ctx)
+			if e.cfg.Enqueuer == nil {
+				e.sweep(ctx)
+			}
 			e.checkWaiters(ctx)
+		}
+	}
+}
+
+func (e *Engine) pruneSessionCache() {
+	now := e.cfg.Now()
+	for k, s := range e.sessions {
+		if !e.inFlight[k] && now.Sub(s.seenAt) > 2*time.Hour {
+			delete(e.sessions, k)
+			e.seenMu.Lock()
+			delete(e.lastSeen, k)
+			e.seenMu.Unlock()
+		}
+	}
+}
+
+// requeueWaiting ensures every waiting oracle_cases row in the database has a River job
+// after startup (deduplicated by River's uniqueness constraints).
+func (e *Engine) requeueWaiting(ctx context.Context) {
+	if e.cfg.Analyst == nil || e.cfg.Enqueuer == nil {
+		return
+	}
+	horizon := e.cfg.Now().Add(365 * 24 * time.Hour)
+	due, err := e.st.DueOracleCases(ctx, horizon, 512)
+	if err != nil {
+		e.log.Warn("Carthago Oracle: read waiting cases on startup", "err", err)
+		return
+	}
+	for i := range due {
+		c := &due[i]
+		if err := e.cfg.Enqueuer.EnqueueOracleCase(ctx, c.TenantID, c.SessionID, c.DueAt); err != nil {
+			e.log.Warn("Carthago Oracle: requeue case on startup", "session", c.SessionID, "err", err)
 		}
 	}
 }
@@ -264,7 +328,7 @@ func (e *Engine) checkWaiters(ctx context.Context) {
 	if len(e.waiters) == 0 || e.eventsPending.Load() > 0 || len(e.inFlight) > 0 {
 		return
 	}
-	if e.cfg.Analyst != nil {
+	if e.cfg.Analyst != nil && e.cfg.Enqueuer == nil {
 		now := e.cfg.Now()
 		due, err := e.st.DueOracleCases(ctx, now.Add(e.cfg.Settle), 64)
 		if err == nil {
@@ -333,6 +397,7 @@ func (e *Engine) handle(ctx context.Context, ev event) {
 	if !ev.match {
 		s := e.state(ctx, ev.sess)
 		s.seenAt = ev.at
+		e.recordSeen([2]string{ev.sess.TenantID, ev.sess.SessionID}, ev.at)
 		if ev.fresh || s.scoredAt.IsZero() || ev.at.Sub(s.scoredAt) >= e.cfg.Rescore {
 			e.score(ctx, s, nil, NoOwnSignals(), "", ev.at)
 		}
@@ -342,10 +407,17 @@ func (e *Engine) handle(ctx context.Context, ev event) {
 		p := &ev.players[i]
 		s := e.state(ctx, p.Session)
 		s.seenAt = ev.at
+		e.recordSeen([2]string{p.Session.TenantID, p.Session.SessionID}, ev.at)
 		g := Missing()
 		GameplayFeatures(&g, p)
 		e.score(ctx, s, &g, OwnSignals(p), ev.matchID, ev.at)
 	}
+}
+
+func (e *Engine) recordSeen(k [2]string, at time.Time) {
+	e.seenMu.Lock()
+	e.lastSeen[k] = at
+	e.seenMu.Unlock()
 }
 
 // score rescores a session and stores the result. With a new match, the match replaces
@@ -376,12 +448,30 @@ func (e *Engine) score(ctx context.Context, s *sessionState, match *Vector, own 
 	row := e.cfg.Bundle.ScoreRow(sess, v, s.matchID, at)
 	row.Features = WithBaseline(row.Features, s.own, CertainFinding(evidence))
 	band := row.Band
+	needsCase := e.cfg.Analyst != nil && (band == store.OracleBandReview || flaggedByRules(evidence))
+	if needsCase && e.cfg.Enqueuer != nil {
+		now := e.cfg.Now()
+		c := &store.OracleCase{
+			TenantID:   sess.TenantID,
+			SessionID:  sess.SessionID,
+			PlayerHash: sess.PlayerHash,
+			DueAt:      now.Add(e.cfg.Settle),
+			CreatedAt:  now,
+		}
+		if err := e.cfg.Enqueuer.PutOracleScoreAndEnqueueCase(ctx, row, c); err != nil {
+			e.log.Warn("Carthago Oracle: store score and enqueue case", "session", sess.SessionID, "err", err)
+			return
+		}
+		e.log.Debug("Carthago Oracle scored", "session", sess.SessionID, "band", band)
+		delete(e.deferredLive, [2]string{sess.TenantID, sess.SessionID})
+		return
+	}
 	if err := e.st.PutOracleScore(ctx, row); err != nil {
 		e.log.Warn("Carthago Oracle: store score", "session", sess.SessionID, "err", err)
 		return
 	}
 	e.log.Debug("Carthago Oracle scored", "session", sess.SessionID, "band", band)
-	if e.cfg.Analyst != nil && (band == store.OracleBandReview || flaggedByRules(evidence)) {
+	if needsCase {
 		now := e.cfg.Now()
 		if _, err := e.st.QueueOracleCase(ctx, &store.OracleCase{
 			TenantID:   sess.TenantID,
@@ -507,6 +597,65 @@ func (e *Engine) sweep(ctx context.Context) {
 	}
 }
 
+// ProcessCase executes one Oracle case review for a River worker. A positive snooze asks
+// River to re-run the job after that delay (live-session wait or exponential retry
+// backoff); snooze == 0 with requeue == true signals an interrupted shutdown so River
+// makes the job immediately available on next start; snooze == 0 with requeue == false
+// completes the job.
+func (e *Engine) ProcessCase(ctx context.Context, tenant, sessionID string) (snooze time.Duration, requeue bool, err error) {
+	if e.cfg.Analyst == nil {
+		return 0, false, nil
+	}
+	c, err := e.st.GetOracleCase(ctx, tenant, sessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if c.State != store.OracleCaseWaiting {
+		return 0, false, nil
+	}
+	sess, err := e.st.GetSession(ctx, sessionID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && (sess == nil || sess.TenantID != tenant)) {
+		_ = e.st.DeleteOracleCase(ctx, tenant, sessionID)
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	now := e.cfg.Now()
+	k := [2]string{tenant, sessionID}
+	if !e.cfg.ReviewLive && !e.endedLocked(sess, k, now) {
+		delay := max(min(e.cfg.EndedAfter/4, 15*time.Second), time.Millisecond)
+		c.DueAt, c.UpdatedAt = now.Add(delay), now
+		if err := e.st.SetOracleCase(ctx, c); err != nil {
+			return 0, false, err
+		}
+		return delay, false, nil
+	}
+	job, plan, reason, deferUntil := e.buildCase(ctx, *sess, *c, now)
+	switch plan {
+	case planSkip:
+		return max(e.cfg.RetryAfter, time.Millisecond), false, nil
+	case planDone:
+		c.State, c.Reason, c.UpdatedAt = store.OracleCaseDone, reason, now
+		_ = e.st.SetOracleCase(ctx, c)
+		return 0, false, nil
+	case planDefer:
+		delay := max(deferUntil.Sub(now), time.Millisecond)
+		c.DueAt, c.UpdatedAt = deferUntil, now
+		_ = e.st.SetOracleCase(ctx, c)
+		return delay, false, nil
+	}
+	job.key = k
+	delay, interrupted := e.review(ctx, job)
+	if interrupted {
+		return 0, true, nil
+	}
+	return delay, false, nil
+}
+
 // ended reports whether a session is over: the gateway closed or kicked it, or it has
 // been silent for EndedAfter.
 func (e *Engine) ended(sess *store.Session, k [2]string, now time.Time) bool {
@@ -516,6 +665,23 @@ func (e *Engine) ended(sess *store.Session, k [2]string, now time.Time) bool {
 	last := sess.LastHeartbeat
 	if s := e.sessions[k]; s != nil && s.seenAt.After(last) {
 		last = s.seenAt
+	}
+	if last.IsZero() {
+		last = sess.CreatedAt
+	}
+	return now.Sub(last) >= e.cfg.EndedAfter
+}
+
+func (e *Engine) endedLocked(sess *store.Session, k [2]string, now time.Time) bool {
+	if sess.State != store.SessionActive {
+		return true
+	}
+	last := sess.LastHeartbeat
+	e.seenMu.RLock()
+	seen := e.lastSeen[k]
+	e.seenMu.RUnlock()
+	if seen.After(last) {
+		last = seen
 	}
 	if last.IsZero() {
 		last = sess.CreatedAt
@@ -583,7 +749,7 @@ func (e *Engine) reviewLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-e.cases:
-			e.review(ctx, job)
+			_, _ = e.review(ctx, job)
 			select {
 			case e.done <- job.key:
 			case <-ctx.Done():
@@ -593,8 +759,11 @@ func (e *Engine) reviewLoop(ctx context.Context) {
 	}
 }
 
-func (e *Engine) review(ctx context.Context, job caseJob) {
+func (e *Engine) review(ctx context.Context, job caseJob) (nextDelay time.Duration, interrupted bool) {
 	res := e.cfg.Analyst.Review(ctx, job.sess.TenantID, job.c)
+	if ctx.Err() != nil && res.Verdict == nil {
+		return 0, true
+	}
 	now := e.cfg.Now()
 	row := VerdictRow(job.sess, job.c, job.hash, res, now)
 	stored := true
@@ -610,7 +779,7 @@ func (e *Engine) review(ctx context.Context, job caseJob) {
 			e.log.Warn("Carthago Oracle: update case", "session", job.sess.SessionID, "err", err)
 		}
 		e.log.Debug("Carthago Oracle analyst reviewed a case", "session", job.sess.SessionID, "latency", res.Latency)
-		return
+		return 0, false
 	}
 	if stored && (res.Reason == analyst.ReasonNotOptedIn || res.Reason == analyst.ReasonCase) {
 		c.State, c.Reason = store.OracleCaseDone, res.Reason
@@ -619,10 +788,10 @@ func (e *Engine) review(ctx context.Context, job caseJob) {
 		}
 		e.log.Warn("Carthago Oracle analyst unavailable for a case", "session", job.sess.SessionID, "reason", res.Reason)
 		e.log.Debug("Carthago Oracle analyst error", "session", job.sess.SessionID, "err", res.Err)
-		return
+		return 0, false
 	}
 	// Retryable failure (timeout, provider error, invalid output, rate limit, daily budget,
-	// or storing the verdict failed): back off in the database and try again on the timer.
+	// or storing the verdict failed): back off in the database and try again via River or timer.
 	c.Attempts++
 	if stored {
 		c.Reason = res.Reason
@@ -635,7 +804,7 @@ func (e *Engine) review(ctx context.Context, job caseJob) {
 			e.log.Warn("Carthago Oracle: update case", "session", job.sess.SessionID, "err", err)
 		}
 		e.log.Warn("Carthago Oracle gave up on a case", "session", job.sess.SessionID, "reason", c.Reason, "attempts", c.Attempts)
-		return
+		return 0, false
 	}
 	delay := retryDelay(e.cfg.RetryAfter, e.cfg.RetryMax, c.Attempts)
 	c.State, c.DueAt = store.OracleCaseWaiting, now.Add(delay)
@@ -645,6 +814,7 @@ func (e *Engine) review(ctx context.Context, job caseJob) {
 	// The reason is a fixed word; the provider's own error goes to the debug log.
 	e.log.Warn("Carthago Oracle analyst unavailable for a case", "session", job.sess.SessionID, "reason", c.Reason, "attempts", c.Attempts, "next_try_in", delay)
 	e.log.Debug("Carthago Oracle analyst error", "session", job.sess.SessionID, "err", res.Err)
+	return delay, false
 }
 
 func retryDelay(base, capDelay time.Duration, attempts int) time.Duration {

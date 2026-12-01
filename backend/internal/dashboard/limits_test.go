@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 // Failing on purpose locks an account for strangers, not for the address its owner signs
@@ -135,10 +135,11 @@ func TestFullLimiterTablesKeepTheirLocks(t *testing.T) {
 
 // A restart does not lift a lock or forget the known addresses.
 func TestLimitsSurviveARestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "gateway.db")
+	ctx := context.Background()
+	dsn := pgtest.Schema(t)
 	key := []byte("0123456789abcdef0123456789abcdef")
-	open := func() (*fixture, *store.SQLite) {
-		st, err := store.OpenSQLite(path)
+	open := func() (*fixture, *store.Postgres) {
+		st, err := store.OpenPostgres(ctx, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}

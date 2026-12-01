@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestAuditLog(t *testing.T) {
@@ -81,7 +81,7 @@ func TestAuditLog(t *testing.T) {
 	}
 
 	// Append-only: the dashboard has no route that edits or removes an entry, and the
-	// store has no method for it. (The SQLite triggers are tested in the store package.)
+	// store has no method for it. (The PostgreSQL triggers are tested in the store package.)
 	// PruneAudit is retention: it only takes entries that are already in the journal
 	// outside the database, and leaves a sealed record of where the log now starts.
 	for _, m := range []string{"POST", "PUT", "PATCH", "DELETE"} {
@@ -107,12 +107,13 @@ func TestAuditLog(t *testing.T) {
 	}
 }
 
-// The whole account life on the SQLite store the gateway runs with, across a restart.
-func TestAccountsOnSQLite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "gateway.db")
+// The whole account life on the PostgreSQL store the gateway runs with, across a restart.
+func TestAccountsOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	dsn := pgtest.Schema(t)
 	key := []byte(strings.Repeat("k", 32))
-	open := func(k []byte) (*fixture, *store.SQLite) {
-		st, err := store.OpenSQLite(path)
+	open := func(k []byte) (*fixture, *store.Postgres) {
+		st, err := store.OpenPostgres(ctx, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +124,6 @@ func TestAccountsOnSQLite(t *testing.T) {
 		return f, st
 	}
 	f, st := open(key)
-	ctx := context.Background()
 	demo := f.login(t, "demo", "demo-key")
 	b := Bootstrap{Store: st, Now: func() time.Time { return f.now }}
 	token, _, err := b.InviteAdmin(ctx, "demo", "ala")
@@ -162,21 +162,31 @@ func TestAccountsOnSQLite(t *testing.T) {
 	if w := f.get(admin, "/audit?check=1"); w.Code != 200 || !strings.Contains(w.Body.String(), "entries checked") {
 		t.Fatalf("audit check: %d", w.Code)
 	}
-	// What the database file holds: no password, no cookie, no two-factor secret, no
+	// What the database holds: no password, no cookie, no two-factor secret, no
 	// recovery code, no link token.
-	st.Close()
-	var raw []byte
-	for _, name := range []string{path, path + "-wal"} {
-		if b, err := os.ReadFile(name); err == nil {
-			raw = append(raw, b...)
+	var dump strings.Builder
+	for _, tbl := range []string{"dashboard_users", "dashboard_sessions", "dashboard_invites", "dashboard_recovery_codes", "dashboard_audit"} {
+		rows, err := st.Pool().Query(ctx, "SELECT row_to_json(t)::text FROM "+tbl+" t")
+		if err != nil {
+			t.Fatal(err)
 		}
+		for rows.Next() {
+			var s string
+			if err := rows.Scan(&s); err != nil {
+				t.Fatal(err)
+			}
+			dump.WriteString(s)
+		}
+		rows.Close()
 	}
+	raw := dump.String()
 	for what, secretText := range map[string]string{"password": goodPW, "session cookie": admin.Value, "two-factor secret": string(secret), "two-factor key": b32.EncodeToString(secret),
 		"recovery code": codes[0], "recovery code without dashes": strings.ReplaceAll(codes[0], "-", ""), "invite token": link[1], "first link token": token} {
-		if strings.Contains(string(raw), secretText) {
-			t.Errorf("the database file holds the %s in the clear", what)
+		if strings.Contains(raw, secretText) {
+			t.Errorf("the database holds the %s in the clear", what)
 		}
 	}
+	st.Close()
 
 	// Restart with the same key file: sessions, accounts and the second factor carry over.
 	f2, st2 := open(key)
@@ -196,30 +206,25 @@ func TestAccountsOnSQLite(t *testing.T) {
 	if w := f2.post(cookieNamed(w, cookieName), "/login/code", "code", codes[3]); w.Code != http.StatusSeeOther {
 		t.Errorf("recovery code after restart: %d", w.Code)
 	}
-	// Someone with the database file edits the log behind the dashboard's back: the
+	// Someone with SQL access edits the log behind the dashboard's back: the
 	// triggers refuse, and with the triggers removed the check finds the entry.
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
 	var id int64
-	if err := db.QueryRow(`SELECT id FROM dashboard_audit WHERE tenant_id = 'demo' AND action = 'user.invite' ORDER BY id LIMIT 1`).Scan(&id); err != nil {
+	if err := st2.Pool().QueryRow(ctx, `SELECT id FROM dashboard_audit WHERE tenant_id = 'demo' AND action = 'user.invite' ORDER BY id LIMIT 1`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = ?`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
+	if _, err := st2.Pool().Exec(ctx, `UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = $1`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Errorf("update of an audit entry: %v", err)
 	}
-	if _, err := db.Exec(`DELETE FROM dashboard_audit WHERE id = ?`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
+	if _, err := st2.Pool().Exec(ctx, `DELETE FROM dashboard_audit WHERE id = $1`, id); err == nil || !strings.Contains(err.Error(), "append-only") {
 		t.Errorf("delete of an audit entry: %v", err)
 	}
 	if body := f2.get(c, "/audit?check=1").Body.String(); !strings.Contains(body, "entries checked") {
 		t.Error("the log does not check out before tampering")
 	}
-	if _, err := db.Exec(`DROP TRIGGER dashboard_audit_no_update`); err != nil {
+	if _, err := st2.Pool().Exec(ctx, `DROP TRIGGER dashboard_audit_no_update ON dashboard_audit`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = ?`, id); err != nil {
+	if _, err := st2.Pool().Exec(ctx, `UPDATE dashboard_audit SET detail = 'nothing to see' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if body := f2.get(c, "/audit?check=1").Body.String(); !strings.Contains(body, fmt.Sprintf("Entry #%d does not fit", id)) {
@@ -230,6 +235,7 @@ func TestAccountsOnSQLite(t *testing.T) {
 	// Restart with another key (the key file was lost): passwords still work, the
 	// two-factor secret cannot be opened, and sign-in is refused, not waved through.
 	f3, st3 := open([]byte(strings.Repeat("z", 32)))
+	defer st3.Close()
 	f3.now = f2.now
 	w = f3.tryLogin(t, "demo", "ala", goodPW)
 	step := cookieNamed(w, cookieName)

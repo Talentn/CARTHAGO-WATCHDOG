@@ -56,7 +56,7 @@ func (g *Gateway) instrument(r *metrics.Registry) {
 		tickets:          r.Counter("carthago_player_tickets_total", "Client handshakes by what bound their session to an account: ok (a player ticket), resumed (the token of the device's earlier bound session), none (an unbound session, where the studio allows it), or why the handshake was refused: ticket_required, bad_ticket, ticket_expired, ticket_wrong_player, ticket_wrong_device, ticket_replayed, resume_expired, resume_refused.", "result"),
 	}
 	r.GaugeFunc("carthago_sessions_active", "Sessions with a running heartbeat deadline.", func() float64 { return float64(g.sessions.Active()) })
-	r.GaugeFunc("carthago_handshakes_in_progress", "Client handshakes that hold a slot of the handshake limit.", func() float64 { return float64(g.handshakes.inProgress()) })
+	r.GaugeFunc("carthago_handshakes_in_progress", "Client handshakes that hold a slot of the handshake limit.", func() float64 { return float64(g.handshakes.InProgress()) })
 	r.GaugeFunc("carthago_client_connections", "Open client WebSockets, in a handshake or in a session.", func() float64 { return float64(g.met.conns[connClient].Load()) })
 	r.GaugeFunc("carthago_gameserver_connections", "Open game-server control channels (/v1/gs).", func() float64 { return float64(g.met.conns[connGameServer].Load()) })
 	r.GaugeFunc("carthago_ingest_connections", "Open gameplay streams (/v1/ingest).", func() float64 { return float64(g.met.conns[connIngest].Load()) })

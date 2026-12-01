@@ -49,6 +49,14 @@ type auditor interface {
 // about what was detected.
 const KickReason = "banned"
 
+// JobEnqueuer persists a ban and schedules its durable background jobs (delayed or shadow
+// enforcement and optional lifecycle notifications) atomically inside one transaction.
+type JobEnqueuer interface {
+	AddBanAndEnqueue(ctx context.Context, b *store.Ban) error
+	EnqueueBanEnforce(ctx context.Context, b *store.Ban) error
+	EnqueueBanLifecycle(ctx context.Context, event string, b *store.Ban) error
+}
+
 type Service struct {
 	st  Store
 	log *slog.Logger
@@ -59,6 +67,9 @@ type Service struct {
 	end    Ender
 	hooks  []Hook
 	policy Policy
+	caps   HourlyCapCounter
+	lookup StandingBanLookup
+	enq    JobEnqueuer
 	// pool is held while an account joins the shadow pool through a device key, so two
 	// handshakes of one account make one entry.
 	pool sync.Mutex
@@ -125,7 +136,67 @@ func (s *Service) hooked() []Hook {
 }
 
 func New(st Store, log *slog.Logger) *Service {
-	return &Service{st: st, log: log, Now: time.Now, policy: DefaultPolicy()}
+	return &Service{
+		st:     st,
+		log:    log,
+		Now:    time.Now,
+		policy: DefaultPolicy(),
+		caps:   storeHourlyCapCounter{st: st},
+		lookup: storeStandingBanLookup{st: st},
+	}
+}
+
+// SetHourlyCapCounter replaces the hourly automatic-ban/proposal counter (for example
+// with a shared Valkey counter across gateway nodes). Nil resets to the store-backed default.
+func (s *Service) SetHourlyCapCounter(c HourlyCapCounter) {
+	s.mu.Lock()
+	if c == nil {
+		s.caps = storeHourlyCapCounter{st: s.st}
+	} else {
+		s.caps = c
+	}
+	s.mu.Unlock()
+}
+
+// SetStandingBanLookup replaces the active/standing ban lookup and invalidation hook (for
+// example with a Valkey cache in front of PostgreSQL). Nil resets to direct store lookups.
+func (s *Service) SetStandingBanLookup(l StandingBanLookup) {
+	s.mu.Lock()
+	if l == nil {
+		s.lookup = storeStandingBanLookup{st: s.st}
+	} else {
+		s.lookup = l
+	}
+	s.mu.Unlock()
+}
+
+// SetJobEnqueuer attaches a transactional background-job enqueuer (River) so delayed and
+// shadow bans are persisted and scheduled atomically instead of relying on in-process timers.
+func (s *Service) SetJobEnqueuer(e JobEnqueuer) {
+	s.mu.Lock()
+	s.enq = e
+	s.mu.Unlock()
+}
+
+func (s *Service) capCounter() HourlyCapCounter {
+	s.mu.Lock()
+	c := s.caps
+	s.mu.Unlock()
+	return c
+}
+
+func (s *Service) banLookup() StandingBanLookup {
+	s.mu.Lock()
+	l := s.lookup
+	s.mu.Unlock()
+	return l
+}
+
+func (s *Service) jobEnqueuer() JobEnqueuer {
+	s.mu.Lock()
+	e := s.enq
+	s.mu.Unlock()
+	return e
 }
 
 // SetEnder names what ends live sessions. Without one a ban still refuses the next
@@ -337,7 +408,7 @@ func (s *Service) Consider(ctx context.Context, sess store.Session, extra ...Sig
 	if d.Action == ActionNone {
 		return out, nil
 	}
-	if b, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now); err == nil {
+	if b, err := s.banLookup().StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now); err == nil {
 		if d.Action == ActionPropose {
 			out.Ban = b
 			return out, nil
@@ -347,7 +418,7 @@ func (s *Service) Consider(ctx context.Context, sess store.Session, extra ...Sig
 	} else if d.Action == ActionBan {
 		// A new ban of this account would be made. The cap is on what the gateway does
 		// by itself in an hour for one studio: past it, a person decides.
-		n, err := s.automaticSince(ctx, sess.TenantID, now.Add(-time.Hour))
+		n, err := s.capCounter().AutomaticBansSince(ctx, sess.TenantID, now.Add(-time.Hour))
 		if err != nil {
 			return out, err
 		}
@@ -384,33 +455,19 @@ func (s *Service) Consider(ctx context.Context, sess store.Session, extra ...Sig
 
 const capScan = 4 * maxPerHourLimit
 
-func (s *Service) automaticSince(ctx context.Context, tenant string, since time.Time) (int, error) {
-	rows, err := s.st.ListBans(ctx, tenant, capScan)
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for i := range rows {
-		if rows[i].Automatic() && rows[i].BannedAt.After(since) {
-			n++
-		}
-	}
-	return n, nil
-}
-
 func (s *Service) propose(ctx context.Context, p Policy, sess store.Session, lead Signal, reason string, d Decision, now time.Time) (*store.BanProposal, bool, error) {
-	rows, err := s.st.ListBanProposals(ctx, sess.TenantID, "", capScan)
+	open, err := s.st.ListBanProposals(ctx, sess.TenantID, store.ProposalOpen, capScan)
 	if err != nil {
 		return nil, false, err
 	}
-	n := 0
-	for i := range rows {
-		if rows[i].State == store.ProposalOpen && rows[i].PlayerHash == sess.PlayerHash {
-			return &rows[i], false, nil
+	for i := range open {
+		if open[i].PlayerHash == sess.PlayerHash {
+			return &open[i], false, nil
 		}
-		if rows[i].CreatedAt.After(now.Add(-time.Hour)) {
-			n++
-		}
+	}
+	n, err := s.capCounter().ProposalsSince(ctx, sess.TenantID, now.Add(-time.Hour))
+	if err != nil {
+		return nil, false, err
 	}
 	if n >= p.perHour() {
 		s.cappedProposals.Add(1)
@@ -420,6 +477,9 @@ func (s *Service) propose(ctx context.Context, p Policy, sess store.Session, lea
 	prop := &store.BanProposal{TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, DeviceID: sess.DeviceID, SessionID: sess.SessionID, Rule: lead.Rule, Reason: reason,
 		Tier: int(d.tier), Decision: d.JSON(), CreatedAt: now}
 	created, err := s.st.AddBanProposal(ctx, prop)
+	if err == nil && created {
+		s.capCounter().RecordProposal(ctx, sess.TenantID, now)
+	}
 	return prop, created, err
 }
 
@@ -447,14 +507,14 @@ func (s *Service) Would(sess store.Session) bool {
 		return false
 	}
 	ctx, now := context.Background(), s.Now()
-	if _, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID, now); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.banLookup().StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID, now); !errors.Is(err, store.ErrNotFound) {
 		return false
 	}
 	signals, err := s.signals(ctx, sess.TenantID, sess.PlayerHash, now)
 	if err != nil || Decide(p, signals, now).Action != ActionBan {
 		return false
 	}
-	n, err := s.automaticSince(ctx, sess.TenantID, now.Add(-time.Hour))
+	n, err := s.capCounter().AutomaticBansSince(ctx, sess.TenantID, now.Add(-time.Hour))
 	return err == nil && n < p.perHour()
 }
 
@@ -481,12 +541,13 @@ func (s *Service) make(ctx context.Context, o order) (b *store.Ban, created bool
 		if err != nil {
 			return nil, false, err
 		}
+		s.banLookup().Invalidate(ctx, got.TenantID, got.PlayerHash, got.DeviceID)
 		s.confirmed(got)
 		return got, false, nil
 	}
 	if !automatic {
 		// A person's ban of a player in the shadow pool is that player's ban, now.
-		if own, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now); err == nil && own.InPool(now) {
+		if own, err := s.banLookup().StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now); err == nil && own.InPool(now) {
 			if _, _, err := s.BanNow(ctx, sess.TenantID, own.ID); err != nil {
 				return nil, false, err
 			}
@@ -494,7 +555,7 @@ func (s *Service) make(ctx context.Context, o order) (b *store.Ban, created bool
 			return b, err == nil, err
 		}
 	}
-	standing, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID, now)
+	standing, err := s.banLookup().StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID, now)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, false, err
 	}
@@ -540,8 +601,18 @@ func (s *Service) make(ctx context.Context, o order) (b *store.Ban, created bool
 		}
 	}
 	b.ExpiresAt = until(b.EffectiveAt)
-	if err := s.st.AddBan(ctx, b); err != nil {
+	enq := s.jobEnqueuer()
+	if enq != nil {
+		err = enq.AddBanAndEnqueue(ctx, b)
+	} else {
+		err = s.st.AddBan(ctx, b)
+	}
+	if err != nil {
 		return nil, false, err
+	}
+	s.banLookup().Invalidate(ctx, b.TenantID, b.PlayerHash, b.DeviceID)
+	if automatic {
+		s.capCounter().RecordAutomaticBan(ctx, b.TenantID, now)
 	}
 	pending := b.EffectiveAt.Sub(now)
 	s.log.Info("ban", "ref", b.Ref, "tenant", b.TenantID, "player", b.PlayerHash, "device", b.DeviceID, "device_tpm", b.DeviceTPM,
@@ -549,7 +620,7 @@ func (s *Service) make(ctx context.Context, o order) (b *store.Ban, created bool
 	if automatic {
 		s.audit(ctx, b)
 	}
-	s.made(b, pending)
+	s.made(b, pending, enq != nil)
 	return b, true, nil
 }
 
@@ -611,6 +682,7 @@ func (s *Service) Confirm(ctx context.Context, tenant string, id int64, r Reques
 	if err != nil {
 		return nil, err
 	}
+	s.banLookup().Invalidate(ctx, got.TenantID, got.PlayerHash, got.DeviceID)
 	s.confirmed(got)
 	// The accounts that are in the shadow pool only through this ban's device key stand
 	// and fall with it: confirming it confirms them, with the same end.
@@ -624,6 +696,7 @@ func (s *Service) Confirm(ctx context.Context, tenant string, id int64, r Reques
 				continue
 			}
 			if with, err := s.st.ReviewBan(ctx, tenant, m.ID, r.By, now, end, ""); err == nil {
+				s.banLookup().Invalidate(ctx, with.TenantID, with.PlayerHash, with.DeviceID)
 				s.confirmed(with)
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return got, err
@@ -775,18 +848,23 @@ func (s *Service) DecideAppeal(ctx context.Context, tenant string, id int64, by 
 	return done, b, err
 }
 
-// made tells the hooks about a new ban and applies it, now or when it comes due.
-func (s *Service) made(b *store.Ban, pending time.Duration) {
+// made tells the hooks about a new ban and applies it, now or when it comes due. When
+// durable is true, a River job was already enqueued transactionally for delayed/shadow
+// enforcement, so no in-process timer is armed.
+func (s *Service) made(b *store.Ban, pending time.Duration, durable bool) {
 	// What follows from the ban is on record before the banned player's sessions end.
 	for _, h := range s.hooked() {
 		h.Banned(b)
 	}
 	switch {
 	case b.Shadow:
-		// Sweep also lands it: this timer does not outlive the gateway, a period of days does.
-		s.later(pending, func() { s.landDue(b.TenantID, b.ID) })
+		if !durable {
+			s.later(pending, func() { s.landDue(b.TenantID, b.ID) })
+		}
 	case pending > 0:
-		s.later(pending, func() { s.applyDue(b.TenantID, b.ID, b.PlayerHash, b.DeviceID) })
+		if !durable {
+			s.later(pending, func() { s.applyDue(b.TenantID, b.ID, b.PlayerHash, b.DeviceID) })
+		}
 	default:
 		s.endSessions(b)
 	}
@@ -832,15 +910,20 @@ func orNone(s string) string {
 	return s
 }
 
-// applyDue ends the live sessions of a pending ban that has come due, unless it was
-// lifted in the meantime.
-func (s *Service) applyDue(tenant string, id int64, playerHash, deviceID string) {
-	b, err := s.st.StandingBan(context.Background(), tenant, playerHash, deviceID, s.Now())
+// ApplyDue ends the live sessions of a pending ban that has come due, unless it was
+// lifted in the meantime. Called by the River BanEnforceWorker or the in-process timer.
+func (s *Service) ApplyDue(ctx context.Context, tenant string, id int64, playerHash, deviceID string) {
+	s.banLookup().Invalidate(ctx, tenant, playerHash, deviceID)
+	b, err := s.banLookup().StandingBan(ctx, tenant, playerHash, deviceID, s.Now())
 	if err != nil || !b.Active(s.Now()) {
 		return
 	}
 	s.log.Info("pending ban applied", "ref", b.Ref, "tenant", tenant, "player", playerHash, "ban", id)
 	s.endSessions(b)
+}
+
+func (s *Service) applyDue(tenant string, id int64, playerHash, deviceID string) {
+	s.ApplyDue(context.Background(), tenant, id, playerHash, deviceID)
 }
 
 func (s *Service) endSessions(b *store.Ban) {
@@ -863,7 +946,8 @@ func (s *Service) Lift(ctx context.Context, tenant string, id int64, by, note st
 	if err != nil {
 		return nil, nil, err
 	}
-	s.lifted(b, by)
+	s.banLookup().Invalidate(ctx, b.TenantID, b.PlayerHash, b.DeviceID)
+	s.lifted(ctx, b, by)
 	if b.Shadow && b.ShadowOf == "" {
 		members, err := s.st.ListShadowMembers(ctx, tenant, b.Ref)
 		if err != nil {
@@ -880,24 +964,30 @@ func (s *Service) Lift(ctx context.Context, tenant string, id int64, by, note st
 			if err != nil {
 				return b, with, err
 			}
-			s.lifted(gone, by)
+			s.banLookup().Invalidate(ctx, gone.TenantID, gone.PlayerHash, gone.DeviceID)
+			s.lifted(ctx, gone, by)
 			with = append(with, *gone)
 		}
 	}
 	return b, with, nil
 }
 
-func (s *Service) lifted(b *store.Ban, by string) {
+func (s *Service) lifted(ctx context.Context, b *store.Ban, by string) {
 	s.log.Info("ban lifted", "ref", b.Ref, "tenant", b.TenantID, "player", b.PlayerHash, "by", by)
 	for _, h := range s.hooked() {
 		h.Lifted(b)
+	}
+	if enq := s.jobEnqueuer(); enq != nil {
+		if err := enq.EnqueueBanLifecycle(ctx, "ban.lifted", b); err != nil {
+			s.log.Warn("enqueue ban.lifted job", "ref", b.Ref, "err", err)
+		}
 	}
 }
 
 // Refused returns the ban that refuses this account or device key now, nil when there is
 // none. A pending ban refuses nobody.
 func (s *Service) Refused(ctx context.Context, tenant, playerHash, deviceID string) (*store.Ban, error) {
-	b, err := s.st.StandingBan(ctx, tenant, playerHash, deviceID, s.Now())
+	b, err := s.banLookup().StandingBan(ctx, tenant, playerHash, deviceID, s.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}

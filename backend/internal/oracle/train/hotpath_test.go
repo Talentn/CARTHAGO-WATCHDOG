@@ -17,13 +17,15 @@ import (
 	"carthago/backend/internal/oracle/analyst"
 	"carthago/backend/internal/pipeline"
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
-// hotPath is a gateway's ingest side as it runs in production: the pipeline on a SQLite
-// store, with or without the Oracle observing it. The Oracle here is complete (behaviour
-// model, engine, stub analyst), so its scoring and its writes compete for the same store.
+// hotPath is a gateway's ingest side as it runs in production: the pipeline on a
+// PostgreSQL store, with or without the Oracle observing it. The Oracle here is complete
+// (behaviour model, engine, stub analyst), so its scoring and its writes compete for the
+// same store.
 type hotPath struct {
-	st     *store.SQLite
+	st     *store.Postgres
 	pl     *pipeline.Pipeline
 	people []person
 	stop   func()
@@ -34,10 +36,7 @@ type hotPath struct {
 func newHotPath(b *testing.B, withOracle bool, queue int) *hotPath {
 	b.Helper()
 	dir := b.TempDir()
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
-	if err != nil {
-		b.Fatal(err)
-	}
+	st := pgtest.Open(b)
 	h := &hotPath{st: st, settle: func() {}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := pipeline.Config{QueueSize: queue}

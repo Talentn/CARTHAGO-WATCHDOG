@@ -152,7 +152,7 @@ func (g *Gateway) spendTicket(ctx context.Context, b binding, now time.Time) err
 	if b.ticket == nil {
 		return nil
 	}
-	fresh, err := g.store.SpendTicket(ctx, b.ticket.Tenant, b.ticket.Nonce, time.Unix(b.ticket.Exp, 0).Add(protocol.DefaultLeeway), now)
+	fresh, err := g.tickets.SpendTicket(ctx, b.ticket.Tenant, b.ticket.Nonce, time.Unix(b.ticket.Exp, 0).Add(protocol.DefaultLeeway), now)
 	if err != nil {
 		return err
 	}

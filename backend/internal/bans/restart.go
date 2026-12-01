@@ -26,8 +26,15 @@ func (s *Service) Rearm(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	enq := s.jobEnqueuer()
 	for i := range list {
 		b := list[i]
+		if enq != nil {
+			if err := enq.EnqueueBanEnforce(ctx, &b); err != nil {
+				return i, err
+			}
+			continue
+		}
 		s.later(b.EffectiveAt.Sub(now), func() { s.applyDue(b.TenantID, b.ID, b.PlayerHash, b.DeviceID) })
 	}
 	return len(list), nil

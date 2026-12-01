@@ -33,7 +33,7 @@ type SessionHook interface {
 // Pooled returns the ban that keeps an account in the shadow pool now, nil when the
 // account is not in it.
 func (s *Service) Pooled(ctx context.Context, tenant, playerHash string) (*store.Ban, error) {
-	b, err := s.st.StandingBan(ctx, tenant, playerHash, "", s.Now())
+	b, err := s.banLookup().StandingBan(ctx, tenant, playerHash, "", s.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
@@ -64,7 +64,7 @@ func (s *Service) Pool(ctx context.Context, tenant string) ([]store.Ban, error) 
 // player there. The detection pipeline asks before it raises a notice or ends a session.
 func (s *Service) Silent(sess store.Session, certain bool) bool {
 	ctx := context.Background()
-	b, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID, s.Now())
+	b, err := s.banLookup().StandingBan(ctx, sess.TenantID, sess.PlayerHash, sess.DeviceID, s.Now())
 	switch {
 	case err == nil:
 		// The account's own entry, or the entry of the device key it plays on. A ban that
@@ -97,7 +97,7 @@ func (s *Service) Connected(ctx context.Context, sess store.Session) {
 		return
 	}
 	now := s.Now()
-	own, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now)
+	own, err := s.banLookup().StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now)
 	if err == nil {
 		if own.InPool(now) {
 			for _, h := range s.hooked() {
@@ -112,7 +112,7 @@ func (s *Service) Connected(ctx context.Context, sess store.Session) {
 	// in the pool as for anybody else up to the moment something has to be written.
 	var dev *store.Ban
 	if errors.Is(err, store.ErrNotFound) && sess.DeviceID != "" {
-		dev, err = s.st.StandingBan(ctx, sess.TenantID, "", sess.DeviceID, now)
+		dev, err = s.banLookup().StandingBan(ctx, sess.TenantID, "", sess.DeviceID, now)
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.log.Warn("shadow pool", "session", sess.SessionID, "err", err)
@@ -164,12 +164,19 @@ func (s *Service) join(ctx context.Context, sess store.Session, dev *store.Ban, 
 		// It stands and falls with the ban it follows, a reviewer's confirmation included.
 		b.ConfirmedBy, b.ConfirmedAt = dev.ConfirmedBy, dev.ConfirmedAt
 	}
-	if err := s.st.AddBan(ctx, b); err != nil {
+	enq := s.jobEnqueuer()
+	if enq != nil {
+		err = enq.AddBanAndEnqueue(ctx, b)
+	} else {
+		err = s.st.AddBan(ctx, b)
+	}
+	if err != nil {
 		return nil, err
 	}
+	s.banLookup().Invalidate(ctx, b.TenantID, b.PlayerHash, b.DeviceID)
 	s.log.Info("shadow pool: an account joined through a device key", "ref", b.Ref, "of", of, "tenant", b.TenantID, "player", b.PlayerHash, "device", sess.DeviceID, "ends", b.EffectiveAt)
 	s.audit(ctx, b)
-	s.made(b, b.EffectiveAt.Sub(now))
+	s.made(b, b.EffectiveAt.Sub(now), enq != nil)
 	return b, nil
 }
 
@@ -212,6 +219,7 @@ func (s *Service) land(ctx context.Context, tenant string, id int64, early bool)
 	if err != nil {
 		return nil, err
 	}
+	s.banLookup().Invalidate(ctx, b.TenantID, b.PlayerHash, b.DeviceID)
 	s.log.Info("shadow pool: ban in effect", "ref", b.Ref, "tenant", tenant, "player", b.PlayerHash, "device", b.DeviceID, "early", early)
 	if !early {
 		// What a person does is recorded by the dashboard, with who did it.
@@ -228,8 +236,18 @@ func (s *Service) land(ctx context.Context, tenant string, id int64, early bool)
 	return b, nil
 }
 
+// LandDue ends a shadow-pool ban whose period has elapsed. Called by the River
+// BanEnforceWorker or the in-process timer.
+func (s *Service) LandDue(ctx context.Context, tenant string, id int64) error {
+	_, _, err := s.finish(ctx, tenant, id, false)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 func (s *Service) landDue(tenant string, id int64) {
-	if _, _, err := s.finish(context.Background(), tenant, id, false); err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err := s.LandDue(context.Background(), tenant, id); err != nil {
 		s.log.Warn("shadow pool: end of the period", "tenant", tenant, "ban", id, "err", err)
 	}
 }

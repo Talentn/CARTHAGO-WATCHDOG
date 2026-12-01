@@ -156,8 +156,9 @@ func TestHandshakeGateTableIsBounded(t *testing.T) {
 // the slot is returned when the handshake ends either way.
 func TestStalledHandshakesAreBounded(t *testing.T) {
 	e := newEnv(t)
-	e.gw.handshakes = newHandshakeGate(100, 2)
-	e.gw.handshakes.burst = 100
+	gate := newHandshakeGate(100, 2)
+	gate.burst = 100
+	e.gw.handshakes = gate
 	ctx := context.Background()
 	var stalled []*websocket.Conn
 	for i := 0; i < 2; i++ {
@@ -175,9 +176,7 @@ func TestStalledHandshakesAreBounded(t *testing.T) {
 		ws.CloseNow()
 	}
 	waitFor(t, "slots released", func() bool {
-		e.gw.handshakes.mu.Lock()
-		defer e.gw.handshakes.mu.Unlock()
-		return e.gw.handshakes.total == 0
+		return e.gw.handshakes.InProgress() == 0
 	})
 	// An established session no longer holds a slot.
 	for i := 0; i < 4; i++ {
@@ -346,9 +345,7 @@ func TestStalledHandshakeTimeoutsAndSlotRelease(t *testing.T) {
 		t.Fatalf("pre-Hello stall took %v, want ~%v", d, e.gw.cfg.HelloTimeout)
 	}
 	waitFor(t, "pre-Hello slot released", func() bool {
-		e.gw.handshakes.mu.Lock()
-		defer e.gw.handshakes.mu.Unlock()
-		return e.gw.handshakes.total == 0
+		return e.gw.handshakes.InProgress() == 0
 	})
 
 	// 2. Software-key Hello (no TPM attestation requested), stall before Prove: dropped
@@ -396,9 +393,7 @@ func TestStalledHandshakeTimeoutsAndSlotRelease(t *testing.T) {
 		t.Fatalf("non-attested Prove stall took %v, want ~%v (not %v)", d, e.gw.cfg.ProveTimeoutNoAttest, e.gw.cfg.ProveTimeout)
 	}
 	waitFor(t, "Prove slot released", func() bool {
-		e.gw.handshakes.mu.Lock()
-		defer e.gw.handshakes.mu.Unlock()
-		return e.gw.handshakes.total == 0
+		return e.gw.handshakes.InProgress() == 0
 	})
 
 	// 3. TPM-attested Hello (attestReq != nil) gets ProveTimeout, not ProveTimeoutNoAttest.
@@ -452,8 +447,6 @@ func TestStalledHandshakeTimeoutsAndSlotRelease(t *testing.T) {
 		t.Fatalf("TPM Prove stall took %v, want ~%v (longer than %v)", d, e.gw.cfg.ProveTimeout, e.gw.cfg.ProveTimeoutNoAttest)
 	}
 	waitFor(t, "TPM Prove slot released", func() bool {
-		e.gw.handshakes.mu.Lock()
-		defer e.gw.handshakes.mu.Unlock()
-		return e.gw.handshakes.total == 0
+		return e.gw.handshakes.InProgress() == 0
 	})
 }

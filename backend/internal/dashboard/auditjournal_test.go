@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,17 +14,18 @@ import (
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 var auditKey = []byte(strings.Repeat("k", 32))
 
-// journalFixture is a dashboard on SQLite with a dashboard key and an audit journal, as
+// journalFixture is a dashboard on PostgreSQL with a dashboard key and an audit journal, as
 // the gateway runs it.
-func journalFixture(t *testing.T, c AuthConfig) (f *fixture, st *store.SQLite, dbPath, journalDir string) {
+func journalFixture(t *testing.T, c AuthConfig) (f *fixture, st *store.Postgres, dsn, journalDir string) {
 	t.Helper()
 	dir := t.TempDir()
-	dbPath, journalDir = filepath.Join(dir, "gateway.db"), filepath.Join(dir, "audit-journal")
-	st, err := store.OpenSQLite(dbPath)
+	dsn, journalDir = pgtest.Schema(t), filepath.Join(dir, "audit-journal")
+	st, err := store.OpenPostgres(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func journalFixture(t *testing.T, c AuthConfig) (f *fixture, st *store.SQLite, d
 		t.Fatal(err)
 	}
 	f.h = f.srv.Handler()
-	return f, st, dbPath, journalDir
+	return f, st, dsn, journalDir
 }
 
 func journalLines(t *testing.T, dir, tenant string) []journalLine {
@@ -52,16 +52,6 @@ func journalLines(t *testing.T, dir, tenant string) []journalLine {
 		t.Fatal(err)
 	}
 	return out
-}
-
-func rawDB(t *testing.T, path string) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	return db
 }
 
 var checkResultRE = regexp.MustCompile(`<p class="(alert|notice)">([^<]+)</p>`)
@@ -133,7 +123,7 @@ func TestAuditJournal(t *testing.T) {
 
 	// An entry written by another program on the same database (the gateway's command
 	// line) reaches the journal with the next entry the dashboard writes.
-	cli, err := store.OpenSQLite(dbPath)
+	cli, err := store.OpenPostgres(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,15 +145,14 @@ func TestAuditJournal(t *testing.T) {
 
 	// 1. The end of the log is removed (or the database replaced by an older copy). The
 	// chain and the seals of what is left are whole; the journal knows better.
-	db := rawDB(t, dbPath)
 	var last int64
-	if err := db.QueryRow(`SELECT MAX(id) FROM dashboard_audit WHERE tenant_id = 'demo'`).Scan(&last); err != nil {
+	if err := st.Pool().QueryRow(ctx, `SELECT MAX(id) FROM dashboard_audit WHERE tenant_id = 'demo'`).Scan(&last); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`DROP TRIGGER dashboard_audit_no_delete`); err != nil {
+	if _, err := st.Pool().Exec(ctx, `DROP TRIGGER dashboard_audit_no_delete ON dashboard_audit`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`DELETE FROM dashboard_audit WHERE id = ?`, last); err != nil {
+	if _, err := st.Pool().Exec(ctx, `DELETE FROM dashboard_audit WHERE id = $1`, last); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := st.VerifyAudit(ctx, "demo"); c.Problem != "" {
@@ -185,7 +174,7 @@ func TestAuditJournal(t *testing.T) {
 // Rewriting an entry needs the seal, which needs the key file; recomputing the chain is
 // not enough. And the journal's own lines are checked too.
 func TestAuditTamperingIsFound(t *testing.T) {
-	f, st, dbPath, dir := journalFixture(t, AuthConfig{})
+	f, st, _, dir := journalFixture(t, AuthConfig{})
 	ctx := context.Background()
 	f.addUser(t, "demo", "ala", store.RoleAdmin, goodPW)
 	c := f.signIn(t, "demo", "ala", goodPW)
@@ -194,7 +183,6 @@ func TestAuditTamperingIsFound(t *testing.T) {
 	if ok, msg := f.check(t, "ala"); !ok {
 		t.Fatalf("before: %s", msg)
 	}
-	db := rawDB(t, dbPath)
 	rows, err := st.AuditAfter(ctx, "demo", 0, 100)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +191,7 @@ func TestAuditTamperingIsFound(t *testing.T) {
 	if target.Action != "user.invite" {
 		t.Fatalf("the test's own setup: %+v", target)
 	}
-	if _, err := db.Exec(`DROP TRIGGER dashboard_audit_no_update`); err != nil {
+	if _, err := st.Pool().Exec(ctx, `DROP TRIGGER dashboard_audit_no_update ON dashboard_audit`); err != nil {
 		t.Fatal(err)
 	}
 	// The intruder edits the entry and rebuilds every hash after it, using this very
@@ -218,7 +206,7 @@ func TestAuditTamperingIsFound(t *testing.T) {
 		if err := scratch.AppendAudit(ctx, &e); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec(`UPDATE dashboard_audit SET detail = ?, prev_hash = ?, hash = ? WHERE id = ?`, e.Detail, e.PrevHash, e.Hash, rows[i].ID); err != nil {
+		if _, err := st.Pool().Exec(ctx, `UPDATE dashboard_audit SET detail = $1, prev_hash = $2, hash = $3 WHERE id = $4`, e.Detail, e.PrevHash, e.Hash, rows[i].ID); err != nil {
 			t.Fatal(err)
 		}
 	}
