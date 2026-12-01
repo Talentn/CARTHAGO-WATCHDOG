@@ -76,24 +76,28 @@ code, and a family holds at most 64 series. The registry is part of the gateway
 | `carthago_ingest_batches_total{result}` | counter | Gameplay batches: `accepted`, `duplicate`, `busy` (the game server retries), `invalid`, `error`. |
 | `carthago_gameserver_slow_closed_total` | counter | Game-server channels closed because the game server was not reading. |
 | `carthago_attestation_changes_total{change}` | counter | Sessions whose trust level changed mid-session: `expired`, `renewed`. |
-| `carthago_pipeline_queue_depth`, `_queue_capacity`, `carthago_pipeline_dropped_total` | gauge, gauge, counter | The analysis queue. A heartbeat that finds it full is acknowledged and not analysed; a gameplay batch is answered busy and sent again. |
+| `carthago_pipeline_queue_depth`, `_queue_capacity`, `carthago_pipeline_dropped_total` | gauge, gauge, counter | The main analysis queue (ordinary heartbeats and gameplay batches). An ordinary heartbeat that finds it full is acknowledged and not analysed; a gameplay batch is answered busy and sent again. |
+| `carthago_pipeline_findings_queue_depth`, `_findings_queue_capacity`, `carthago_pipeline_findings_dropped_total` | gauge, gauge, counter | Separate priority queue for heartbeats carrying security findings (or failed re-attestation / challenge mismatches). Drained ahead of the main queue; waits up to 2 s if full before dropping (logged at `ERROR`). |
 | `carthago_oracle_queue_depth`, `_queue_capacity`, `carthago_oracle_dropped_total` | gauge, gauge, counter | The Oracle's scoring queue, when the Oracle is on. |
 | `carthago_retention_runs_total{result}`, `carthago_retention_rows_pruned_total`, `carthago_retention_sessions_held` | counter, counter, gauge | Pruning (below), when `-retention-days` is set. |
 | `carthago_shutting_down` | gauge | 1 once a shutdown began. |
 | `carthago_uptime_seconds`, `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes` | gauge | The process. |
 
 What to alert on: `carthago_bans_capped_total` above zero (a studio hit its hourly
-automatic-ban cap; review the surge before raising the cap), `carthago_pipeline_dropped_total`
-or `carthago_oracle_dropped_total`
+automatic-ban cap; review the surge before raising the cap), `carthago_pipeline_findings_dropped_total`
+above zero (findings-bearing heartbeats timed out waiting on the priority queue),
+`carthago_pipeline_dropped_total` or `carthago_oracle_dropped_total`
 rising (analysis is being skipped: raise `-analysis-queue` or add capacity),
 `carthago_session_store_errors_total` above zero, `carthago_handshakes_total{result="error"}`
 rising, `/readyz` not 200, and `carthago_sessions_kicked_total{reason="heartbeat_timeout"}`
 jumping without a restart (players are losing their connection).
 
 A drop is never silent: the counters above count each one and the log carries a warning
-with the total at most once a minute. The queue does not block instead, on purpose: a
-heartbeat that waited for analysis would run into its own deadline and the player would
-be kicked for the gateway's load.
+(or an error for findings drops) with the total at most once a minute. Ordinary heartbeats
+without findings do not block on the main queue on purpose: waiting behind gameplay batches
+would push them past their own heartbeat deadline. Heartbeats that carry findings use the
+separate priority queue (drained ahead of ordinary traffic) and wait up to 2 s if that
+priority queue itself fills, so transient spikes never drop detections.
 
 ## Logs
 

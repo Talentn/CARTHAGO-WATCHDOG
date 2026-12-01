@@ -42,7 +42,7 @@ func opsFlagSet(fs *flag.FlagSet) *opsFlags {
 		grace:           fs.Duration("restart-grace", 0, "after a start: how long a session that was live when the gateway stopped has before it is kicked for a heartbeat timeout; its client has to sign in again within it (0 = -hb-timeout)"),
 		retentionDays:   fs.Int("retention-days", 0, "remove ended sessions with their attestations, telemetry and evidence, and unused device keys, once they are older than this many days; what a ban in force, an open proposal or a label needs is held (0 keeps everything; at least 90; SQLite store only)"),
 		reportsPerHour:  fs.Int("reports-per-hour", 0, fmt.Sprintf("player reports one studio may make in an hour, whoever the reporters are (0 = default %d)", reports.MaxPerStudioHour)),
-		analysisQueue:   fs.Int("analysis-queue", 0, "heartbeats and gameplay batches that may wait for analysis (0 = default 4096); when it is full, a heartbeat is acknowledged and not analysed, and a gameplay batch is answered busy"),
+		analysisQueue:   fs.Int("analysis-queue", 0, "ordinary heartbeats and gameplay batches that may wait for analysis (0 = default 4096); when full, ordinary heartbeats are acknowledged and not analysed and gameplay batches are answered busy. Heartbeats carrying findings use a separate priority queue of the same size and wait briefly for room instead of dropping behind ordinary traffic"),
 	}
 }
 

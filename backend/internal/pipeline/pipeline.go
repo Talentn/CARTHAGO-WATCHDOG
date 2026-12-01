@@ -2,9 +2,12 @@
 // gameplay batches are queued to one worker goroutine, which owns all per-session and per-match
 // analyzer state (so it needs no locks) and writes evidence, telemetry and match progress.
 //
-// The queue is bounded. A full queue drops heartbeat analysis (the heartbeat itself was
-// already acknowledged; only its telemetry is lost, counted, and logged once a minute) and
-// answers gameplay batches with "busy" so the game server retries the same batch_seq later.
+// The queues are bounded. Ordinary heartbeats (no findings) share the main queue with gameplay
+// batches: when full, an ordinary heartbeat's analysis is dropped (counted and logged once a
+// minute) and a gameplay batch is answered "busy" so the game server retries the same batch_seq
+// later. Heartbeats carrying findings (or failed re-attestation / scan-challenge mismatches)
+// use a separate priority queue drained ahead of the main queue, and wait briefly for room
+// instead of dropping behind ordinary traffic.
 // Heartbeat analysis never waits on the database here; the gateway's session manager does
 // write the session row once per heartbeat on the connection's own goroutine.
 package pipeline
@@ -45,6 +48,11 @@ type SessionLookup interface {
 type Config struct {
 	Rules     analyzer.Config
 	QueueSize int
+	// FindingsQueueSize bounds the priority queue used for heartbeats that carry findings
+	// (0 = QueueSize). FindingsWait bounds how long a findings-bearing heartbeat waits for
+	// room if that priority queue is also full before dropping (0 = 2s; negative = no wait).
+	FindingsQueueSize int
+	FindingsWait      time.Duration
 	// AutoKick kicks a session on integrity evidence at or above AutoKickSeverity. Off by
 	// default: Phase 1 detections feed the dashboard for review; behavioural evidence never
 	// kicks regardless of this setting.
@@ -98,6 +106,12 @@ func (c *Config) defaults() {
 	if c.QueueSize == 0 {
 		c.QueueSize = 4096
 	}
+	if c.FindingsQueueSize == 0 {
+		c.FindingsQueueSize = c.QueueSize
+	}
+	if c.FindingsWait == 0 {
+		c.FindingsWait = 2 * time.Second
+	}
 	if c.AutoKickSeverity == 0 {
 		c.AutoKickSeverity = analyzer.SeverityCritical
 	}
@@ -144,11 +158,13 @@ type Pipeline struct {
 	log      *slog.Logger
 
 	q    chan func()
+	prio chan func()
 	stop chan struct{}
 	done chan struct{}
 	once sync.Once
 
-	dropped atomic.Uint64
+	dropped         atomic.Uint64
+	findingsDropped atomic.Uint64
 
 	// worker-owned
 	clients     map[string]*clientState
@@ -156,9 +172,10 @@ type Pipeline struct {
 	openMatches map[string]int // per tenant
 	// baselines are the tenants' cross-match baselines for the gameplay rules
 	// (analyzer.Baseline): in memory, bounded, and empty after a restart.
-	baselines     map[string]*analyzer.Baseline
-	droppedLogged uint64
-	maps          map[mapKey]*knowledge.Map
+	baselines             map[string]*analyzer.Baseline
+	droppedLogged         uint64
+	findingsDroppedLogged uint64
+	maps                  map[mapKey]*knowledge.Map
 	// replays is where match recordings go; nil when the store does not keep them.
 	replays store.ReplayStore
 	// tox is where behaviour findings go; nil when the store does not keep them.
@@ -173,6 +190,7 @@ type clientState struct {
 	mitApplied    uint64
 	mitFailed     uint64
 	lastSeen      time.Time
+	prioSeq       uint64
 	// Programs with a handle to the game's memory that the rules single out, and programs
 	// that draw a transparent window over the game, by process id.
 	holders  map[uint64]analyzer.Holder
@@ -303,7 +321,8 @@ func New(cfg Config, st store.EvidenceStore, sessions SessionLookup, kick Kicker
 	cfg.defaults()
 	p := &Pipeline{
 		cfg: cfg, st: st, sessions: sessions, kick: kick, log: log,
-		q: make(chan func(), cfg.QueueSize), stop: make(chan struct{}), done: make(chan struct{}),
+		q: make(chan func(), cfg.QueueSize), prio: make(chan func(), cfg.FindingsQueueSize),
+		stop: make(chan struct{}), done: make(chan struct{}),
 		clients: map[string]*clientState{}, matches: map[[2]string]*matchState{}, openMatches: map[string]int{},
 		maps: map[mapKey]*knowledge.Map{},
 	}
@@ -387,25 +406,51 @@ func (p *Pipeline) Close() {
 // Dropped is the number of heartbeats whose analysis was skipped because the queue was full.
 func (p *Pipeline) Dropped() uint64 { return p.dropped.Load() }
 
+// FindingsDropped is the subset of Dropped that carried findings (or failed re-attestation /
+// scan-challenge mismatches) and timed out waiting for the priority findings queue.
+func (p *Pipeline) FindingsDropped() uint64 { return p.findingsDropped.Load() }
+
 func (p *Pipeline) run() {
 	defer close(p.done)
 	prune := time.NewTicker(time.Minute)
 	defer prune.Stop()
 	for {
+		// Always drain the findings priority queue ahead of ordinary heartbeats and gameplay.
 		select {
+		case f := <-p.prio:
+			f()
+			continue
+		default:
+		}
+		select {
+		case f := <-p.prio:
+			f()
 		case f := <-p.q:
 			f()
 		case <-prune.C:
 			p.prune()
 		case <-p.stop:
-			for {
-				select {
-				case f := <-p.q:
-					f()
-				default:
-					return
-				}
-			}
+			p.drainAll()
+			return
+		}
+	}
+}
+
+func (p *Pipeline) drainAll() {
+	for {
+		select {
+		case f := <-p.prio:
+			f()
+			continue
+		default:
+		}
+		select {
+		case f := <-p.prio:
+			f()
+		case f := <-p.q:
+			f()
+		default:
+			return
 		}
 	}
 }
@@ -424,17 +469,75 @@ func (p *Pipeline) enqueue(f func()) bool {
 	}
 }
 
-// Heartbeat queues analysis of one heartbeat. It never blocks.
+func (p *Pipeline) enqueuePriority(f func()) bool {
+	select {
+	case <-p.stop:
+		return false
+	default:
+	}
+	select {
+	case p.prio <- f:
+		return true
+	default:
+	}
+	if p.cfg.FindingsWait <= 0 {
+		return false
+	}
+	t := time.NewTimer(p.cfg.FindingsWait)
+	defer t.Stop()
+	select {
+	case p.prio <- f:
+		return true
+	case <-p.stop:
+		return false
+	case <-t.C:
+		return false
+	}
+}
+
+// carriesFindings reports whether a heartbeat carries security findings or gateway-observed
+// integrity failures that must bypass the droppable ordinary-heartbeat queue.
+func carriesFindings(hb *pb.Heartbeat, link analyzer.Link) bool {
+	if link.Attest == analyzer.AttestFailed {
+		return true
+	}
+	for _, ch := range link.Challenges {
+		if ch.Result == analyzer.ChallengeMismatch {
+			return true
+		}
+	}
+	if hb == nil {
+		return false
+	}
+	for _, f := range hb.Findings {
+		if pb.FindingCode(f.Code) != pb.FindingCode_FINDING_CODE_MITIGATIONS { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+			return true
+		}
+	}
+	return false
+}
+
+// Heartbeat queues analysis of one heartbeat. It never blocks for ordinary heartbeats;
+// heartbeats carrying findings use the priority queue and wait briefly if it is full.
 func (p *Pipeline) Heartbeat(sess store.Session, hb *pb.Heartbeat) {
 	p.HeartbeatFrom(sess, hb, analyzer.Link{})
 }
 
 // HeartbeatFrom is Heartbeat with what the gateway saw of the connection the heartbeat
-// arrived on. It never blocks, and reports false when the queue was full and the
-// heartbeat was dropped.
+// arrived on. Ordinary heartbeats never block and drop when the main queue is full.
+// Heartbeats carrying findings (or failed re-attestation / challenge mismatches) use the
+// priority queue and wait up to FindingsWait before dropping.
 func (p *Pipeline) HeartbeatFrom(sess store.Session, hb *pb.Heartbeat, link analyzer.Link) bool {
 	at := p.cfg.Now()
-	if !p.enqueue(func() { p.heartbeat(sess, hb, link, at) }) {
+	if carriesFindings(hb, link) {
+		if !p.enqueuePriority(func() { p.heartbeat(sess, hb, link, at, true) }) {
+			p.findingsDropped.Add(1)
+			p.dropped.Add(1)
+			return false
+		}
+		return true
+	}
+	if !p.enqueue(func() { p.heartbeat(sess, hb, link, at, false) }) {
 		p.dropped.Add(1)
 		return false
 	}
@@ -469,7 +572,7 @@ func (p *Pipeline) Gameplay(ctx context.Context, tenant string, b *pb.GameplayBa
 	}
 }
 
-func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer.Link, at time.Time) {
+func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer.Link, at time.Time, fromPrio bool) {
 	ctx := context.Background()
 	cs := p.clients[sess.SessionID]
 	if cs == nil {
@@ -598,28 +701,42 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			add(fmt.Sprintf("o|%x", f.A), analyzer.OverlayReader(h), string(raw), nil)
 		}
 	}
-	// A heartbeat that repeats an earlier one or was made from an old state of the
-	// session is not a sample of the present: the rules that compare one heartbeat with
-	// the next leave it out. Its findings above are still observations and are kept.
-	current := !link.Repeated && link.Echo != analyzer.EchoStale && link.Echo != analyzer.EchoUnknown
+	// A heartbeat that repeats an earlier one, was made from an old state of the session,
+	// or sat in the main queue while a newer finding-bearing heartbeat from the same session
+	// was processed ahead of it on the priority lane is not a sample of the present: the
+	// rules that compare one heartbeat with the next leave it out. Its findings above are
+	// still observations and are kept.
+	if fromPrio && hb.Seq > cs.prioSeq {
+		cs.prioSeq = hb.Seq
+	}
+	overtaken := !fromPrio && !link.Repeated && link.Echo != analyzer.EchoStale && link.Echo != analyzer.EchoUnknown && hb.Seq != 0 && hb.Seq < cs.prioSeq
+	current := !overtaken && !link.Repeated && link.Echo != analyzer.EchoStale && link.Echo != analyzer.EchoUnknown
 	if current {
 		for _, e := range p.cfg.Rules.Heartbeat(&cs.an, hb, at) {
 			add("h|"+e.Rule, e, "", nil)
 		}
 	}
-	health, coverage := p.cfg.Rules.Health(&cs.an, hb, link, at)
-	for _, e := range health {
-		observer = store.ObserverClient
-		switch e.Rule {
-		case "telemetry_gap", "telemetry_dropped", "telemetry_replay", "telemetry_stale",
-			"scan_challenge_late", "scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_declined", "sdk_unknown_build",
-			"attestation_expired", "reattest_failed":
-			observer = store.ObserverGateway
+	var coverage analyzer.Coverage
+	if !overtaken {
+		var health []analyzer.Evidence
+		health, coverage = p.cfg.Rules.Health(&cs.an, hb, link, at)
+		for _, e := range health {
+			observer = store.ObserverClient
+			switch e.Rule {
+			case "telemetry_gap", "telemetry_dropped", "telemetry_replay", "telemetry_stale",
+				"scan_challenge_late", "scan_challenge_missed", "scan_challenge_mismatch", "scan_challenge_declined", "sdk_unknown_build",
+				"attestation_expired", "reattest_failed":
+				observer = store.ObserverGateway
+			}
+			add("h|"+e.Rule+"|"+e.Subject, e, "", nil)
 		}
-		add("h|"+e.Rule+"|"+e.Subject, e, "", nil)
+		observer = store.ObserverClient
+		cs.link.add(hb, link)
+	} else {
+		// Preserve link totals from an overtaken heartbeat without rewinding seq or scanner state.
+		cs.link.Missing += link.Missing
+		cs.link.Ignored += link.Ignored
 	}
-	observer = store.ObserverClient
-	cs.link.add(hb, link)
 
 	// strong: this heartbeat added strong evidence that is on record now. Only then is
 	// the player's evidence put before the ban policy.
@@ -673,20 +790,22 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			p.log.Warn("ban policy", "session", sess.SessionID, "err", err)
 		}
 	}
-	t := telemetry(sess.SessionID, hb, cs, at)
-	t.CoverageLevel, t.CoverageNote = string(coverage.Level), coverage.Note
-	if b, err := json.Marshal(cs.link); err == nil {
-		t.Link = string(b)
-	}
-	if !current {
-		// The counters of such a heartbeat do not replace the ones on record.
-		if old, err := p.st.GetTelemetry(ctx, sess.TenantID, sess.SessionID); err == nil {
-			old.CoverageLevel, old.CoverageNote, old.Link, old.UpdatedAt = t.CoverageLevel, t.CoverageNote, t.Link, at
-			t = old
+	if !overtaken {
+		t := telemetry(sess.SessionID, hb, cs, at)
+		t.CoverageLevel, t.CoverageNote = string(coverage.Level), coverage.Note
+		if b, err := json.Marshal(cs.link); err == nil {
+			t.Link = string(b)
 		}
-	}
-	if err := p.st.PutTelemetry(ctx, t); err != nil {
-		p.log.Warn("persist telemetry", "session", sess.SessionID, "err", err)
+		if !current {
+			// The counters of such a heartbeat do not replace the ones on record.
+			if old, err := p.st.GetTelemetry(ctx, sess.TenantID, sess.SessionID); err == nil {
+				old.CoverageLevel, old.CoverageNote, old.Link, old.UpdatedAt = t.CoverageLevel, t.CoverageNote, t.Link, at
+				t = old
+			}
+		}
+		if err := p.st.PutTelemetry(ctx, t); err != nil {
+			p.log.Warn("persist telemetry", "session", sess.SessionID, "err", err)
+		}
 	}
 	if p.cfg.Observer != nil {
 		p.cfg.Observer.SessionActivity(sess, len(evs) > 0, at)
@@ -920,6 +1039,11 @@ func (p *Pipeline) prune() {
 	if d := p.dropped.Load(); d != p.droppedLogged {
 		p.log.Warn("heartbeat analyses dropped: the analysis queue was full", "since_last_report", d-p.droppedLogged, "total", d, "queue_size", p.cfg.QueueSize)
 		p.droppedLogged = d
+	}
+	if fd := p.findingsDropped.Load(); fd != p.findingsDroppedLogged {
+		p.log.Error("heartbeats carrying findings dropped: the priority findings queue was full past its wait limit",
+			"since_last_report", fd-p.findingsDroppedLogged, "total", fd, "findings_queue_size", p.cfg.FindingsQueueSize, "wait", p.cfg.FindingsWait.String())
+		p.findingsDroppedLogged = fd
 	}
 	if n, err := p.st.PruneGameplayBatches(context.Background(), now.Add(-p.cfg.GameplayRetention)); err != nil {
 		p.log.Warn("prune gameplay batches", "err", err)

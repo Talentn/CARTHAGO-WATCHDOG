@@ -337,6 +337,9 @@ func main() {
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())
 	registerQueue(gw.Metrics(), "carthago_pipeline", "Heartbeats and gameplay batches for analysis", detections)
+	gw.Metrics().GaugeFunc("carthago_pipeline_findings_queue_depth", "Heartbeats carrying findings waiting in the priority queue.", func() float64 { return float64(detections.FindingsQueued()) })
+	gw.Metrics().GaugeFunc("carthago_pipeline_findings_queue_capacity", "The most heartbeats carrying findings that may wait in the priority queue.", func() float64 { return float64(detections.FindingsQueueSize()) })
+	gw.Metrics().CounterFunc("carthago_pipeline_findings_dropped_total", "Heartbeats carrying findings dropped because the priority queue stayed full past its wait limit.", func() float64 { return float64(detections.FindingsDropped()) })
 	gw.Metrics().CounterFunc("carthago_bans_capped_total", "Automatic bans that became proposals for a reviewer because the studio's hourly cap (-ban-max-per-hour) was reached.", func() float64 {
 		n, _ := banning.Capped()
 		return float64(n)

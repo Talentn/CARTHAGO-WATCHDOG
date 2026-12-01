@@ -11,6 +11,7 @@ import (
 	"time"
 
 	pb "carthago/backend/gen/carthago/v1"
+	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/store"
 )
 
@@ -379,5 +380,172 @@ func TestBotSlotsAreLabelledUnlessSessionBound(t *testing.T) {
 	rows, _ := st.ListPlayers(ctx, "t1", store.PlayerFilter{FlaggedOnly: true})
 	if len(rows) != 1 || rows[0].PlayerHash != "human" {
 		t.Fatalf("flagged: %+v", rows)
+	}
+}
+
+// A full main queue drops ordinary heartbeats, never heartbeats that carry findings
+// (or failed re-attestation / challenge mismatches).
+func TestFindingsSurviveFullMainQueue(t *testing.T) {
+	p, st, _ := newTest(t, Config{QueueSize: 1, FindingsQueueSize: 3})
+	s := session(st, "s1", "t1", "alice")
+	block, started := make(chan struct{}), make(chan struct{})
+	p.enqueue(func() { close(started); <-block })
+	<-started
+	// Fill the main queue.
+	var order []string
+	var mu sync.Mutex
+	p.enqueue(func() {
+		mu.Lock()
+		order = append(order, "ordinary")
+		mu.Unlock()
+	})
+	if p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 1}, analyzer.Link{}) {
+		t.Fatal("ordinary heartbeat should drop when main queue is full")
+	}
+	if p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 2, Findings: []*pb.Finding{finding(pb.FindingCode_FINDING_CODE_MITIGATIONS, 1, 0, "")}}, analyzer.Link{}) {
+		t.Fatal("mitigations-only heartbeat should use the ordinary queue")
+	}
+	if p.Dropped() != 2 || p.FindingsDropped() != 0 {
+		t.Fatalf("dropped=%d findingsDropped=%d, want 2 and 0", p.Dropped(), p.FindingsDropped())
+	}
+	// A heartbeat carrying a real finding goes to the priority queue and is not dropped.
+	patch := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x140001000, 0x1000, "d3d11.dll>?")
+	if !p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 3, Findings: []*pb.Finding{patch}}, analyzer.Link{}) {
+		t.Fatal("heartbeat carrying findings was dropped while main queue was full")
+	}
+	// Failed re-attestation also uses the priority queue.
+	if !p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 4}, analyzer.Link{Attest: analyzer.AttestFailed}) {
+		t.Fatal("heartbeat with failed re-attestation was dropped while main queue was full")
+	}
+	// Confirm priority work drains ahead of queued ordinary work.
+	p.enqueuePriority(func() {
+		mu.Lock()
+		order = append(order, "prio")
+		mu.Unlock()
+	})
+	close(block)
+	flush(p)
+	evs, err := st.ListEvidence(context.Background(), "t1", store.EvidenceFilter{SessionID: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotPatch, gotReattest bool
+	for _, e := range evs {
+		if e.Rule == "code_patch" {
+			gotPatch = true
+		}
+		if e.Rule == "reattest_failed" {
+			gotReattest = true
+		}
+	}
+	if !gotPatch || !gotReattest {
+		t.Fatalf("missing priority evidence: patch=%v reattest=%v evs=%+v", gotPatch, gotReattest, evs)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) < 2 || order[0] != "prio" {
+		t.Fatalf("priority queue did not run ahead of main queue: order=%v", order)
+	}
+}
+
+// If the priority queue itself fills, a findings heartbeat waits up to FindingsWait for
+// room rather than dropping immediately, and drops cleanly with an error log if the stall
+// outlasts the wait limit.
+func TestFindingsPriorityQueueWaitsThenDrops(t *testing.T) {
+	st := store.NewMemory()
+	var buf lockedBuf
+	p := New(Config{QueueSize: 1, FindingsQueueSize: 1, FindingsWait: 60 * time.Millisecond}, st, st, nil, slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(p.Close)
+	s := session(st, "s1", "t1", "alice")
+
+	// First: transient stall shorter than FindingsWait -> accepted without dropping.
+	block, started := make(chan struct{}), make(chan struct{})
+	p.enqueue(func() { close(started); <-block })
+	<-started
+	f1 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x1000, 0x100, "a.dll>?")
+	f2 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x2000, 0x100, "b.dll>?")
+	if !p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 1, Findings: []*pb.Finding{f1}}, analyzer.Link{}) {
+		t.Fatal("first finding heartbeat should fill prio queue")
+	}
+	go func() {
+		time.Sleep(15 * time.Millisecond)
+		close(block)
+	}()
+	if !p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 2, Findings: []*pb.Finding{f2}}, analyzer.Link{}) {
+		t.Fatal("second finding heartbeat should have waited for prio queue to drain")
+	}
+	flush(p)
+	if p.FindingsDropped() != 0 {
+		t.Fatalf("unexpected findings drop: %d", p.FindingsDropped())
+	}
+
+	// Second: sustained stall longer than FindingsWait -> times out and logs an error.
+	block2, started2 := make(chan struct{}), make(chan struct{})
+	p.enqueue(func() { close(started2); <-block2 })
+	<-started2
+	f3 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x3000, 0x100, "c.dll>?")
+	f4 := finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x4000, 0x100, "d.dll>?")
+	if !p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 3, Findings: []*pb.Finding{f3}}, analyzer.Link{}) {
+		t.Fatal("third finding heartbeat should fill prio queue")
+	}
+	if p.HeartbeatFrom(s, &pb.Heartbeat{Seq: 4, Findings: []*pb.Finding{f4}}, analyzer.Link{}) {
+		t.Fatal("fourth finding heartbeat should time out when prio queue stays full")
+	}
+	close(block2)
+	flush(p)
+	if p.FindingsDropped() != 1 {
+		t.Fatalf("findingsDropped=%d, want 1", p.FindingsDropped())
+	}
+	p.enqueue(p.prune)
+	flush(p)
+	if out := buf.String(); !strings.Contains(out, "heartbeats carrying findings dropped") {
+		t.Fatalf("expected error log for dropped findings heartbeat: %q", out)
+	}
+}
+
+// When a newer finding-bearing heartbeat runs via the priority queue ahead of an older
+// ordinary heartbeat sitting in the main queue for the same session, the older heartbeat
+// must not trigger false clock_restarted / telemetry_replay alerts or rewind telemetry.
+func TestOvertakenOrdinaryHeartbeatDoesNotRewindClock(t *testing.T) {
+	p, st, _ := newTest(t, Config{QueueSize: 4, FindingsQueueSize: 4})
+	s := session(st, "s1", "t1", "alice")
+	block, started := make(chan struct{}), make(chan struct{})
+	p.enqueue(func() { close(started); <-block })
+	<-started
+
+	// Queue seq 1 (ordinary) in main queue with earlier clocks.
+	hb1 := &pb.Heartbeat{
+		Seq:     1,
+		Time:    &pb.TimeSample{QpcNs: 10_000_000_000, TickCountMs: 10_000, InterruptTime_100Ns: 100_000_000},
+		Scanner: &pb.ScannerStatus{State: uint32(pb.ScannerState_SCANNER_STATE_RUNNING), WorkerTicks: 10},
+	}
+	if !p.HeartbeatFrom(s, hb1, analyzer.Link{}) {
+		t.Fatal("seq 1 should enqueue")
+	}
+	// Send seq 2 (with finding) -> goes to priority queue and runs BEFORE seq 1.
+	hb2 := &pb.Heartbeat{
+		Seq:      2,
+		Time:     &pb.TimeSample{QpcNs: 25_000_000_000, TickCountMs: 25_000, InterruptTime_100Ns: 250_000_000},
+		Scanner:  &pb.ScannerStatus{State: uint32(pb.ScannerState_SCANNER_STATE_RUNNING), WorkerTicks: 25},
+		Findings: []*pb.Finding{finding(pb.FindingCode_FINDING_CODE_CODE_PATCH, 0x1000, 0x100, "x.dll>?")},
+	}
+	if !p.HeartbeatFrom(s, hb2, analyzer.Link{}) {
+		t.Fatal("seq 2 should enqueue in prio")
+	}
+	close(block)
+	flush(p)
+
+	evs, _ := st.ListEvidence(context.Background(), "t1", store.EvidenceFilter{SessionID: "s1"})
+	var gotPatch bool
+	for _, e := range evs {
+		if e.Rule == "code_patch" {
+			gotPatch = true
+		}
+		if e.Rule == "clock_restarted" || e.Rule == "telemetry_replay" || e.Rule == "coverage_regressed" {
+			t.Fatalf("overtaken ordinary heartbeat produced false health evidence: %+v", e)
+		}
+	}
+	if !gotPatch {
+		t.Fatalf("missing code_patch evidence: %+v", evs)
 	}
 }
