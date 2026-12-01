@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"time"
 
 	"carthago/backend/internal/analyzer"
@@ -122,18 +121,22 @@ func run(listen, dash string, period time.Duration, exit, admin bool, out io.Wri
 }
 
 // local is a gateway inside this tool: the real handshake, detection pipeline, ban
-// service, game-server API and dashboard over a database in a scratch folder.
+// service, game-server API and dashboard over an isolated PostgreSQL schema.
 type local struct {
 	api, dash http.Handler
-	st        *store.SQLite
+	st        *store.Postgres
 	bans      *bans.Service
 	identity  ed25519.PublicKey
 	stop      func()
+	drop      func()
 }
 
 func (l *local) close() {
 	l.stop()
 	_ = l.st.Close()
+	if l.drop != nil {
+		l.drop()
+	}
 }
 
 type kickFunc func(id, reason string)
@@ -142,8 +145,21 @@ func (f kickFunc) Kick(id, reason string) { f(id, reason) }
 
 func newLocal(ctx context.Context, dir string) (*local, error) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	base, _, err := store.ResolveDatabaseURL("", "")
 	if err != nil {
+		return nil, err
+	}
+	if base == "" {
+		base = store.DefaultDevDatabaseURL
+	}
+	dsn, _, dropErr, err := store.CreateTempSchema(ctx, base, "carthago_shadow_sim_")
+	if err != nil {
+		return nil, err
+	}
+	drop := func() { _ = dropErr() }
+	st, err := store.OpenPostgres(ctx, dsn)
+	if err != nil {
+		drop()
 		return nil, err
 	}
 	keys, err := gateway.LoadOrCreateKeys(dir)
@@ -182,7 +198,7 @@ func newLocal(ctx context.Context, dir string) (*local, error) {
 	return &local{api: gw.Handler(), dash: d.Handler(), st: st, bans: banning, identity: keys.Identity.Public().(ed25519.PublicKey), stop: func() {
 		cancel()
 		detections.Close()
-	}}, nil
+	}, drop: drop}, nil
 }
 
 // setPeriod is the admin's period setting. The dashboard and the command line take hours

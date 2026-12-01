@@ -10,6 +10,7 @@ import (
 
 	"carthago/backend/internal/oracle"
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestSplitWindows(t *testing.T) {
@@ -42,11 +43,11 @@ func TestWriteDrift(t *testing.T) {
 	}
 }
 
-// The command against a gateway database: the scores are read back from SQLite with their
-// feature vectors and dates, split into the two windows and compared.
+// The command against a gateway database: the scores are read back from PostgreSQL with
+// their feature vectors and dates, split into the two windows and compared.
 func TestDriftReadsAGatewayDatabase(t *testing.T) {
-	dir := t.TempDir()
-	st, err := store.OpenSQLite(dir + "/gateway.db")
+	dsn := pgtest.Schema(t)
+	st, err := store.OpenPostgres(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,10 +76,12 @@ func TestDriftReadsAGatewayDatabase(t *testing.T) {
 	if r.Reference != 250 || r.Recent != 250 || r.Level != oracle.DriftLevelDrifted || r.Features[0].Key != "reaction_time" {
 		t.Fatalf("report: %+v", r)
 	}
-	if err := runDrift([]string{"-data", dir, "-tenant", "t1", "-json"}); err != nil {
+	if err := runDrift([]string{"-database-url", dsn, "-tenant", "t1", "-json"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := runDrift([]string{"-data", t.TempDir(), "-tenant", "t1"}); err == nil {
-		t.Fatal("no database, no error")
+	t.Setenv(store.EnvDatabaseURL, "")
+	t.Setenv(store.EnvDatabaseURLFile, "")
+	if err := runDrift([]string{"-tenant", "t1"}); err == nil {
+		t.Fatal("no database URL, no error")
 	}
 }

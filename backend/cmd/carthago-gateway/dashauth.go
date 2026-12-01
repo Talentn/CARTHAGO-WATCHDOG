@@ -178,7 +178,7 @@ With -password-stdin the account is created at once with the password read from 
 input, for scripted installs. The gateway can stay running while these commands are used.
 `
 
-// dashboardUserCommand runs "carthago-gateway dashboard-user ...". It works on the SQLite
+// dashboardUserCommand runs "carthago-gateway dashboard-user ...". It works on the PostgreSQL
 // database in the data directory; the gateway does not need to be stopped.
 func dashboardUserCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" || args[0] == "help" {
@@ -189,6 +189,7 @@ func dashboardUserCommand(args []string, stdin io.Reader, stdout, stderr io.Writ
 	fs := flag.NewFlagSet("dashboard-user "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	name := fs.String("name", "", "user name")
 	base := fs.String("url", "http://127.0.0.1:8751", "address the dashboard is opened at, for the printed link")
@@ -212,18 +213,12 @@ func dashboardUserCommand(args []string, stdin io.Reader, stdout, stderr io.Writ
 	if *tenant == "" || (*name == "" && cmd != "list") {
 		return fail(errors.New("-tenant and -name are required (list needs only -tenant)"))
 	}
-	// The usual mistake is the wrong directory, and a new empty database there would take
-	// the account without a word while the running dashboard never sees it.
-	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil { // #nosec G703 -- the data directory the operator names on the command line
-		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with (it creates the database at its first start)", dbPath))
-	}
-	st, err := store.OpenSQLite(dbPath)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		return fail(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	b := dashboard.Bootstrap{Store: st}
 	link := func(token string, expires time.Time, what string) {
 		fmt.Fprintf(stdout, "%s\n\n  %s/invite/%s\n\nThe link works once and until %s. Anyone who has it can use it, so do not paste it anywhere.\n",
@@ -308,6 +303,7 @@ func dashboardAuditCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("dashboard-audit "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	journal := fs.String("journal", "", "the audit journal directory (default: audit-journal in the data directory; \"off\" skips it)")
 	file := fs.String("file", "", "verify-export: the downloaded file")
@@ -334,11 +330,8 @@ func dashboardAuditCommand(args []string, stdout, stderr io.Writer) int {
 		if *tenant == "" {
 			return fail(errors.New("-tenant is required"))
 		}
-		dbPath := filepath.Join(*dataDir, "gateway.db")
-		if _, err := os.Stat(dbPath); err != nil { // #nosec G703 -- the data directory the operator gave on the command line
-			return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
-		}
-		st, err := store.OpenSQLite(dbPath)
+		ctx := context.Background()
+		st, err := dbCfg.open(ctx, *dataDir)
 		if err != nil {
 			return fail(err)
 		}

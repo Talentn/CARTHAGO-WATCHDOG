@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func dashUser(t *testing.T, stdin string, args ...string) (code int, out, errOut string) {
@@ -30,19 +31,21 @@ func dashUser(t *testing.T, stdin string, args ...string) (code int, out, errOut
 }
 
 func TestDashboardUserCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := filepath.Join(t.TempDir(), "gateway-data")
 	ctx := context.Background()
-	open := func() *store.SQLite {
-		st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	open := func() *store.Postgres {
+		st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return st
 	}
 
-	// Without the gateway's database in that directory nothing is created there.
-	if code, out, errOut := dashUser(t, "", "add-admin", "-data", dir, "-tenant", "demo", "-name", "ala"); code != 1 || out != "" || !strings.Contains(errOut, "no gateway database at") {
-		t.Fatalf("add-admin in a directory without a database: %d %q %q", code, out, errOut)
+	// Without a configured database URL nothing is created.
+	t.Setenv(store.EnvDatabaseURL, "")
+	if code, out, errOut := dashUser(t, "", "add-admin", "-data", dir, "-tenant", "demo", "-name", "ala"); code != 1 || out != "" || !strings.Contains(errOut, "PostgreSQL connection URL required") {
+		t.Fatalf("add-admin without a database URL: %d %q %q", code, out, errOut)
 	}
 	if _, err := os.Stat(dir); err == nil {
 		t.Fatal("the command created the directory")
@@ -50,7 +53,8 @@ func TestDashboardUserCommand(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	open().Close() // what the gateway's first start does
+	open().Close()
+	t.Setenv(store.EnvDatabaseURL, dsn)
 
 	// add-admin prints a one-time link and creates no account by itself.
 	code, out, errOut := dashUser(t, "", "add-admin", "-data", dir, "-tenant", "demo", "-name", "Ala")

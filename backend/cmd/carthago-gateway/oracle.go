@@ -90,6 +90,7 @@ type oracleStore interface {
 
 // running is the started Oracle: what the pipeline, the dashboard and shutdown need.
 type runningOracle struct {
+	engine   *oracle.Engine    // nil when the Oracle is off
 	observer pipeline.Observer // nil when the Oracle is off
 	info     *dashboard.OracleInfo
 	// queue is the engine's event queue for the metrics; nil when the Oracle is off.
@@ -103,7 +104,7 @@ type runningOracle struct {
 // bundle, or with a bundle that fails its checks, the gateway runs exactly as before and
 // says so in one line. Log lines name ids and versions; they never carry thresholds,
 // prompts, features or anything else from inside the bundle.
-func startOracle(ctx context.Context, f *oracleFlags, dataDir string, st oracleStore, log *slog.Logger) (*runningOracle, error) {
+func startOracle(ctx context.Context, f *oracleFlags, dataDir string, st oracleStore, enq oracle.CaseEnqueuer, log *slog.Logger) (*runningOracle, error) {
 	off := &runningOracle{close: func() {}}
 	dir := *f.dir
 	if dir == "" {
@@ -145,7 +146,7 @@ func startOracle(ctx context.Context, f *oracleFlags, dataDir string, st oracleS
 			an = nil
 		}
 	}
-	eng, err := oracle.New(oracle.Config{Bundle: bundle, Analyst: an, PseudonymKey: key, ReviewLive: *f.reviewLive, EndedAfter: *f.endedAfter}, st, log)
+	eng, err := oracle.New(oracle.Config{Bundle: bundle, Analyst: an, Enqueuer: enq, PseudonymKey: key, ReviewLive: *f.reviewLive, EndedAfter: *f.endedAfter}, st, log)
 	if err != nil {
 		closeProvider()
 		return nil, err
@@ -187,7 +188,7 @@ func startOracle(ctx context.Context, f *oracleFlags, dataDir string, st oracleS
 	} else if provider.External() && len(f.external) == 0 {
 		log.Warn("the Oracle analyst is hosted outside this machine and no tenant has opted in (-oracle-external-tenant): no case will be sent")
 	}
-	return &runningOracle{observer: eng, queue: eng, close: closeAll,
+	return &runningOracle{engine: eng, observer: eng, queue: eng, close: closeAll,
 		info: &dashboard.OracleInfo{BundleID: s.BundleID, ModelID: s.ModelID, Analyst: s.Analyst, AnalystModel: s.AnalystModel, PromptVersion: s.PromptVersion}}, nil
 }
 

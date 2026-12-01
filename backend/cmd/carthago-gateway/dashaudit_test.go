@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"flag"
 	"io"
 	"log/slog"
@@ -15,6 +14,7 @@ import (
 
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func dashAudit(args ...string) (code int, out, errOut string) {
@@ -26,9 +26,11 @@ func dashAudit(args ...string) (code int, out, errOut string) {
 // The command line checks the audit log against the seals and the journal, and says when
 // either is not there to check.
 func TestDashboardAuditCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := filepath.Join(t.TempDir(), "gateway-data")
-	if code, _, errOut := dashAudit("verify", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "no gateway database at") {
-		t.Fatalf("verify without a database: %d %q", code, errOut)
+	t.Setenv(store.EnvDatabaseURL, "")
+	if code, _, errOut := dashAudit("verify", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "PostgreSQL connection URL required") {
+		t.Fatalf("verify without a database URL: %d %q", code, errOut)
 	}
 	if _, err := os.Stat(dir); err == nil {
 		t.Fatal("the command created the directory")
@@ -43,10 +45,8 @@ func TestDashboardAuditCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// What the gateway and its tools do: open the database beside the key and write.
 	ctx := context.Background()
-	dbPath := filepath.Join(dir, "gateway.db")
-	st, err := store.OpenSQLite(dbPath)
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +60,10 @@ func TestDashboardAuditCommand(t *testing.T) {
 	if len(rows) != 3 || rows[0].Seal != store.AuditSealFromKey(key)(rows[0].Hash) {
 		t.Fatalf("entries written beside the key are sealed with it: %+v", rows)
 	}
-	if code, _, errOut := dashAudit("verify", "-data", dir); code != 1 || !strings.Contains(errOut, "-tenant is required") {
+	if code, _, errOut := dashAudit("verify", "-data", dir, "-database-url", dsn); code != 1 || !strings.Contains(errOut, "-tenant is required") {
 		t.Fatalf("verify without a tenant: %d %q", code, errOut)
 	}
-	code, out, errOut := dashAudit("verify", "-data", dir, "-tenant", "demo")
+	code, out, errOut := dashAudit("verify", "-data", dir, "-database-url", dsn, "-tenant", "demo")
 	if code != 0 || !strings.Contains(out, "OK: 3 entries checked") || !strings.Contains(out, "carries this gateway's seal") || !strings.Contains(out, "No audit journal was compared") {
 		t.Fatalf("verify: %d %q %q", code, out, errOut)
 	}
@@ -71,21 +71,20 @@ func TestDashboardAuditCommand(t *testing.T) {
 	// With the journal the running gateway writes (here: the dashboard package's own
 	// writer, through a dashboard on the same database).
 	journal := filepath.Join(dir, auditJournalDir)
-	rep, err := dashboard.CheckAudit(ctx, mustOpen(t, dbPath), store.AuditSealFromKey(key), journal, "demo", time.Now())
+	rep, err := dashboard.CheckAudit(ctx, mustOpen(t, dsn, dir), store.AuditSealFromKey(key), journal, "demo", time.Now())
 	if err != nil || !rep.OK() || rep.Uncopied != 3 {
 		t.Fatalf("check with an empty journal: %+v %v", rep, err)
 	}
 
-	// An entry is rewritten in the database file: the command fails and names it.
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
-	if err != nil {
+	// An entry is rewritten in PostgreSQL: the command fails and names it.
+	raw := mustOpen(t, dsn, dir)
+	if _, err := raw.Pool().Exec(ctx, `DROP TRIGGER dashboard_audit_no_update ON dashboard_audit`); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`DROP TRIGGER dashboard_audit_no_update; UPDATE dashboard_audit SET seal = '' WHERE id = ?`, rows[1].ID); err != nil {
+	if _, err := raw.Pool().Exec(ctx, `UPDATE dashboard_audit SET seal = '' WHERE id = $1`, rows[1].ID); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ = dashAudit("verify", "-data", dir, "-tenant", "demo", "-journal", "off")
+	code, out, _ = dashAudit("verify", "-data", dir, "-database-url", dsn, "-tenant", "demo", "-journal", "off")
 	if code != 1 || !strings.Contains(out, "FAILED: Entry #2 does not carry this gateway's seal") {
 		t.Fatalf("verify after stripping a seal: %d %q", code, out)
 	}
@@ -103,9 +102,9 @@ func TestDashboardAuditCommand(t *testing.T) {
 	}
 }
 
-func mustOpen(t *testing.T, path string) *store.SQLite {
+func mustOpen(t *testing.T, dsn, dir string) *store.Postgres {
 	t.Helper()
-	st, err := store.OpenSQLite(path)
+	st, err := store.OpenPostgres(context.Background(), dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,26 +3,23 @@ package main
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestBansCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
 	run := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
-		code := bansCommand(args, &out, &errOut)
+		code := bansCommand(append(args, "-database-url", dsn), &out, &errOut)
 		return code, out.String(), errOut.String()
 	}
-	// Before the gateway ever ran there is nobody to unban, and that is not an error.
-	if code, out, _ := run("lift", "-data", dir, "-tenant", "demo", "-all", "-note", "test"); code != 0 || !strings.Contains(out, "nobody is banned") {
-		t.Fatalf("lift without a database: %d %q", code, out)
-	}
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	st, err := store.OpenPostgres(context.Background(), dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +65,7 @@ func TestBansCommand(t *testing.T) {
 		t.Fatalf("delay without -minutes: %d", code)
 	}
 
-	st, err = store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	st, err = store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,12 +20,14 @@ func init() {
 	commands["export"] = command{runExport, "export a studio's reviewer-labelled sessions as tuning data (pseudonymised)"}
 }
 
-// runExport reads a gateway's data directory and writes two files: behaviour.jsonl, the
-// labelled feature rows `train -labelled` reads, and analyst.jsonl, chat-format examples
-// for fine-tuning the analyst's language model. Nothing is sent anywhere.
+// runExport reads a gateway's PostgreSQL store and data directory and writes two files:
+// behaviour.jsonl, the labelled feature rows `train -labelled` reads, and analyst.jsonl,
+// chat-format examples for fine-tuning the analyst's language model. Nothing is sent anywhere.
 func runExport(args []string) error {
 	fs := flag.NewFlagSet("export", flag.ExitOnError)
-	data := fs.String("data", "gateway-data", "the gateway's data directory (gateway.db and oracle-pseudonym.key)")
+	data := fs.String("data", "gateway-data", "the gateway's data directory (holds oracle-pseudonym.key and optional oracle/ bundle)")
+	dbURL := fs.String("database-url", "", "PostgreSQL connection URL (prefer CARTHAGO_DATABASE_URL or -database-url-file)")
+	dbURLFile := fs.String("database-url-file", "", "file containing the PostgreSQL connection URL (mode 0600)")
 	tenant := fs.String("tenant", "demo", "tenant whose labels to export")
 	bundleDir := fs.String("bundle", "", "bundle whose prompts the analyst examples use (default <data>/oracle)")
 	out := fs.String("out", "", "directory to write behaviour.jsonl and analyst.jsonl into (keep it off shared and synced folders)")
@@ -33,8 +35,15 @@ func runExport(args []string) error {
 	if *out == "" {
 		return errors.New("-out is required")
 	}
-	if _, err := os.Stat(filepath.Join(*data, "gateway.db")); err != nil {
-		return fmt.Errorf("no gateway database in %s: give -data the data directory the gateway runs with", *data)
+	dsn, _, err := store.ResolveDatabaseURL(*dbURL, *dbURLFile)
+	if err != nil {
+		return err
+	}
+	if dsn == "" {
+		return errors.New("PostgreSQL connection URL required (-database-url, -database-url-file, or CARTHAGO_DATABASE_URL)")
+	}
+	if err := os.MkdirAll(*data, 0o700); err != nil {
+		return err
 	}
 	// The key the gateway's Oracle names players with in its case files. A gateway that
 	// never ran the Oracle has none yet; the export then makes the one the Oracle will
@@ -50,7 +59,8 @@ func runExport(args []string) error {
 	if err != nil || len(key) != 32 {
 		return fmt.Errorf("pseudonym key %s cannot be used (want 32 bytes): %v", keyPath, err)
 	}
-	st, err := store.OpenSQLite(filepath.Join(*data, "gateway.db"))
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		return err
 	}
@@ -69,7 +79,7 @@ func runExport(args []string) error {
 	default:
 		return err
 	}
-	rows, chat, stats, err := tune.Export(context.Background(), st, analyst.NewPseudonymiser(key), *tenant, b, prompts)
+	rows, chat, stats, err := tune.Export(ctx, st, analyst.NewPseudonymiser(key), *tenant, b, prompts)
 	if err != nil {
 		return err
 	}

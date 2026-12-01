@@ -3,24 +3,27 @@ package main
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestDriversCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
 	drivers := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
 		code := driversCommand(args, &out, &errOut)
 		return code, out.String(), errOut.String()
 	}
-	if code, _, errOut := drivers("pool", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "no gateway database") {
-		t.Fatalf("pool without a database: %d %q", code, errOut)
+	t.Setenv(store.EnvDatabaseURL, "")
+	if code, _, errOut := drivers("pool", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "PostgreSQL connection URL required") {
+		t.Fatalf("pool without a database URL: %d %q", code, errOut)
 	}
+	t.Setenv(store.EnvDatabaseURL, dsn)
 	for _, bad := range [][]string{{"pool", "-data", dir}, {"pool", "-data", dir, "-tenant", "demo", "-on", "-off"}, {"show", "-data", dir, "-tenant", "demo"}} {
 		if code, _, _ := drivers(bad...); code != 1 {
 			t.Errorf("%v: exit %d, want 1", bad, code)
@@ -39,11 +42,11 @@ func TestDriversCommand(t *testing.T) {
 		t.Fatalf("another studio: %d %q", code, out)
 	}
 
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
 	audit, _ := st.ListAudit(ctx, "demo", store.AuditFilter{})
 	if len(audit) != 1 || audit[0].Action != "drivers.pool" || audit[0].Actor != "command line" {
 		t.Errorf("audit %+v", audit)

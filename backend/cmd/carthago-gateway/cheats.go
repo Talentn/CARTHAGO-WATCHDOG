@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -66,6 +65,7 @@ func cheatsCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("cheats "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	file := fs.String("file", "", "the cheat's file; its SHA-256 is what is listed")
 	sum := fs.String("sha256", "", "the SHA-256 of the cheat's file, 64 hex digits")
@@ -115,24 +115,12 @@ func cheatsCommand(args []string, stdout, stderr io.Writer) int {
 	if cmd == "add" && strings.TrimSpace(*name) == "" {
 		return fail(errors.New("add needs -name: what the cheat is called"))
 	}
-	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil && cmd != "add" && cmd != "propose-after" { // #nosec G703 -- the data directory the operator names on the command line
-		if cmd == "list" || cmd == "proposed" {
-			fmt.Fprintln(stdout, "no gateway database yet: the list is empty")
-			return 0
-		}
-		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
-	}
-	// add and propose-after also work before the gateway's first run.
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil { // #nosec G703 -- the data directory the operator names on the command line
-		return fail(err)
-	}
-	st, err := store.OpenSQLite(dbPath)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		return fail(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	now := time.Now()
 	audit := func(action string, c store.KnownCheat) error {
 		return st.AppendAudit(ctx, &store.AuditEntry{TenantID: *tenant, At: now, Actor: "command line", Action: action, Target: "known cheat " + c.Name, Detail: "SHA-256 " + c.SHA256})

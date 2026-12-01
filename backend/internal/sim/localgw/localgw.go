@@ -1,10 +1,11 @@
 // Package localgw starts a complete Carthago gateway inside a demo tool: the real
 // handshake with TPM attestation, the detection pipeline, the ban service with the shadow
-// pool, the known-cheat list, the economy ledger, community review, the Oracle when it is given a bundle,
-// the game-server API and the dashboard, over a SQLite database in a folder the tool
-// chooses. It is wired the way cmd/carthago-gateway wires it, with client notices on and
-// with the ban policy a demo asks for (DemoPolicy unless Config.BanPolicy says otherwise;
-// a real gateway starts with the policy off), and listens on loopback only.
+// pool, the known-cheat list, the economy ledger, community review, the Oracle when it is
+// given a bundle, River durable background jobs, the game-server API and the dashboard,
+// over an isolated PostgreSQL schema. It is wired the way cmd/carthago-gateway wires it,
+// with client notices on and with the ban policy a demo asks for (DemoPolicy unless
+// Config.BanPolicy says otherwise; a real gateway starts with the policy off), and listens
+// on loopback only.
 package localgw
 
 import (
@@ -26,6 +27,7 @@ import (
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/gateway"
+	"carthago/backend/internal/jobs"
 	"carthago/backend/internal/learning"
 	"carthago/backend/internal/oracle"
 	"carthago/backend/internal/oracle/analyst"
@@ -42,8 +44,12 @@ const (
 )
 
 type Config struct {
-	// Dir holds the database and the gateway's keys.
+	// Dir holds the gateway's keys and Oracle bundle.
 	Dir string
+	// DatabaseURL is the PostgreSQL connection string. When empty, CARTHAGO_DATABASE_URL
+	// (or store.DefaultDevDatabaseURL) is used with a fresh temporary schema that is
+	// dropped when Gateway.Close returns.
+	DatabaseURL string
 	// Listen and DashboardListen are loopback addresses.
 	Listen, DashboardListen string
 	// HeartbeatInterval is what the gateway asks of its clients. Default 1 s, so a demo
@@ -63,7 +69,8 @@ type Config struct {
 
 // Gateway is the running gateway and what a demo needs to look inside it.
 type Gateway struct {
-	Store    *store.SQLite
+	Store    *store.Postgres
+	Jobs     *jobs.Runner
 	Bans     *bans.Service
 	Review   *review.Service
 	Oracle   *oracle.Engine
@@ -79,13 +86,13 @@ type kickFunc func(id, reason string)
 
 func (f kickFunc) Kick(id, reason string) { f(id, reason) }
 
-// Start opens the database, starts the gateway and serves both listeners.
 // DemoPolicy is the ban policy the simulators run under: enforce, on one strong
 // observation, a ban of the default length. A real gateway starts with the policy off.
 func DemoPolicy() bans.Policy {
 	return bans.Policy{Mode: bans.ModeEnforce, MinTier: analyzer.TierStrong, Duration: bans.DefaultDuration}
 }
 
+// Start opens an isolated PostgreSQL schema, starts River and the gateway, and serves both listeners.
 func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	out := cfg.Log
 	if out == nil {
@@ -100,11 +107,36 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 			return nil, fmt.Errorf("%s is not a loopback address: the demo keys must not be reachable from other machines", addr)
 		}
 	}
-	st, err := store.OpenSQLite(filepath.Join(cfg.Dir, "gateway.db"))
+	dsn := cfg.DatabaseURL
+	var dropSchema func()
+	if dsn == "" {
+		base, _, err := store.ResolveDatabaseURL("", "")
+		if err != nil {
+			return nil, err
+		}
+		if base == "" {
+			base = store.DefaultDevDatabaseURL
+		}
+		var dropErr func() error
+		var err2 error
+		dsn, _, dropErr, err2 = store.CreateTempSchema(ctx, base, "carthago_demo_")
+		if err2 != nil {
+			return nil, fmt.Errorf("create demo schema: %w", err2)
+		}
+		dropSchema = func() { _ = dropErr() }
+	}
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(cfg.Dir))
 	if err != nil {
+		if dropSchema != nil {
+			dropSchema()
+		}
 		return nil, err
 	}
 	g := &Gateway{Store: st}
+	if dropSchema != nil {
+		g.stop = append(g.stop, dropSchema)
+	}
+	g.stop = append(g.stop, func() { _ = st.Close() })
 	ok := false
 	defer func() {
 		if !ok {
@@ -126,6 +158,22 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	g.stop = append(g.stop, cancel)
 
+	runner, err := jobs.New(st, jobs.Config{
+		Logger:            log,
+		FetchPollInterval: 50 * time.Millisecond,
+		SoftStopTimeout:   2 * time.Second,
+		ShadowSweepEvery:  2 * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	g.Jobs = runner
+	g.stop = append(g.stop, func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stopCancel()
+		_ = runner.Stop(stopCtx)
+	})
+
 	var info *dashboard.OracleInfo
 	var observer pipeline.Observer
 	if cfg.OracleDir != "" {
@@ -143,10 +191,16 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 		}
 		// A demo's sessions are reviewed while they are still connected and without the
 		// usual wait for a burst of findings to settle.
-		if g.Oracle, err = oracle.New(oracle.Config{Bundle: g.Bundle, Analyst: an, PseudonymKey: key, ReviewLive: true, Settle: time.Second}, st, log); err != nil {
+		if g.Oracle, err = oracle.New(oracle.Config{Bundle: g.Bundle, Analyst: an, Enqueuer: runner, PseudonymKey: key, ReviewLive: true, Settle: 250 * time.Millisecond}, st, log); err != nil {
 			return nil, err
 		}
-		go g.Oracle.Run(ctx)
+		runner.SetOracle(g.Oracle)
+		oracleDone := make(chan struct{})
+		go func() {
+			defer close(oracleDone)
+			g.Oracle.Run(ctx)
+		}()
+		g.stop = append(g.stop, func() { cancel(); <-oracleDone })
 		s := g.Oracle.Status()
 		info = &dashboard.OracleInfo{BundleID: s.BundleID, ModelID: s.ModelID, Analyst: s.Analyst, AnalystModel: s.AnalystModel, PromptVersion: s.PromptVersion}
 		observer = g.Oracle
@@ -160,6 +214,8 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	detections := pipeline.New(pcfg, st, st, kickFunc(func(id, reason string) { gw.Sessions().Kick(id, reason) }), log)
 	g.stop = append(g.stop, detections.Close)
 	g.Bans = bans.New(st, log)
+	g.Bans.SetJobEnqueuer(runner)
+	runner.SetBans(g.Bans)
 	// The demo switches the ban policy on, which a real gateway never does by itself:
 	// one strong finding makes a temporary ban, so that a run shows the whole path.
 	policy := DemoPolicy()
@@ -183,7 +239,10 @@ func Start(ctx context.Context, cfg Config) (*Gateway, error) {
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	g.Bans.SetEnder(gw.Sessions())
-	go g.Bans.Run(ctx, time.Second)
+
+	if err := runner.Start(ctx); err != nil {
+		return nil, err
+	}
 
 	d, err := dashboard.New(dashboard.Config{Keys: map[string]string{Tenant: DashboardKey}, AllowedHosts: []string{"localhost", "127.0.0.1", "::1"}, Oracle: info, Bans: g.Bans}, st, log)
 	if err != nil {
@@ -231,5 +290,4 @@ func (g *Gateway) Close() {
 	for i := len(g.stop) - 1; i >= 0; i-- {
 		g.stop[i]()
 	}
-	_ = g.Store.Close()
 }

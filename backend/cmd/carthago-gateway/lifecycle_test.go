@@ -30,6 +30,7 @@ import (
 	"carthago/backend/internal/gateway"
 	"carthago/backend/internal/sim/simclient"
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func parseOps(t *testing.T, args ...string) *opsFlags {
@@ -434,6 +435,7 @@ func TestGatewayRestartsUnderLiveSessions(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	data := t.TempDir()
+	t.Setenv(store.EnvDatabaseURL, pgtest.Schema(t))
 	ctx := context.Background()
 
 	first := startGatewayProcess(t, bin, data)
@@ -571,6 +573,7 @@ func TestGatewayRecoversAfterAKill(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	data := t.TempDir()
+	t.Setenv(store.EnvDatabaseURL, pgtest.Schema(t))
 	ctx := context.Background()
 	first := startGatewayProcess(t, bin, data)
 	identity := identityOf(t, data)

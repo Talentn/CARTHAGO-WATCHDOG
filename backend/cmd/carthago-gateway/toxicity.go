@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"time"
 
 	"carthago/backend/internal/store"
@@ -38,6 +36,7 @@ func toxicityCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("toxicity limits", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	teamDamage := fs.Int("team-damage", 0, "hits on teammates in one match")
 	teamKills := fs.Int("team-kills", 0, "teammates killed in one match")
@@ -59,16 +58,12 @@ func toxicityCommand(args []string, stdout, stderr io.Writer) int {
 	if *tenant == "" {
 		return fail(errors.New("-tenant is required"))
 	}
-	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
-	}
-	st, err := store.OpenSQLite(dbPath)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		return fail(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	stored, err := st.GetToxicityLimits(ctx, *tenant)
 	if err != nil {
 		return fail(err)

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -40,6 +38,7 @@ func bansCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("bans "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	ref := fs.String("ref", "", "lift: the reference of the ban")
 	all := fs.Bool("all", false, "lift: every ban of the tenant that stands")
@@ -65,20 +64,12 @@ func bansCommand(args []string, stdout, stderr io.Writer) int {
 	if cmd == "delay" && (*minutes < 0 || time.Duration(*minutes)*time.Minute > store.MaxBanDelay) {
 		return fail(fmt.Errorf("-minutes is a number from 0 to %d", int(store.MaxBanDelay/time.Minute)))
 	}
-	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil { // #nosec G703 -- the data directory the operator names on the command line
-		if cmd == "lift" && *all {
-			fmt.Fprintln(stdout, "no gateway database yet: nobody is banned")
-			return 0
-		}
-		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
-	}
-	st, err := store.OpenSQLite(dbPath)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		return fail(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	if cmd == "delay" {
 		if err := st.SetBanDelay(ctx, *tenant, time.Duration(*minutes)*time.Minute); err != nil {
 			return fail(err)

@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"time"
 
 	"carthago/backend/internal/analyzer"
@@ -105,18 +104,38 @@ func run(remote, key, listen, dash string, exit, admin bool, out io.Writer) int 
 }
 
 // local is a gateway inside this tool: the real ledger, ban service, game-server API and
-// dashboard over a database in a scratch folder.
+// dashboard over an isolated PostgreSQL schema.
 type local struct {
 	api, dash http.Handler
-	st        *store.SQLite
+	st        *store.Postgres
+	drop      func()
 }
 
-func (l *local) close() { _ = l.st.Close() }
+func (l *local) close() {
+	_ = l.st.Close()
+	if l.drop != nil {
+		l.drop()
+	}
+}
 
 func newLocal(dir string) (*local, error) {
+	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	base, _, err := store.ResolveDatabaseURL("", "")
 	if err != nil {
+		return nil, err
+	}
+	if base == "" {
+		base = store.DefaultDevDatabaseURL
+	}
+	dsn, _, dropErr, err := store.CreateTempSchema(ctx, base, "carthago_econ_sim_")
+	if err != nil {
+		return nil, err
+	}
+	drop := func() { _ = dropErr() }
+	st, err := store.OpenPostgres(ctx, dsn)
+	if err != nil {
+		drop()
 		return nil, err
 	}
 	keys, err := gateway.LoadOrCreateKeys(dir)
@@ -143,7 +162,7 @@ func newLocal(dir string) (*local, error) {
 	if err := d.ConfigureAuth(dashboard.AuthConfig{Loopback: true}); err != nil {
 		return nil, err
 	}
-	return &local{api: gw.Handler(), dash: d.Handler(), st: st}, nil
+	return &local{api: gw.Handler(), dash: d.Handler(), st: st, drop: drop}, nil
 }
 
 // The scenarios and the simulated game server are shared with carthago-demo.

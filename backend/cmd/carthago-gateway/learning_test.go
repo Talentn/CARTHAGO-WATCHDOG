@@ -4,37 +4,38 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 // The studio's own test on one PC, from the command line: the threshold is set to 1, the
 // banned account's unsigned file is proposed, and lifting the ban from the command line
 // takes the ban's session label away, as lifting it on the dashboard does.
 func TestProposalsAndBanLabelsFromTheCommandLine(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
 	cheats := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
-		code := cheatsCommand(append(args, "-data", dir, "-tenant", "demo"), &out, &errOut)
+		code := cheatsCommand(append(args, "-data", dir, "-database-url", dsn, "-tenant", "demo"), &out, &errOut)
 		return code, out.String(), errOut.String()
 	}
-	if code, out, _ := cheats("proposed"); code != 0 || !strings.Contains(out, "empty") {
-		t.Fatalf("proposed without a database: %d %q", code, out)
+	if code, out, _ := cheats("proposed"); code != 0 || !strings.Contains(out, "nothing is proposed") {
+		t.Fatalf("proposed on empty db: %d %q", code, out)
 	}
 	for _, bad := range []string{"0", "1001"} {
 		if code, _, errOut := cheats("propose-after", "-accounts", bad); code != 1 || !strings.Contains(errOut, "from 1 to 1000") {
 			t.Fatalf("propose-after %s: %d %q", bad, code, errOut)
 		}
 	}
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
 	now := time.Now()
 	sum := strings.Repeat("ab", 32)
 	if err := st.AddEvidence(ctx, []store.Evidence{{TenantID: "demo", PlayerHash: "p1", SessionID: "s1", Source: store.SourceClient, Rule: "renderer_replaced", Severity: 3, Integrity: true,
@@ -66,13 +67,13 @@ func TestProposalsAndBanLabelsFromTheCommandLine(t *testing.T) {
 		t.Fatalf("proposed: %d %q", code, out)
 	}
 	var out, errOut bytes.Buffer
-	if code := bansCommand([]string{"lift", "-data", dir, "-tenant", "demo", "-all", "-note", "test"}, &out, &errOut); code != 0 {
+	if code := bansCommand([]string{"lift", "-data", dir, "-database-url", dsn, "-tenant", "demo", "-all", "-note", "test"}, &out, &errOut); code != 0 {
 		t.Fatalf("lift: %d %q", code, errOut.String())
 	}
 	if code, out, _ := cheats("proposed"); code != 0 || !strings.Contains(out, "nothing is proposed") {
 		t.Fatalf("proposed after the lift: %d %q", code, out)
 	}
-	st, err = store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	st, err = store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

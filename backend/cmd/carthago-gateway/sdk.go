@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,6 +42,7 @@ func sdkCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("sdk "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	file := fs.String("file", "", "the SDK's file")
 	id := fs.String("id", "", "remove: the build id, 64 hex digits")
@@ -97,23 +97,12 @@ func sdkCommand(args []string, stdout, stderr io.Writer) int {
 	if cmd == "add" && strings.TrimSpace(*name) == "" {
 		return fail(errors.New("add needs -name: what the build is called"))
 	}
-	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil && cmd != "add" { // #nosec G703 -- the data directory the operator names on the command line
-		if cmd == "list" {
-			fmt.Fprintln(stdout, "no gateway database yet: no build is registered")
-			return 0
-		}
-		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
-	}
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil { // #nosec G703 -- the data directory the operator names on the command line
-		return fail(err)
-	}
-	st, err := store.OpenSQLite(dbPath)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		return fail(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	now := time.Now()
 	audit := func(action, name string) error {
 		return st.AppendAudit(ctx, &store.AuditEntry{TenantID: *tenant, At: now, Actor: "command line", Action: action, Target: "SDK build " + name, Detail: "build id " + codeID})

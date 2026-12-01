@@ -342,8 +342,8 @@ func main() {
 	profiles := flag.String("profiles", "clean,tpm,overlay,integrity,clock,input,clean,tpm", "comma-separated profile per slot")
 	duration := flag.Duration("duration", 90*time.Second, "how long to keep the sessions heartbeating")
 	sessionsOut := flag.String("sessions-out", "", "write slot/session lines here for gs-stub simulate --sessions")
-	seedDB := flag.String("seed-db", "", "also insert synthetic past sessions at trust levels 2 and 3 into this gateway SQLite file (demo only)")
-	seedN := flag.Int("seed-attested", 6, "number of synthetic attested sessions for -seed-db")
+	seedDB := flag.String("seed-database-url", "", "also insert synthetic past sessions at trust levels 2 and 3 into this PostgreSQL database URL (demo only)")
+	seedN := flag.Int("seed-attested", 6, "number of synthetic attested sessions for -seed-database-url")
 	scenarioOut := flag.String("scenario-out", "", "write a telemetry v2 scenario for gs-stub simulate --scenario and exit")
 	mode := flag.String("mode", "shooter", "scenario game mode: shooter or extraction")
 	roles := flag.String("roles", "legit,informed,prefire,sound,teamcall,legit,legit,prefire,sound,teamcall", "scenario gameplay role per slot (10 players)")
@@ -461,13 +461,13 @@ func main() {
 // seedAttested writes ended sessions at trust levels 2 and 3 straight into the store. The
 // simulator cannot produce real TPM evidence, so these rows exist only to show the dashboard's
 // trust distribution; their device ids are marked synthetic.
-func seedAttested(path, tenant string, n int) error {
-	st, err := store.OpenSQLite(path)
+func seedAttested(dsn, tenant string, n int) error {
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	ctx := context.Background()
 	now := time.Now()
 	for i := range n {
 		id := make([]byte, 16)

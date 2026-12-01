@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,13 +16,15 @@ import (
 
 	"carthago/backend/internal/metrics"
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
-// dataDirWith makes a data directory with a database that holds one old ended session,
-// one old session of a banned player and one recent session, and a private key file.
-func dataDirWith(t *testing.T) string {
+// dataDirWith makes a data directory and isolated PostgreSQL schema that holds one old
+// ended session, one old session of a banned player and one recent session, and a private key file.
+func dataDirWith(t *testing.T) (string, string) {
 	t.Helper()
 	ctx := context.Background()
+	dsn := pgtest.Schema(t)
 	dir := filepath.Join(t.TempDir(), "data")
 	if err := os.MkdirAll(filepath.Join(dir, "models"), 0o700); err != nil {
 		t.Fatal(err)
@@ -32,7 +35,7 @@ func dataDirWith(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "models", "m.bin"), []byte("model"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,12 +56,12 @@ func dataDirWith(t *testing.T) string {
 	if err := st.AddBan(ctx, &store.Ban{TenantID: "t1", Ref: "CW-1", PlayerHash: "p-banned", BannedBy: "reviewer@studio.example", Reason: "test", BannedAt: old, EffectiveAt: old}); err != nil {
 		t.Fatal(err)
 	}
-	return dir
+	return dir, dsn
 }
 
-func sessionsIn(t *testing.T, dir string) []string {
+func sessionsIn(t *testing.T, dsn, dir string) []string {
 	t.Helper()
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	st, err := store.OpenPostgres(context.Background(), dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,20 +75,20 @@ func sessionsIn(t *testing.T, dir string) []string {
 	return ids
 }
 
-// OPS-01. A backup is a data directory of its own: the database, the keys with their
-// modes, and nothing of the write-ahead log. A gateway can be started on it.
+// OPS-01. A backup contains a consistent PostgreSQL dump and the keys with their modes.
 func TestBackupCommand(t *testing.T) {
-	dir := dataDirWith(t)
+	dir, dsn := dataDirWith(t)
 	out := filepath.Join(t.TempDir(), "backup")
 	var stdout, stderr bytes.Buffer
-	if code := backupCommand([]string{"-data", dir, "-out", out}, &stdout, &stderr); code != 0 {
+	if code := backupCommand([]string{"-data", dir, "-database-url", dsn, "-out", out}, &stdout, &stderr); code != 0 {
 		t.Fatalf("backup exited %d: %s", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "2 other files") {
 		t.Errorf("output: %s", stdout.String())
 	}
-	if got := sessionsIn(t, out); len(got) != 3 {
-		t.Errorf("sessions in the backup: %v", got)
+	dumpPath := filepath.Join(out, "carthago.pgdump")
+	if toc, err := exec.Command("pg_restore", "-l", dumpPath).CombinedOutput(); err != nil || !strings.Contains(string(toc), "sessions") {
+		t.Errorf("pg_restore -l %s: err=%v out=%s", dumpPath, err, toc)
 	}
 	key, err := os.Stat(filepath.Join(out, "identity.key"))
 	if err != nil || key.Mode().Perm() != 0o600 {
@@ -99,11 +102,12 @@ func TestBackupCommand(t *testing.T) {
 	}
 	// A backup never writes into a directory that exists, and says so.
 	stderr.Reset()
-	if code := backupCommand([]string{"-data", dir, "-out", out}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "exists") {
+	if code := backupCommand([]string{"-data", dir, "-database-url", dsn, "-out", out}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "exists") {
 		t.Errorf("second backup into the same directory: exit %d, %s", code, stderr.String())
 	}
-	if code := backupCommand([]string{"-data", filepath.Join(dir, "nothing"), "-out", out + "2"}, io.Discard, &stderr); code != 1 {
-		t.Errorf("backup of a directory without a database: exit %d", code)
+	t.Setenv(store.EnvDatabaseURL, "")
+	if code := backupCommand([]string{"-data", dir, "-out", out + "2"}, io.Discard, &stderr); code != 1 {
+		t.Errorf("backup without a database URL: exit %d", code)
 	}
 	if code := backupCommand([]string{"-data", dir}, io.Discard, &stderr); code != 2 {
 		t.Errorf("backup without -out: exit %d", code)
@@ -112,32 +116,32 @@ func TestBackupCommand(t *testing.T) {
 
 // OPS-03. The prune command counts first when asked, and removes what is old and not held.
 func TestPruneCommand(t *testing.T) {
-	dir := dataDirWith(t)
+	dir, dsn := dataDirWith(t)
 	var stdout, stderr bytes.Buffer
-	if code := pruneCommand([]string{"-data", dir, "-older-than-days", "90", "-dry-run"}, &stdout, &stderr); code != 0 {
+	if code := pruneCommand([]string{"-data", dir, "-database-url", dsn, "-older-than-days", "90", "-dry-run"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("dry run exited %d: %s", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "2 ended sessions are older than 90 days; 1 would be removed, 1 are held") {
 		t.Errorf("dry run: %s", stdout.String())
 	}
-	if got := sessionsIn(t, dir); len(got) != 3 {
+	if got := sessionsIn(t, dsn, dir); len(got) != 3 {
 		t.Fatalf("a dry run removed sessions: %v", got)
 	}
 	stdout.Reset()
-	if code := pruneCommand([]string{"-data", dir, "-older-than-days", "90"}, &stdout, &stderr); code != 0 {
+	if code := pruneCommand([]string{"-data", dir, "-database-url", dsn, "-older-than-days", "90"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("prune exited %d: %s", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "removed 1 sessions") || !strings.Contains(stdout.String(), "1 sessions are held") {
 		t.Errorf("prune: %s", stdout.String())
 	}
-	if got := strings.Join(sessionsIn(t, dir), ","); got != "old-banned,recent" {
+	if got := strings.Join(sessionsIn(t, dsn, dir), ","); got != "old-banned,recent" {
 		t.Errorf("sessions left: %s", got)
 	}
 	stderr.Reset()
-	if code := pruneCommand([]string{"-data", dir, "-older-than-days", "30"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "90 days") {
+	if code := pruneCommand([]string{"-data", dir, "-database-url", dsn, "-older-than-days", "30"}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "90 days") {
 		t.Errorf("a retention shorter than the evidence lifetime: exit %d, %s", code, stderr.String())
 	}
-	if code := pruneCommand([]string{"-data", dir}, io.Discard, &stderr); code != 2 {
+	if code := pruneCommand([]string{"-data", dir, "-database-url", dsn}, io.Discard, &stderr); code != 2 {
 		t.Errorf("prune without an age: exit %d", code)
 	}
 	if err := checkRetention(0); err != nil {

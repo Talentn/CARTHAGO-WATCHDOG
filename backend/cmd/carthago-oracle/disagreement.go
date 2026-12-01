@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"os"
-	"path/filepath"
 
 	"carthago/backend/internal/oracle/tune"
 	"carthago/backend/internal/store"
@@ -18,19 +17,25 @@ func init() {
 
 func runDisagreement(args []string) error {
 	fs := flag.NewFlagSet("disagreement", flag.ExitOnError)
-	data := fs.String("data", "", "gateway data directory (holds gateway.db)")
+	dbURL := fs.String("database-url", "", "PostgreSQL connection URL (prefer CARTHAGO_DATABASE_URL or -database-url-file)")
+	dbURLFile := fs.String("database-url-file", "", "file containing the PostgreSQL connection URL (mode 0600)")
 	tenant := fs.String("tenant", "demo", "tenant id")
 	asJSON := fs.Bool("json", false, "write the report as JSON")
 	fs.Parse(args) // #nosec G104 -- this flag set exits the process on a parse error (flag.ExitOnError)
-	if *data == "" {
-		return errors.New("-data is required")
+	dsn, _, err := store.ResolveDatabaseURL(*dbURL, *dbURLFile)
+	if err != nil {
+		return err
 	}
-	st, err := store.OpenSQLite(filepath.Join(*data, "gateway.db"))
+	if dsn == "" {
+		return errors.New("PostgreSQL connection URL required (-database-url, -database-url-file, or CARTHAGO_DATABASE_URL)")
+	}
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	rep, err := tune.Disagreement(context.Background(), st, *tenant)
+	rep, err := tune.Disagreement(ctx, st, *tenant)
 	if err != nil {
 		return err
 	}

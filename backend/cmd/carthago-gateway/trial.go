@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -93,6 +91,7 @@ func trialCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("trial report", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	days := fs.Int("days", 30, "how far back to look")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -105,16 +104,13 @@ func trialCommand(args []string, stdout, stderr io.Writer) int {
 	if *tenant == "" {
 		return fail(errors.New("-tenant is required"))
 	}
-	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
-	}
-	st, err := store.OpenSQLite(dbPath)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		return fail(err)
 	}
 	defer st.Close()
-	rows, err := trialReport(context.Background(), st, *tenant, time.Now().Add(-time.Duration(*days)*24*time.Hour))
+	rows, err := trialReport(ctx, st, *tenant, time.Now().Add(-time.Duration(*days)*24*time.Hour))
 	if err != nil {
 		return fail(err)
 	}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"time"
 
 	"carthago/backend/internal/oracle"
@@ -23,7 +22,8 @@ func init() {
 // the reference window before them. It reads only; nothing is changed and nothing is sent.
 func runDrift(args []string) error {
 	fs := flag.NewFlagSet("drift", flag.ExitOnError)
-	data := fs.String("data", "gateway-data", "the gateway's data directory (gateway.db)")
+	dbURL := fs.String("database-url", "", "PostgreSQL connection URL (prefer CARTHAGO_DATABASE_URL or -database-url-file)")
+	dbURLFile := fs.String("database-url-file", "", "file containing the PostgreSQL connection URL (mode 0600)")
 	tenant := fs.String("tenant", "demo", "tenant whose scores to compare")
 	recent := fs.Int("recent-days", 7, "the recent window, in days up to now")
 	reference := fs.Int("reference-days", 28, "the reference window, in days before the recent one")
@@ -33,16 +33,20 @@ func runDrift(args []string) error {
 	if *recent <= 0 || *reference <= 0 {
 		return errors.New("-recent-days and -reference-days must be positive")
 	}
-	db := filepath.Join(*data, "gateway.db")
-	if _, err := os.Stat(db); err != nil {
-		return fmt.Errorf("no gateway database in %s: give -data the data directory the gateway runs with", *data)
+	dsn, _, err := store.ResolveDatabaseURL(*dbURL, *dbURLFile)
+	if err != nil {
+		return err
 	}
-	st, err := store.OpenSQLite(db)
+	if dsn == "" {
+		return errors.New("PostgreSQL connection URL required (-database-url, -database-url-file, or CARTHAGO_DATABASE_URL)")
+	}
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	rows, err := st.ListOracleScores(context.Background(), *tenant, store.OracleFilter{Limit: store.OracleScoreLimit})
+	rows, err := st.ListOracleScores(ctx, *tenant, store.OracleFilter{Limit: store.OracleScoreLimit})
 	if err != nil {
 		return err
 	}

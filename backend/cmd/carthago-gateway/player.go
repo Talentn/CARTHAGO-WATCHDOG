@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"carthago/backend/internal/store"
@@ -41,18 +40,11 @@ func playerCommand(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func openDataSQLite(dataDir string) (*store.SQLite, error) {
-	dbPath := filepath.Join(dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		return nil, fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath)
-	}
-	return store.OpenSQLite(dbPath)
-}
-
 func playerExportCommand(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("player export", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	dataDir := fl.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fl)
 	tenant := fl.String("tenant", "", "studio id")
 	player := fl.String("player", "", "player_id_hash to export")
 	outPath := fl.String("out", "", "write JSON to this new file (mode 0600) instead of stdout")
@@ -63,14 +55,15 @@ func playerExportCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, playerUsage)
 		return 2
 	}
-	st, err := openDataSQLite(*dataDir)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "carthago-gateway player export:", err)
 		return 1
 	}
 	defer st.Close()
 
-	exp, err := st.ExportPlayer(context.Background(), *tenant, *player)
+	exp, err := st.ExportPlayer(ctx, *tenant, *player)
 	if err != nil {
 		fmt.Fprintln(stderr, "carthago-gateway player export:", err)
 		return 1
@@ -112,6 +105,7 @@ func playerEraseCommand(args []string, stdout, stderr io.Writer) int {
 	fl := flag.NewFlagSet("player erase", flag.ContinueOnError)
 	fl.SetOutput(stderr)
 	dataDir := fl.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fl)
 	tenant := fl.String("tenant", "", "studio id")
 	player := fl.String("player", "", "player_id_hash to erase")
 	dry := fl.Bool("dry-run", false, "count what would be erased or preserved without modifying the database")
@@ -128,14 +122,15 @@ func playerEraseCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "carthago-gateway player erase: refusing without -yes (pass -dry-run to preview first)")
 		return 2
 	}
-	st, err := openDataSQLite(*dataDir)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "carthago-gateway player erase:", err)
 		return 1
 	}
 	defer st.Close()
 
-	rep, err := st.ErasePlayer(context.Background(), *tenant, *player, store.EraseOptions{
+	rep, err := st.ErasePlayer(ctx, *tenant, *player, store.EraseOptions{
 		DryRun:        *dry,
 		IncludeActive: *includeActive,
 	})

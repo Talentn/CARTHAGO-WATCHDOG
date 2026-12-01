@@ -3,14 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestToxicityCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
 	run := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
@@ -20,14 +21,11 @@ func TestToxicityCommand(t *testing.T) {
 	if code, _, errOut := run(); code != 2 || !strings.Contains(errOut, "usage:") {
 		t.Fatalf("no arguments: %d %q", code, errOut)
 	}
-	if code, _, errOut := run("limits", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "no gateway database") {
-		t.Fatalf("without a database: %d %q", code, errOut)
+	t.Setenv(store.EnvDatabaseURL, "")
+	if code, _, errOut := run("limits", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "PostgreSQL connection URL required") {
+		t.Fatalf("without a database URL: %d %q", code, errOut)
 	}
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.Close()
+	t.Setenv(store.EnvDatabaseURL, dsn)
 
 	if code, _, errOut := run("limits", "-data", dir); code != 1 || !strings.Contains(errOut, "-tenant is required") {
 		t.Fatalf("without -tenant: %d %q", code, errOut)
@@ -56,12 +54,12 @@ func TestToxicityCommand(t *testing.T) {
 		t.Fatalf("-defaults: %d %q", code, out)
 	}
 
-	st, err = store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	if stored, _ := st.GetToxicityLimits(ctx, "demo"); stored != "" {
 		t.Fatalf("-defaults left stored limits: %q", stored)
 	}

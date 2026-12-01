@@ -25,8 +25,11 @@ import (
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/gateway"
+	"carthago/backend/internal/jobs"
 	"carthago/backend/internal/knowledge"
 	"carthago/backend/internal/learning"
+	"carthago/backend/internal/metrics"
+	"carthago/backend/internal/oracle"
 	"carthago/backend/internal/pipeline"
 	"carthago/backend/internal/review"
 	"carthago/backend/internal/store"
@@ -121,8 +124,11 @@ func main() {
 	}
 	tenants := tenantFlag{}
 	listen := flag.String("listen", "127.0.0.1:8750", "listen address")
-	dataDir := flag.String("data", "gateway-data", "directory for keys, public-keys.json and the SQLite database")
-	storeKind := flag.String("store", "sqlite", "sqlite | memory")
+	dataDir := flag.String("data", "gateway-data", "directory for keys, public-keys.json, audit journal and Oracle bundle")
+	storeKind := flag.String("store", "postgres", "postgres | memory")
+	dbCfg := addDatabaseFlags(flag.CommandLine)
+	banWebhookURL := flag.String("ban-webhook-url", "", "optional HTTP(S) endpoint notified via River durable jobs on ban.created and ban.lifted")
+	banWebhookTokenFile := flag.String("ban-webhook-token-file", "", "optional bearer token file (mode 0600) sent with -ban-webhook-url requests")
 	flag.Var(tenants, "tenant", "tenant=server-key (repeatable); default demo=demo-server-key. The key shows in the host's process list: use -tenant-keys or CARTHAGO_TENANT_KEYS outside a loopback demo")
 	tenantFile := flag.String("tenant-keys", "", "file of studio=server-key lines (mode 0600, # comments); a studio may appear more than once while replacing a key")
 	hbInterval := flag.Duration("hb-interval", 15*time.Second, "client heartbeat interval")
@@ -184,7 +190,11 @@ func main() {
 	}
 	// A dashboard that serves HTTPS itself is as good as one behind a TLS proxy.
 	*dashSecure = *dashSecure || dashAuthOpts.tls()
-	dashAuthOpts.dataDir, dashAuthOpts.memory = *dataDir, *storeKind != "sqlite"
+	if *storeKind != "postgres" && *storeKind != "memory" {
+		fmt.Fprintf(os.Stderr, "carthago-gateway: -store %q: want postgres or memory\n", *storeKind)
+		os.Exit(2)
+	}
+	dashAuthOpts.dataDir, dashAuthOpts.memory = *dataDir, *storeKind != "postgres"
 	if err := checkExposure(*listen, *dashListen, serverKeys.primary(), dashKeys, *dashSecure); err != nil {
 		fmt.Fprintln(os.Stderr, "carthago-gateway:", err)
 		os.Exit(2)
@@ -204,6 +214,9 @@ func main() {
 	log := newLogger(*ops.logFormat, level, os.Stderr)
 	if w := serverKeys.commandLineWarning(*listen); w != "" {
 		log.Warn(w, "tenants", strings.Join(serverKeys.onCommandLine, ",")) // #nosec G706 -- w is a static string and tenants are operator-supplied startup flags
+	}
+	if w := dbCfg.commandLineWarning(*listen); w != "" {
+		log.Warn(w) // #nosec G706 -- static warning string
 	}
 	for studio, mode := range playerTickets {
 		if _, known := serverKeys.primary()[studio]; !known {
@@ -246,12 +259,61 @@ func main() {
 		log.Error("write public keys", "err", err)
 		os.Exit(1)
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	reg := metrics.New()
 	var st evidenceStore = store.NewMemory()
-	if *storeKind == "sqlite" {
-		if st, err = store.OpenSQLite(filepath.Join(*dataDir, "gateway.db")); err != nil {
-			log.Error("sqlite", "err", err)
+	var pgStore *store.Postgres
+	var runner *jobs.Runner
+	if *storeKind == "postgres" {
+		dsn, err := dbCfg.resolve(gateway.IsLoopbackListen(*listen))
+		if err != nil {
+			log.Error("database", "err", err)
+			os.Exit(2)
+		}
+		pgStore, err = store.OpenPostgres(ctx, dsn, store.WithKeyDir(*dataDir))
+		if err != nil {
+			log.Error("postgres", "url", store.RedactDSN(dsn), "err", err)
 			os.Exit(1)
 		}
+		st = pgStore
+		webhookFn, err := newBanWebhookHandler(*banWebhookURL, *banWebhookTokenFile)
+		if err != nil {
+			_ = pgStore.Close()
+			log.Error("ban webhook", "err", err)
+			os.Exit(2)
+		}
+		var onRetention jobs.RetentionFunc
+		if *ops.retentionDays > 0 {
+			log.Info("retention: ended sessions and what was kept with them are removed once they are older than the period", "days", *ops.retentionDays)
+			onRetention = newRetentionJobFunc(pgStore, reg, log, time.Now)
+		}
+		var onHygiene jobs.HygieneFunc
+		if *ops.pruneEmptyAfter > 0 {
+			onHygiene = newHygieneJobFunc(pgStore, reg, log, time.Now)
+		}
+		runner, err = jobs.New(pgStore, jobs.Config{
+			Logger:           log,
+			SoftStopTimeout:  min(*ops.shutdownTimeout/2, 10*time.Second),
+			ShadowSweepEvery: shadowSweepEvery,
+			RetentionDays:    *ops.retentionDays,
+			RetentionEvery:   retentionEvery,
+			RetentionBatch:   retentionBatch,
+			HygieneAge:       *ops.pruneEmptyAfter,
+			HygieneEvery:     retentionEvery,
+			HygieneBatch:     retentionBatch,
+			OnRetention:      onRetention,
+			OnHygiene:        onHygiene,
+			OnBanWebhook:     webhookFn,
+		})
+		if err != nil {
+			_ = pgStore.Close()
+			log.Error("river jobs", "err", err)
+			os.Exit(1)
+		}
+	} else if *ops.retentionDays > 0 {
+		log.Warn("-retention-days has no effect on the memory store")
 	}
 
 	roots, err := loadEKRoots(*ekRootsDir)
@@ -265,12 +327,17 @@ func main() {
 		log.Warn(w, "dir", *ekRootsDir)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	orc, err := startOracle(ctx, oracleCfg, *dataDir, st, log)
+	var oracleEnq oracle.CaseEnqueuer
+	if runner != nil {
+		oracleEnq = runner
+	}
+	orc, err := startOracle(ctx, oracleCfg, *dataDir, st, oracleEnq, log)
 	if err != nil {
 		log.Error("oracle", "err", err)
 		os.Exit(1)
+	}
+	if runner != nil && orc.engine != nil {
+		runner.SetOracle(orc.engine)
 	}
 
 	var gw *gateway.Gateway
@@ -304,6 +371,10 @@ func main() {
 	}
 	policy.MaxPerHour = *banMaxPerHour
 	banning := bans.New(st, log)
+	if runner != nil {
+		banning.SetJobEnqueuer(runner)
+		runner.SetBans(banning)
+	}
 	if err := banning.SetPolicy(policy); err != nil {
 		log.Error("ban policy", "err", err)
 		os.Exit(2)
@@ -338,7 +409,7 @@ func main() {
 		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), PlayerTickets: playerTickets, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reportService(st, *ops.reportsPerHour), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
-		ReattestEvery: reattestEvery, AttestMaxAge: attestAge,
+		ReattestEvery: reattestEvery, AttestMaxAge: attestAge, Metrics: reg,
 	}, keys, st, log)
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())
@@ -377,16 +448,33 @@ func main() {
 	} else if n > 0 {
 		log.Info("bans that were waiting to take effect when the gateway stopped are armed again", "bans", n)
 	}
+	closers := []func(){orc.close}
+	if runner != nil {
+		if err := runner.Start(ctx); err != nil {
+			log.Error("start river jobs", "err", err)
+			_ = pgStore.Close()
+			os.Exit(1)
+		}
+		closers = append(closers, func() {
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), *ops.shutdownTimeout)
+			defer stopCancel()
+			if err := runner.Stop(stopCtx); err != nil {
+				log.Warn("shutdown: river jobs did not drain cleanly", "err", err)
+			}
+		})
+	}
+	closers = append(closers, func() { _ = st.Close() })
 	srv := newGatewayServer(*listen, gw.Handler(), tlsCfg)
-	proc := &process{log: log, timeout: *ops.shutdownTimeout, gw: gw, timers: banning.Stop, drain: detections.Close,
-		closers: []func(){orc.close, func() { _ = st.Close() }}}
-	// The bans of the shadow pool whose period ended while the gateway was down land now;
-	// those still waiting land when their time comes, also after this restart.
-	proc.background.Add(2)
-	go func() {
-		defer proc.background.Done()
-		banning.Run(ctx, shadowSweepEvery)
-	}()
+	proc := &process{log: log, timeout: *ops.shutdownTimeout, gw: gw, timers: banning.Stop, drain: detections.Close, closers: closers}
+	if runner == nil {
+		// In-memory store has no River: keep the in-process shadow-pool sweep loop.
+		proc.background.Add(1)
+		go func() {
+			defer proc.background.Done()
+			banning.Run(ctx, shadowSweepEvery)
+		}()
+	}
+	proc.background.Add(1)
 	go func() {
 		defer proc.background.Done()
 		t := time.NewTicker(time.Minute)
@@ -400,27 +488,6 @@ func main() {
 			}
 		}
 	}()
-	if *ops.pruneEmptyAfter > 0 {
-		if ep, ok := st.(emptyPruner); ok {
-			proc.background.Add(1)
-			go func() {
-				defer proc.background.Done()
-				hygieneLoop(ctx, ep, *ops.pruneEmptyAfter, gw.Metrics(), log, time.Now)
-			}()
-		}
-	}
-	if *ops.retentionDays > 0 {
-		if pr, ok := st.(pruner); ok {
-			log.Info("retention: ended sessions and what was kept with them are removed once they are older than the period", "days", *ops.retentionDays)
-			proc.background.Add(1)
-			go func() {
-				defer proc.background.Done()
-				retentionLoop(ctx, pr, *ops.retentionDays, gw.Metrics(), log, time.Now)
-			}()
-		} else {
-			log.Warn("-retention-days has no effect on the memory store")
-		}
-	}
 	proc.servers = append(proc.servers, srv)
 	if *dashListen != "" {
 		ds, err := serveDashboard(*dashListen, dashKeys, *dashSecure, dashboardHosts(*dashListen, *dashHosts), orc.info, banning, st, log)

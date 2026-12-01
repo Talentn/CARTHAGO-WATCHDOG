@@ -3,15 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestShadowCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
 	run := func(cmd func([]string, *bytes.Buffer, *bytes.Buffer) int, args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
@@ -25,9 +26,11 @@ func TestShadowCommand(t *testing.T) {
 		return run(func(a []string, o, e *bytes.Buffer) int { return bansCommand(a, o, e) }, args...)
 	}
 
-	if code, _, errOut := shadow("list", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "no gateway database") {
-		t.Fatalf("list without a database: %d %q", code, errOut)
+	t.Setenv(store.EnvDatabaseURL, "")
+	if code, _, errOut := shadow("list", "-data", dir, "-tenant", "demo"); code != 1 || !strings.Contains(errOut, "PostgreSQL connection URL required") {
+		t.Fatalf("list without a database URL: %d %q", code, errOut)
 	}
+	t.Setenv(store.EnvDatabaseURL, dsn)
 	for _, bad := range [][]string{{"-hours", "0"}, {"-days", "91"}, {"-hours", "-3"}, {"-hours", "2", "-days", "1"}, {"-hours", "2", "-off"}} {
 		if code, _, _ := shadow(append([]string{"period", "-data", dir, "-tenant", "demo"}, bad...)...); code != 1 {
 			t.Errorf("period %v: exit %d, want 1", bad, code)
@@ -52,11 +55,11 @@ func TestShadowCommand(t *testing.T) {
 		t.Fatalf("empty pool: %d %q", code, out)
 	}
 
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
 	now := time.Now()
 	end := now.Add(48 * time.Hour)
 	for _, b := range []store.Ban{
@@ -104,7 +107,7 @@ func TestShadowCommand(t *testing.T) {
 		t.Fatalf("period -off: %d %q", code, out)
 	}
 
-	st, err = store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	st, err = store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,12 +142,13 @@ func TestShadowCommand(t *testing.T) {
 
 // -all meets the second account of a pool entry after the entry took it along.
 func TestBansLiftAllWithAShadowEntry(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
-	st, err := store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	ctx := context.Background()
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
 	now := time.Now()
 	for _, b := range []store.Ban{
 		{TenantID: "demo", Ref: "CW-POOL-ROOT", PlayerHash: "p1", DeviceID: "d1", BannedBy: store.BanAutomatic, BannedAt: now, EffectiveAt: now.Add(time.Hour), ExpiresAt: now.Add(time.Hour).Add(7 * 24 * time.Hour), Shadow: true},
@@ -157,10 +161,10 @@ func TestBansLiftAllWithAShadowEntry(t *testing.T) {
 	}
 	st.Close()
 	var out, errOut bytes.Buffer
-	if code := bansCommand([]string{"lift", "-data", dir, "-tenant", "demo", "-all", "-note", "test"}, &out, &errOut); code != 0 || strings.Count(out.String(), "lifted ") != 3 {
+	if code := bansCommand([]string{"lift", "-data", dir, "-database-url", dsn, "-tenant", "demo", "-all", "-note", "test"}, &out, &errOut); code != 0 || strings.Count(out.String(), "lifted ") != 3 {
 		t.Fatalf("lift -all: %d %q %q", code, out.String(), errOut.String())
 	}
-	st, err = store.OpenSQLite(filepath.Join(dir, "gateway.db"))
+	st, err = store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

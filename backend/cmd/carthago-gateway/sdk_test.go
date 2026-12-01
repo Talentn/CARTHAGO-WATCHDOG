@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"carthago/backend/internal/sdkref"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestSDKCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
 	data := filepath.Join(dir, "data")
 	code := make([]byte, 0x3000)
@@ -27,7 +29,7 @@ func TestSDKCommand(t *testing.T) {
 	}
 	run := func(args ...string) (int, string, string) {
 		var out, errs bytes.Buffer
-		return sdkCommand(append(args, "-data", data), &out, &errs), out.String(), errs.String()
+		return sdkCommand(append(args, "-data", data, "-database-url", dsn), &out, &errs), out.String(), errs.String()
 	}
 	if code, out, _ := run("list", "-tenant", "t1"); code != 0 || !strings.Contains(out, "no build is registered") {
 		t.Fatalf("list before anything: %d %q", code, out)

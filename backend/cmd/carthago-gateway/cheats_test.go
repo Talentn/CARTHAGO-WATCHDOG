@@ -8,13 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestCheatsCommand(t *testing.T) {
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
 	run := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
-		code := cheatsCommand(append(args, "-data", filepath.Join(dir, "data"), "-tenant", "demo"), &out, &errOut)
+		code := cheatsCommand(append(args, "-data", filepath.Join(dir, "data"), "-database-url", dsn, "-tenant", "demo"), &out, &errOut)
 		return code, out.String(), errOut.String()
 	}
 	file := filepath.Join(dir, "OPENGL32.dll")

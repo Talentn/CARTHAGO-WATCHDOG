@@ -11,13 +11,14 @@ import (
 	"time"
 
 	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestPlayerCLICommands(t *testing.T) {
 	ctx := context.Background()
+	dsn := pgtest.Schema(t)
 	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "gateway.db")
-	st, err := store.OpenSQLite(dbPath)
+	st, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestPlayerCLICommands(t *testing.T) {
 
 	// Export to stdout.
 	var out, errBuf bytes.Buffer
-	if code := playerCommand([]string{"export", "-data", dir, "-tenant", "t1", "-player", "p1"}, &out, &errBuf); code != 0 {
+	if code := playerCommand([]string{"export", "-data", dir, "-database-url", dsn, "-tenant", "t1", "-player", "p1"}, &out, &errBuf); code != 0 {
 		t.Fatalf("export stdout failed (%d): %s", code, errBuf.String())
 	}
 	var exp store.PlayerExport
@@ -58,7 +59,7 @@ func TestPlayerCLICommands(t *testing.T) {
 	outFile := filepath.Join(dir, "p1.json")
 	out.Reset()
 	errBuf.Reset()
-	if code := playerCommand([]string{"export", "-data", dir, "-tenant", "t1", "-player", "p1", "-out", outFile}, &out, &errBuf); code != 0 {
+	if code := playerCommand([]string{"export", "-data", dir, "-database-url", dsn, "-tenant", "t1", "-player", "p1", "-out", outFile}, &out, &errBuf); code != 0 {
 		t.Fatalf("export file failed (%d): %s", code, errBuf.String())
 	}
 	fi, err := os.Stat(outFile)
@@ -68,21 +69,21 @@ func TestPlayerCLICommands(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Fatalf("export file permissions = %o, want 0600", fi.Mode().Perm())
 	}
-	if code := playerCommand([]string{"export", "-data", dir, "-tenant", "t1", "-player", "p1", "-out", outFile}, &out, &errBuf); code == 0 {
+	if code := playerCommand([]string{"export", "-data", dir, "-database-url", dsn, "-tenant", "t1", "-player", "p1", "-out", outFile}, &out, &errBuf); code == 0 {
 		t.Fatal("export overwrote existing file")
 	}
 
 	// Erase without -yes is refused.
 	out.Reset()
 	errBuf.Reset()
-	if code := playerCommand([]string{"erase", "-data", dir, "-tenant", "t1", "-player", "p1"}, &out, &errBuf); code != 2 {
+	if code := playerCommand([]string{"erase", "-data", dir, "-database-url", dsn, "-tenant", "t1", "-player", "p1"}, &out, &errBuf); code != 2 {
 		t.Fatalf("erase without -yes returned %d, want 2", code)
 	}
 
 	// Erase -dry-run reports counts and keeps rows.
 	out.Reset()
 	errBuf.Reset()
-	if code := playerCommand([]string{"erase", "-data", dir, "-tenant", "t1", "-player", "p1", "-dry-run"}, &out, &errBuf); code != 0 {
+	if code := playerCommand([]string{"erase", "-data", dir, "-database-url", dsn, "-tenant", "t1", "-player", "p1", "-dry-run"}, &out, &errBuf); code != 0 {
 		t.Fatalf("erase dry-run failed (%d): %s", code, errBuf.String())
 	}
 	if !strings.Contains(out.String(), "would erase") || !strings.Contains(out.String(), "bans=1") {
@@ -92,7 +93,7 @@ func TestPlayerCLICommands(t *testing.T) {
 	// Erase -yes performs erasure while preserving ban & audit chain.
 	out.Reset()
 	errBuf.Reset()
-	if code := playerCommand([]string{"erase", "-data", dir, "-tenant", "t1", "-player", "p1", "-yes"}, &out, &errBuf); code != 0 {
+	if code := playerCommand([]string{"erase", "-data", dir, "-database-url", dsn, "-tenant", "t1", "-player", "p1", "-yes"}, &out, &errBuf); code != 0 {
 		t.Fatalf("erase -yes failed (%d): %s", code, errBuf.String())
 	}
 	if !strings.Contains(out.String(), "erased") || !strings.Contains(out.String(), "sessions=1") || !strings.Contains(out.String(), "bans=1") {
@@ -100,7 +101,7 @@ func TestPlayerCLICommands(t *testing.T) {
 	}
 
 	// Re-open DB and verify audit chain is still intact and erasable rows are gone.
-	st2, err := store.OpenSQLite(dbPath)
+	st2, err := store.OpenPostgres(ctx, dsn, store.WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"time"
 
 	"carthago/backend/internal/store"
@@ -40,6 +38,7 @@ func shadowCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("shadow "+cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := fs.String("data", "gateway-data", "the gateway's data directory")
+	dbCfg := addDatabaseFlags(fs)
 	tenant := fs.String("tenant", "", "tenant id of the studio")
 	hours := fs.Int("hours", 0, "period: the shadow period in hours")
 	days := fs.Int("days", 0, "period: the shadow period in days")
@@ -73,19 +72,12 @@ func shadowCommand(args []string, stdout, stderr io.Writer) int {
 			return fail(fmt.Errorf("the period is from 1 hour to %d days; -off turns the pool off", int(store.MaxShadowPeriod/(24*time.Hour))))
 		}
 	}
-	dbPath := filepath.Join(*dataDir, "gateway.db")
-	if _, err := os.Stat(dbPath); err != nil && (cmd == "list" || set == 0) { // #nosec G703 -- the data directory the operator names on the command line
-		return fail(fmt.Errorf("no gateway database at %s: give -data the data directory the gateway runs with", dbPath))
-	}
-	if err := os.MkdirAll(*dataDir, 0o700); err != nil { // #nosec G703 -- the data directory the operator names on the command line
-		return fail(err)
-	}
-	st, err := store.OpenSQLite(dbPath)
+	ctx := context.Background()
+	st, err := dbCfg.open(ctx, *dataDir)
 	if err != nil {
 		return fail(err)
 	}
 	defer st.Close()
-	ctx := context.Background()
 	now := time.Now()
 
 	if cmd == "list" {

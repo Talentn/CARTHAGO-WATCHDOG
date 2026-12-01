@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"carthago/backend/internal/store"
+	"carthago/backend/internal/store/pgtest"
 )
 
 func TestTenantKeysFromFileAndEnvironment(t *testing.T) {
@@ -107,6 +110,7 @@ func TestGatewayReadsServerKeysFromAFile(t *testing.T) {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 	dir := t.TempDir()
+	t.Setenv(store.EnvDatabaseURL, pgtest.Schema(t))
 	key1, key2 := "file-server-key-alpha-0123456789", "file-server-key-beta-0123456789"
 	keyFile := filepath.Join(dir, "tenants.keys")
 	if err := os.WriteFile(keyFile, []byte("studio="+key1+"\nstudio="+key2+"\n"), 0o600); err != nil {
