@@ -19,7 +19,7 @@ use std::time::Duration;
 use carthago_crypto::time::parse_rfc3339;
 use carthago_server::{
     pb, Admission, AdmitError, GameplayStream, GsEvent, IngestEvent, KickListener, MatchRecorder,
-    PublicKeys, TokenError, Verifier, VerifyError,
+    PublicKeys, TicketIssuer, TokenError, Verifier, VerifyError,
 };
 
 pub const CARTHAGO_GS_ABI_VERSION: u32 = 1;
@@ -30,6 +30,7 @@ pub const CARTHAGO_GS_ERR_BAD_KEYS: i32 = -2;
 pub const CARTHAGO_GS_ERR_NOT_CONFIGURED: i32 = -3;
 pub const CARTHAGO_GS_ERR_QUEUE_FULL: i32 = -4;
 pub const CARTHAGO_GS_ERR_INTERNAL: i32 = -5;
+pub const CARTHAGO_GS_ERR_BUFFER_TOO_SMALL: i32 = -6;
 pub const CARTHAGO_GS_REJECT_MALFORMED: i32 = -10;
 pub const CARTHAGO_GS_REJECT_UNKNOWN_KEY: i32 = -11;
 pub const CARTHAGO_GS_REJECT_BAD_SIGNATURE: i32 = -12;
@@ -141,6 +142,7 @@ impl Event {
 
 struct Shared {
     admission: Admission,
+    ticket_issuer: Option<TicketIssuer>,
     kick: Option<KickListener>,
     stream: Option<GameplayStream>,
     state: Mutex<State>,
@@ -271,6 +273,7 @@ pub extern "C" fn carthago_gs_result_name(code: i32) -> *const c_char {
         CARTHAGO_GS_ERR_NOT_CONFIGURED => c"not_configured",
         CARTHAGO_GS_ERR_QUEUE_FULL => c"queue_full",
         CARTHAGO_GS_ERR_INTERNAL => c"internal",
+        CARTHAGO_GS_ERR_BUFFER_TOO_SMALL => c"buffer_too_small",
         CARTHAGO_GS_REJECT_MALFORMED => c"malformed",
         CARTHAGO_GS_REJECT_UNKNOWN_KEY => c"unknown_key",
         CARTHAGO_GS_REJECT_BAD_SIGNATURE => c"bad_signature",
@@ -341,7 +344,7 @@ pub unsafe extern "C" fn carthago_gs_create(
         let Ok(keys) = PublicKeys::parse(&keys) else {
             return CARTHAGO_GS_ERR_BAD_KEYS;
         };
-        let mut verifier = Verifier::new(keys.token_keys, tenant).with_min_trust(c.min_trust);
+        let mut verifier = Verifier::new(keys.token_keys, &tenant).with_min_trust(c.min_trust);
         if c.max_attestation_age_secs > 0 {
             verifier = verifier.with_max_attestation_age(i64::from(c.max_attestation_age_secs));
         }
@@ -350,6 +353,10 @@ pub unsafe extern "C" fn carthago_gs_create(
             admission = admission
                 .fail_closed_after(Duration::from_millis(u64::from(c.fail_closed_after_ms)));
         }
+        let ticket_issuer = key
+            .as_deref()
+            .filter(|k| !k.is_empty())
+            .map(|k| TicketIssuer::from_server_key(tenant.clone(), k));
         let key = key.unwrap_or_default();
         let (kick, kick_events) = match &gateway {
             Some(url) => {
@@ -368,6 +375,7 @@ pub unsafe extern "C" fn carthago_gs_create(
         let gs = Box::new(CarthagoGs {
             shared: Arc::new(Shared {
                 admission,
+                ticket_issuer,
                 kick,
                 stream,
                 state: Mutex::new(State {
@@ -396,6 +404,66 @@ pub unsafe extern "C" fn carthago_gs_destroy(gs: *mut CarthagoGs) {
             // SAFETY: the pointer came from `Box::into_raw` in `carthago_gs_create`.
             drop(unsafe { Box::from_raw(gs) });
         }
+    })
+}
+
+/// Issues a short-lived, single-use player ticket for `player_hash` (and optional
+/// `device_id`) using the configured `server_key`. `ttl_secs == 0` uses the 5-minute
+/// default (max 900 s). `*out_len` is buffer size on entry and bytes written (excluding
+/// NUL) on success, or required size (including NUL) on `CARTHAGO_GS_ERR_BUFFER_TOO_SMALL`.
+///
+/// # Safety
+/// `gs` came from `carthago_gs_create`; `player_hash` is NUL-terminated; `device_id` is
+/// NULL or NUL-terminated; `out_len` is valid; `out_buf` holds `*out_len` bytes when
+/// non-NULL.
+#[no_mangle]
+pub unsafe extern "C" fn carthago_gs_issue_ticket(
+    gs: *const CarthagoGs,
+    player_hash: *const c_char,
+    device_id: *const c_char,
+    ttl_secs: u32,
+    out_buf: *mut c_char,
+    out_len: *mut usize,
+) -> i32 {
+    guard(CARTHAGO_GS_ERR_INTERNAL, || {
+        if gs.is_null() || out_len.is_null() {
+            return CARTHAGO_GS_ERR_INVALID_ARGUMENT;
+        }
+        // SAFETY: `gs` is a live handle per the contract.
+        let shared = &(unsafe { &*gs }).shared;
+        let Some(issuer) = &shared.ticket_issuer else {
+            return CARTHAGO_GS_ERR_NOT_CONFIGURED;
+        };
+        // SAFETY: strings per the contract.
+        let Some(player) = (unsafe { str_arg(player_hash, MAX_ID) }) else {
+            return CARTHAGO_GS_ERR_INVALID_ARGUMENT;
+        };
+        let device = if device_id.is_null() {
+            None
+        } else {
+            match unsafe { str_arg(device_id, MAX_ID) } {
+                Some(d) => Some(d),
+                None => return CARTHAGO_GS_ERR_INVALID_ARGUMENT,
+            }
+        };
+        let Ok(ticket) = issuer.issue(&player, device.as_deref(), i64::from(ttl_secs)) else {
+            return CARTHAGO_GS_ERR_INVALID_ARGUMENT;
+        };
+        let bytes = ticket.as_bytes();
+        let need = bytes.len() + 1;
+        // SAFETY: `out_len` is non-null per check above.
+        let cap = unsafe { *out_len };
+        if out_buf.is_null() || cap < need {
+            unsafe { *out_len = need };
+            return CARTHAGO_GS_ERR_BUFFER_TOO_SMALL;
+        }
+        // SAFETY: `out_buf` has at least `need` writable bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), out_buf, bytes.len());
+            *out_buf.add(bytes.len()) = 0;
+            *out_len = bytes.len();
+        }
+        CARTHAGO_GS_OK
     })
 }
 

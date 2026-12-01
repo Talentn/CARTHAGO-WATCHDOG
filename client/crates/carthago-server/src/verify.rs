@@ -160,9 +160,13 @@ impl Verifier {
         now_unix: i64,
     ) -> Result<Claims, VerifyError> {
         let c = self.verify_at(token, now_unix)?;
-        // An empty name binds nothing; it is refused so that a caller that lost the
-        // account's name cannot fall back to accepting anybody.
-        if player_hash.is_empty() || c.player_hash != player_hash {
+        // An empty name binds nothing, and the reserved unbound: prefix belongs to
+        // sessions with no account; both are refused so a caller can never admit an
+        // unbound session as a player.
+        if player_hash.is_empty()
+            || player_hash.starts_with(carthago_crypto::UNBOUND_PLAYER_PREFIX)
+            || c.player_hash != player_hash
+        {
             return Err(VerifyError::WrongPlayer);
         }
         Ok(c)
@@ -219,6 +223,7 @@ mod tests {
             trust_level: trust,
             attest_flags: 0,
             attested_at: String::new(),
+            player_bound: true,
         }
     }
 
@@ -312,6 +317,17 @@ mod tests {
         anon.player_hash = String::new();
         assert_eq!(
             v.verify_for_player_at(&sign_token(&sk, &anon), "", NOW)
+                .unwrap_err()
+                .class(),
+            "wrong_player"
+        );
+        // An unbound session's reserved prefix is always refused, even if a caller
+        // passes the same string.
+        let mut unbound = claims("demo", 2);
+        unbound.player_hash = "unbound:0123456789abcdef0123456789abcdef".into();
+        unbound.player_bound = false;
+        assert_eq!(
+            v.verify_for_player_at(&sign_token(&sk, &unbound), &unbound.player_hash, NOW)
                 .unwrap_err()
                 .class(),
             "wrong_player"

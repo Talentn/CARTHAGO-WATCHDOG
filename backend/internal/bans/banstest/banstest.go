@@ -27,6 +27,14 @@ type Store interface {
 // observation a rule, and then puts the player before the service's policy.
 func Found(t testing.TB, st Store, s *bans.Service, sess store.Session, rules ...string) bans.Outcome {
 	t.Helper()
+	sess.Bound = true
+	if ps, ok := st.(interface {
+		PutSession(context.Context, *store.Session) error
+	}); ok && sess.SessionID != "" {
+		if err := ps.PutSession(context.Background(), &sess); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var evs []store.Evidence
 	for _, rule := range rules {
 		e := store.Evidence{TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, SessionID: sess.SessionID, Source: store.SourceClient, Rule: rule,

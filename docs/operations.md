@@ -66,6 +66,9 @@ code, and a family holds at most 64 series. The registry is part of the gateway
 | `carthago_sessions_kicked_total{reason}` | counter | Sessions the gateway ended: `heartbeat_timeout`, `protocol_violation`, `banned`, `integrity_violation`, `other`. |
 | `carthago_session_store_errors_total{op}` | counter | Session rows the store refused to write. Anything above zero needs a look at the disk. |
 | `carthago_handshakes_total{result}` | counter | `ok`, `rejected` (the client's fault), `banned`, `busy` (the handshake limits), `shutting_down`, `error` (the gateway's fault). |
+| `carthago_player_tickets_total{result}` | counter | Player ticket binding at handshake: `ok`, `resumed`, `none`, `ticket_required`, `bad_ticket`, `ticket_expired`, `ticket_wrong_player`, `ticket_wrong_device`, `ticket_replayed`, `resume_expired`, `resume_refused`. |
+| `carthago_bans_capped_total` | counter | Automatic bans downgraded to review proposals because the studio hit `-ban-max-per-hour` (also logged at `ERROR` with `alert=ban_cap`). |
+| `carthago_ban_proposals_capped_total` | counter | Automatic ban proposals skipped in `-ban-policy=review` because the studio hit `-ban-max-per-hour`. |
 | `carthago_handshake_duration_seconds` | histogram | First frame of a successful handshake to its session. |
 | `carthago_handshakes_in_progress` | gauge | Handshakes holding a slot of `-max-handshakes`. |
 | `carthago_heartbeats_total{result}` | counter | `accepted`, `rate_limited`, `not_analysed` (accepted, but the analysis queue was full), `invalid`. |
@@ -79,7 +82,9 @@ code, and a family holds at most 64 series. The registry is part of the gateway
 | `carthago_shutting_down` | gauge | 1 once a shutdown began. |
 | `carthago_uptime_seconds`, `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes` | gauge | The process. |
 
-What to alert on: `carthago_pipeline_dropped_total` or `carthago_oracle_dropped_total`
+What to alert on: `carthago_bans_capped_total` above zero (a studio hit its hourly
+automatic-ban cap; review the surge before raising the cap), `carthago_pipeline_dropped_total`
+or `carthago_oracle_dropped_total`
 rising (analysis is being skipped: raise `-analysis-queue` or add capacity),
 `carthago_session_store_errors_total` above zero, `carthago_handshakes_total{result="error"}`
 rising, `/readyz` not 200, and `carthago_sessions_kicked_total{reason="heartbeat_timeout"}`

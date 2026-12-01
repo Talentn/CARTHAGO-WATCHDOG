@@ -252,6 +252,11 @@ impl DeviceIdentity {
         }
     }
 
+    pub fn device_id(&self) -> String {
+        let dk = self.device_key();
+        carthago_crypto::device_id(dk.alg as u8, &dk.public_key)
+    }
+
     pub fn is_tpm(&self) -> bool {
         match self {
             #[cfg(windows)]

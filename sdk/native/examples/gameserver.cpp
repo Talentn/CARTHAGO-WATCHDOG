@@ -47,6 +47,7 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   const char* keys_path = arg(argc, argv, "--keys", nullptr);
   const char* token_file = arg(argc, argv, "--token-file", nullptr);
+  const char* ticket_out = arg(argc, argv, "--ticket-out", nullptr);
   const std::string player = arg(argc, argv, "--player", "player-hash-example-0001");
   const double secs = std::atof(arg(argc, argv, "--secs", "20"));
   if (!keys_path || !token_file) {
@@ -72,6 +73,22 @@ int main(int argc, char** argv) {
   if (r != CARTHAGO_GS_OK) {
     std::printf("cannot start: %s\n", carthago_gs_result_name(r));
     return 1;
+  }
+  if (ticket_out) {
+    char ticket[1025];
+    size_t tlen = sizeof ticket;
+    r = server.issue_ticket(player.c_str(), nullptr, 0, ticket, &tlen);
+    if (r != CARTHAGO_GS_OK) {
+      std::printf("cannot issue ticket: %s\n", carthago_gs_result_name(r));
+      return 1;
+    }
+    const std::string tmp = std::string(ticket_out) + ".tmp";
+    {
+      std::ofstream f(tmp.c_str(), std::ios::binary);
+      f.write(ticket, static_cast<std::streamsize>(tlen));
+    }
+    std::remove(ticket_out);
+    std::rename(tmp.c_str(), ticket_out);
   }
   carthago::Match match = server.begin_match("example-match", 64, &r);
   if (!match) std::printf("no telemetry: %s\n", carthago_gs_result_name(r));

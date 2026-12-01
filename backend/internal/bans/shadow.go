@@ -3,8 +3,10 @@ package bans
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
+	"carthago/backend/internal/protocol"
 	"carthago/backend/internal/store"
 )
 
@@ -90,6 +92,10 @@ func (s *Service) Silent(sess store.Session, certain bool) bool {
 // with no ban of its own that connects from the device key of a player in the pool joins
 // the pool with the same end, unless a reviewer released it from that entry before.
 func (s *Service) Connected(ctx context.Context, sess store.Session) {
+	if strings.HasPrefix(sess.PlayerHash, protocol.UnboundPlayerPrefix) {
+		// An unbound session belongs to no account: never attach a shadow ban to it.
+		return
+	}
 	now := s.Now()
 	own, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now)
 	if err == nil {

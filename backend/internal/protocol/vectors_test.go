@@ -235,3 +235,51 @@ func TestNoticeVectors(t *testing.T) {
 		}
 	}
 }
+
+func TestTicketVectors(t *testing.T) {
+	v := load[TicketVectors](t, "ticket.json")
+	gen, err := BuildTicketVectors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameJSON(t, "ticket.json", v, gen)
+	key := TicketKey(v.ServerKey)
+	if !bytes.Equal(key[:], v.TicketKey) {
+		t.Fatalf("ticket key derived from the server key: %x, the vectors say %x", key, []byte(v.TicketKey))
+	}
+	leeway := time.Duration(v.LeewaySecs) * time.Second
+	for _, c := range v.Valid {
+		text, err := IssueTicket(key, *c.Ticket)
+		if err != nil || text != c.Text {
+			t.Errorf("%s: issued %q (%v), want %q", c.Name, text, err, c.Text)
+		}
+		got, err := VerifyTicket([][32]byte{TicketKey("some-other-key"), key}, c.Text, mustTime(t, c.VerifyAt), leeway)
+		if err != nil || *got != *c.Ticket {
+			t.Errorf("%s: verified %+v (%v), want %+v", c.Name, got, err, c.Ticket)
+		}
+	}
+	classes := []error{ErrTicketMalformed, ErrTicketMAC, ErrTicketExpired, ErrTicketNotYetValid, ErrTicketLifetime}
+	for _, c := range v.Invalid {
+		_, err := VerifyTicket([][32]byte{key}, c.Text, mustTime(t, c.VerifyAt), leeway)
+		var class error
+		for _, e := range classes {
+			if errors.Is(err, e) {
+				class = e
+			}
+		}
+		if class == nil || class.Error() != c.Error {
+			t.Errorf("%s: %v, want class %s", c.Name, err, c.Error)
+		}
+	}
+	if _, err := VerifyTicket(nil, v.Valid[0].Text, mustTime(t, v.Valid[0].VerifyAt), leeway); !errors.Is(err, ErrTicketMAC) {
+		t.Errorf("without keys: %v", err)
+	}
+	if _, err := IssueTicket(key, Ticket{Tenant: "t", PlayerHash: "p", Iat: 10, Exp: 5, Nonce: "0123456789abcdef"}); err == nil {
+		t.Error("a ticket that ends before it begins was issued")
+	}
+	fresh := NewTicket("t", "p", "", time.Unix(1_800_000_000, 0), DefaultTicketLifetime)
+	again := NewTicket("t", "p", "", time.Unix(1_800_000_000, 0), DefaultTicketLifetime)
+	if fresh.Nonce == again.Nonce || fresh.Exp-fresh.Iat != int64(DefaultTicketLifetime/time.Second) {
+		t.Errorf("new tickets: %+v %+v", fresh, again)
+	}
+}

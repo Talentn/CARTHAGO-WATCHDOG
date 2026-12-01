@@ -31,6 +31,7 @@ namespace Carthago
         public const int ErrNoNotice = 8;
         public const int ErrBanned = 9;
         public const int ErrNotBanned = 10;
+        public const int ErrNotReady = 11;
         public const int ErrInternal = 99;
 
         // CarthagoConfig.flags
@@ -59,6 +60,7 @@ namespace Carthago
         public const int GsErrNotConfigured = -3;
         public const int GsErrQueueFull = -4;
         public const int GsErrInternal = -5;
+        public const int GsErrBufferTooSmall = -6;
         public const int GsRejectMalformed = -10;
         public const int GsRejectUnknownKey = -11;
         public const int GsRejectBadSignature = -12;
@@ -192,6 +194,9 @@ namespace Carthago
         [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr carthago_sdk_version();
         [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_init(ref Config cfg);
         [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_begin_session(byte[] player_id_hash, IntPtr on_ready, IntPtr user);
+        [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_begin_session_with_ticket(byte[] player_id_hash, byte[] player_ticket, IntPtr on_ready, IntPtr user);
+        [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_set_player_ticket(byte[] player_ticket);
+        [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_get_device_id(byte[] buf, ref UIntPtr len);
         [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_get_session_token(byte[] buf, ref UIntPtr len);
         [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_get_ban(byte[] reference, ref UIntPtr len, IntPtr signed_refusal, IntPtr signed_len);
         [DllImport(ClientLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern void carthago_tick();
@@ -207,6 +212,7 @@ namespace Carthago
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern IntPtr carthago_gs_result_name(int code);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_create(ref GsConfig cfg, out IntPtr gs);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern void carthago_gs_destroy(IntPtr gs);
+        [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_issue_ticket(IntPtr gs, byte[] player_hash, byte[] device_id, uint ttl_secs, byte[] out_buf, ref UIntPtr out_len);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_admit(IntPtr gs, byte[] token, byte[] player_hash, ref GsPlayer player);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_release(IntPtr gs, byte[] session_id);
         [DllImport(ServerLibrary, CallingConvention = CallingConvention.Cdecl)] public static extern int carthago_gs_link_up(IntPtr gs);

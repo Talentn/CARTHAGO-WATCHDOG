@@ -52,7 +52,7 @@ func flush(p *Pipeline) {
 }
 
 func session(st *store.Memory, id, tenant, player string) store.Session {
-	s := store.Session{SessionID: id, TenantID: tenant, PlayerHash: player, State: store.SessionActive, CreatedAt: time.Now()}
+	s := store.Session{SessionID: id, TenantID: tenant, PlayerHash: player, Bound: true, State: store.SessionActive, CreatedAt: time.Now()}
 	_ = st.PutSession(context.Background(), &s)
 	return s
 }

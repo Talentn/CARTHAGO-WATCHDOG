@@ -76,6 +76,7 @@ static int write_token(const char* path) {
 int main(int argc, char** argv) {
   const char* key = arg(argc, argv, "--key", NULL);
   const char* token_out = arg(argc, argv, "--token-out", NULL);
+  const char* ticket_file = arg(argc, argv, "--ticket-file", NULL);
   const char* player = arg(argc, argv, "--player", "player-hash-example-0001");
   const double secs = atof(arg(argc, argv, "--secs", "20"));
   CarthagoConfig cfg;
@@ -114,7 +115,31 @@ int main(int argc, char** argv) {
   carthago_set_session_callback(on_session_event, NULL);
   carthago_set_activity(CARTHAGO_MENU);
   /* No on_ready callback: this game polls the status once per frame instead. */
-  if ((r = carthago_begin_session(player, NULL, NULL)) != CARTHAGO_OK) {
+  if (ticket_file) {
+    char ticket[1025];
+    size_t n = 0;
+    int tries;
+    for (tries = 0; tries < 200; tries++) {
+      FILE* f = fopen(ticket_file, "rb");
+      if (f) {
+        n = fread(ticket, 1, sizeof ticket - 1, f);
+        fclose(f);
+        while (n > 0 && (ticket[n - 1] == '\n' || ticket[n - 1] == '\r' || ticket[n - 1] == ' ')) n--;
+        ticket[n] = '\0';
+        if (n > 0) break;
+      }
+      sleep_ms(50);
+    }
+    if (n == 0) {
+      printf("no player ticket in %s\n", ticket_file);
+      carthago_shutdown();
+      return 1;
+    }
+    r = carthago_begin_session_with_ticket(player, ticket, NULL, NULL);
+  } else {
+    r = carthago_begin_session(player, NULL, NULL);
+  }
+  if (r != CARTHAGO_OK) {
     printf("carthago_begin_session failed: %d\n", r);
     carthago_shutdown();
     return 1;

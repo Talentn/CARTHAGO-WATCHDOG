@@ -40,6 +40,10 @@ type Claims struct {
 	// device key, at the handshake or since (RFC 3339, UTC). Only tokens of a TPM device
 	// key carry it. What that signature is worth is what the flags say about the key.
 	AttestedAt string `json:"attested_at,omitempty"`
+	// PlayerBound: the studio vouched for PlayerHash for this session with a player
+	// ticket (ticket.go). A token without it belongs to an unbound session (or a gateway
+	// from before player tickets).
+	PlayerBound bool `json:"player_bound,omitempty"`
 }
 
 type footer struct {

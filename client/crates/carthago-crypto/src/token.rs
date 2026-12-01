@@ -31,6 +31,14 @@ pub struct Claims {
     /// a gateway from before the claim.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub attested_at: String,
+    /// True when the studio vouched for `player_hash` for this session with a player
+    /// ticket. False for an unbound session or a gateway from before player tickets.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub player_bound: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Claims {

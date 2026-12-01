@@ -47,6 +47,8 @@ struct Ctl {
     sessions: AtomicU64,
     heartbeats: AtomicU64,
     players: Mutex<Vec<String>>,
+    tickets: Mutex<Vec<String>>,
+    resumes: Mutex<Vec<String>>,
     session_ids: Mutex<Vec<String>>,
     conns: Mutex<Vec<TcpStream>>,
 }
@@ -186,6 +188,16 @@ impl TestGateway {
         self.ctl.players.lock().unwrap().clone()
     }
 
+    /// The `player_ticket` sent on each opened session.
+    pub fn tickets(&self) -> Vec<String> {
+        self.ctl.tickets.lock().unwrap().clone()
+    }
+
+    /// The `resume_token` sent on each opened session.
+    pub fn resumes(&self) -> Vec<String> {
+        self.ctl.resumes.lock().unwrap().clone()
+    }
+
     /// The hex id of each session, in the order the sessions were opened.
     pub fn session_ids(&self) -> Vec<String> {
         self.ctl.session_ids.lock().unwrap().clone()
@@ -226,6 +238,7 @@ pub fn mint_token(
             trust_level: level,
             attest_flags: flags,
             attested_at: String::new(),
+            player_bound: true,
         },
     )
 }
@@ -265,6 +278,7 @@ fn token(
             trust_level: level,
             attest_flags: flags,
             attested_at: String::new(),
+            player_bound: true,
         },
     )
 }
@@ -427,12 +441,18 @@ fn session(ctl: &Ctl, conn: TcpStream, n: u64) -> Result<(), String> {
             attest_flags: flags,
             expires_at_ms: now_ms() + TOKEN_TTL_SECS as u64 * 1000,
             notes: Vec::new(),
+            player_bound: true,
         }),
     )?;
     ctl.players
         .lock()
         .unwrap()
         .push(hello.player_id_hash.clone());
+    ctl.tickets
+        .lock()
+        .unwrap()
+        .push(hello.player_ticket.clone());
+    ctl.resumes.lock().unwrap().push(hello.resume_token.clone());
     ctl.session_ids
         .lock()
         .unwrap()

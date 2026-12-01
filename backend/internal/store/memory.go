@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 )
 
 type Memory struct {
@@ -28,6 +29,7 @@ type Memory struct {
 	outlines         map[[2]string]MapOutline
 	review           *memReview
 	sdkBuilds        []SDKBuild
+	spent            map[[2]string]time.Time
 }
 
 func NewMemory() *Memory {
@@ -76,6 +78,25 @@ func (m *Memory) PutSession(_ context.Context, s *Session) error {
 	defer m.mu.Unlock()
 	m.sessions[s.SessionID] = *s
 	return nil
+}
+
+func (m *Memory) SpendTicket(_ context.Context, tenant, nonce string, expires, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, until := range m.spent {
+		if until.Before(now) {
+			delete(m.spent, k)
+		}
+	}
+	k := [2]string{tenant, nonce}
+	if _, used := m.spent[k]; used {
+		return false, nil
+	}
+	if m.spent == nil {
+		m.spent = map[[2]string]time.Time{}
+	}
+	m.spent[k] = expires
+	return true, nil
 }
 
 func (m *Memory) GetSession(_ context.Context, id string) (*Session, error) {

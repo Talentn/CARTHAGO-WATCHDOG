@@ -63,6 +63,18 @@ message Hello {
   TpmEnrollment tpm_enrollment = 9;
   bool tpm_attestation_available = 10;
   uint64 client_ts_ms = 11;
+  // Whose session this is, is the studio's word (proto/README.md, "Whose session").
+  // player_id_hash alone counts for nothing. A player ticket is that word for one
+  // sign-in: the studio's backend or game server made it, under a key derived from the
+  // studio's server key, for a player it authenticated; it names the player id, the
+  // device key where the studio knew it, and an expiry, and the gateway accepts it
+  // once. The client passes on the text it was given.
+  string player_ticket = 12;
+  // To come back after a lost connection: the session token of this device's earlier
+  // session, which was bound to player_id_hash. Read only without a player_ticket.
+  // With neither, the handshake is refused, or, where the studio allows sessions
+  // without an account, the session is unbound.
+  string resume_token = 13;
 }
 
 // go-attestation DecryptionEkChallenge (AK-to-EK binding without elevation).
@@ -152,6 +164,10 @@ message Session {
   uint64 attest_flags = 3;
   uint64 expires_at_ms = 4;
   repeated string notes = 5;
+  // The session is bound to the account in its token: the studio vouched for it. False:
+  // the session belongs to no account, its token names a device ("unbound:<device id>")
+  // and a game server that asks for an account refuses it.
+  bool player_bound = 6;
 }
 
 // Client scan finding codes (Finding.code). The client only observes and reports; every

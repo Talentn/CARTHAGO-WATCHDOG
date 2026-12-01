@@ -470,3 +470,81 @@ fn a_match_is_recorded_and_delivered() {
     assert_eq!(b[0].triggers.len(), 1);
     assert_eq!(b[0].commands[0].commands, 64);
 }
+
+#[test]
+fn issues_a_player_ticket_via_the_c_abi() {
+    let gw = TestGsGateway::start();
+    let s = Server::new(Some(&gw), 0, 0);
+    let keys = CString::new(public_keys_json()).unwrap();
+    let no_key_cfg = CarthagoGsConfig {
+        struct_size: std::mem::size_of::<CarthagoGsConfig>() as u32,
+        min_trust: 0,
+        tenant: c"demo".as_ptr(),
+        public_keys_json: keys.as_ptr(),
+        gateway_url: std::ptr::null(),
+        ingest_url: std::ptr::null(),
+        server_key: std::ptr::null(),
+        tls_pins: std::ptr::null(),
+        fail_closed_after_ms: 0,
+        max_attestation_age_secs: 0,
+    };
+    let mut no_key_gs = std::ptr::null_mut();
+    unsafe {
+        assert_eq!(
+            carthago_gs_create(&no_key_cfg, &mut no_key_gs),
+            CARTHAGO_GS_OK
+        );
+        let mut len = 1025usize;
+        let mut buf = vec![0i8; len];
+        assert_eq!(
+            carthago_gs_issue_ticket(
+                no_key_gs,
+                c"alice".as_ptr(),
+                std::ptr::null(),
+                0,
+                buf.as_mut_ptr(),
+                &mut len
+            ),
+            CARTHAGO_GS_ERR_NOT_CONFIGURED
+        );
+        carthago_gs_destroy(no_key_gs);
+        let mut small_len = 8usize;
+        assert_eq!(
+            carthago_gs_issue_ticket(
+                s.gs,
+                c"alice".as_ptr(),
+                c"dev-1".as_ptr(),
+                300,
+                buf.as_mut_ptr(),
+                &mut small_len
+            ),
+            CARTHAGO_GS_ERR_BUFFER_TOO_SMALL
+        );
+        assert!(small_len > 8);
+        let mut len = buf.len();
+        assert_eq!(
+            carthago_gs_issue_ticket(
+                s.gs,
+                c"alice".as_ptr(),
+                c"dev-1".as_ptr(),
+                300,
+                buf.as_mut_ptr(),
+                &mut len
+            ),
+            CARTHAGO_GS_OK
+        );
+        let ticket = CStr::from_ptr(buf.as_ptr()).to_str().unwrap();
+        assert_eq!(ticket.len(), len);
+        let now = carthago_crypto::time::now_unix();
+        let verified = carthago_crypto::verify_ticket(
+            &[carthago_crypto::ticket_key(SERVER_KEY)],
+            ticket,
+            now,
+            carthago_crypto::DEFAULT_LEEWAY_SECS,
+        )
+        .expect("ticket verifies");
+        assert_eq!(verified.tenant, "demo");
+        assert_eq!(verified.player_hash, "alice");
+        assert_eq!(verified.device_id, "dev-1");
+    }
+}

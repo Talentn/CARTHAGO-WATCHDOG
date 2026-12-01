@@ -135,6 +135,10 @@ class GameServer {
     return a;
   }
   CarthagoGsResult release(const char* session_id) const { return carthago_gs_release(gs_, session_id); }
+  CarthagoGsResult issue_ticket(const char* player_hash, const char* device_id, uint32_t ttl_secs, char* out_buf,
+                                size_t* out_len) const {
+    return carthago_gs_issue_ticket(gs_, player_hash, device_id, ttl_secs, out_buf, out_len);
+  }
   bool link_up() const { return carthago_gs_link_up(gs_) == 1; }
 
   // The next event, if there is one. Call every server frame until it returns false.

@@ -102,7 +102,7 @@ func (s *story) signIn(name, onPC string) (*actor, error) {
 		dk = simclient.NewDeviceKey()
 		s.pcs[onPC] = dk
 	}
-	p, every, err := simclient.SignIn(s.ctx, s.gw.ClientURL(), localgw.Tenant, name, s.gw.Identity, dk)
+	p, every, err := simclient.SignIn(s.ctx, s.gw.ClientURL(), localgw.Tenant, name, s.gw.Identity, dk, simclient.Ticket(localgw.ServerKey, localgw.Tenant, name, dk))
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +388,8 @@ func (s *story) certain() error {
 	s.say("The ban ends by itself on %s unless a reviewer confirms, extends or lifts it: the gateway never bans without an end.", b.ExpiresAt.UTC().Format("2006-01-02"))
 	// The ban holds: the account is refused, and so is a new account on the same PC.
 	for _, try := range []struct{ name, pc string }{{"zied", "zied"}, {"zied2", "zied"}} {
-		if _, _, err := simclient.SignIn(s.ctx, s.gw.ClientURL(), localgw.Tenant, try.name, s.gw.Identity, s.pcs[try.pc]); !errors.Is(err, simclient.ErrBanned) {
+		if _, _, err := simclient.SignIn(s.ctx, s.gw.ClientURL(), localgw.Tenant, try.name, s.gw.Identity, s.pcs[try.pc],
+			simclient.Ticket(localgw.ServerKey, localgw.Tenant, try.name, s.pcs[try.pc])); !errors.Is(err, simclient.ErrBanned) {
 			return fmt.Errorf("%s signed in on the banned PC (%v)", try.name, err)
 		}
 	}

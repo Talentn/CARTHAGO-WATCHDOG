@@ -336,7 +336,8 @@ func (s *Service) flag(ctx context.Context, f store.EconomyFlag) (ref string, sh
 	if f.Certain && s.ban != nil {
 		// The device key of the player's latest session is banned with the account, as
 		// for any other ban.
-		sess := store.Session{TenantID: f.TenantID, PlayerHash: f.PlayerHash}
+		// The studio's own server named the player of every ledger entry.
+		sess := store.Session{TenantID: f.TenantID, PlayerHash: f.PlayerHash, Bound: true}
 		if rows, err := s.st.ListSessions(ctx, f.TenantID, store.SessionFilter{PlayerHash: f.PlayerHash, Limit: 1}); err == nil && len(rows) > 0 {
 			sess.DeviceID, sess.SessionID = rows[0].DeviceID, rows[0].SessionID
 		}

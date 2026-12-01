@@ -10,9 +10,11 @@ mod admit;
 pub mod decoy;
 pub mod gameplay;
 pub mod kick;
+mod ticket;
 mod verify;
 
 pub use admit::{Admission, AdmitError};
+pub use carthago_crypto::ticket::{TicketError, DEFAULT_TICKET_TTL_SECS, MAX_TICKET_TTL_SECS};
 pub use carthago_crypto::token::{Claims, TokenError};
 pub use carthago_proto::v1 as pb;
 pub use decoy::{DecoyPlanner, DecoyRules, DecoyView};
@@ -22,4 +24,5 @@ pub use gameplay::{
     MAX_MOTION_SAMPLES_PER_FLUSH, MAX_SOUNDS_PER_FLUSH, MAX_TEAM_INFO_PER_FLUSH, SCHEMA_V2,
 };
 pub use kick::{GsEvent, KickListener};
+pub use ticket::TicketIssuer;
 pub use verify::{PublicKeys, Verifier, VerifyError};

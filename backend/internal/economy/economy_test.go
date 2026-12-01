@@ -380,7 +380,7 @@ func TestShadowPoolMarksMoneyDirty(t *testing.T) {
 	}
 
 	// Another account on the caught player's device key.
-	f.bans.Connected(ctx, store.Session{SessionID: "s-alt", TenantID: "demo", PlayerHash: "alt", DeviceID: "dev-max"})
+	f.bans.Connected(ctx, store.Session{SessionID: "s-alt", TenantID: "demo", PlayerHash: "alt", DeviceID: "dev-max", Bound: true})
 	if m, _ := f.bans.Pooled(ctx, "demo", "alt"); m == nil {
 		t.Fatal("the alternate account is not in the pool")
 	}

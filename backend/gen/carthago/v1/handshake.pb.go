@@ -1427,8 +1427,20 @@ type Hello struct {
 	TpmEnrollment           *TpmEnrollment         `protobuf:"bytes,9,opt,name=tpm_enrollment,json=tpmEnrollment,proto3" json:"tpm_enrollment,omitempty"`
 	TpmAttestationAvailable bool                   `protobuf:"varint,10,opt,name=tpm_attestation_available,json=tpmAttestationAvailable,proto3" json:"tpm_attestation_available,omitempty"`
 	ClientTsMs              uint64                 `protobuf:"varint,11,opt,name=client_ts_ms,json=clientTsMs,proto3" json:"client_ts_ms,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Whose session this is, is the studio's word (proto/README.md, "Whose session").
+	// player_id_hash alone counts for nothing. A player ticket is that word for one
+	// sign-in: the studio's backend or game server made it, under a key derived from the
+	// studio's server key, for a player it authenticated; it names the player id, the
+	// device key where the studio knew it, and an expiry, and the gateway accepts it
+	// once. The client passes on the text it was given.
+	PlayerTicket string `protobuf:"bytes,12,opt,name=player_ticket,json=playerTicket,proto3" json:"player_ticket,omitempty"`
+	// To come back after a lost connection: the session token of this device's earlier
+	// session, which was bound to player_id_hash. Read only without a player_ticket.
+	// With neither, the handshake is refused, or, where the studio allows sessions
+	// without an account, the session is unbound.
+	ResumeToken   string `protobuf:"bytes,13,opt,name=resume_token,json=resumeToken,proto3" json:"resume_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -1536,6 +1548,20 @@ func (x *Hello) GetClientTsMs() uint64 {
 		return x.ClientTsMs
 	}
 	return 0
+}
+
+func (x *Hello) GetPlayerTicket() string {
+	if x != nil {
+		return x.PlayerTicket
+	}
+	return ""
+}
+
+func (x *Hello) GetResumeToken() string {
+	if x != nil {
+		return x.ResumeToken
+	}
+	return ""
 }
 
 // go-attestation DecryptionEkChallenge (AK-to-EK binding without elevation).
@@ -2108,12 +2134,16 @@ func (x *Prove) GetDriverList() *DriverList {
 
 // First sealed server message.
 type Session struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionToken  string                 `protobuf:"bytes,1,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"` // PASETO v4.public
-	TrustLevel    uint32                 `protobuf:"varint,2,opt,name=trust_level,json=trustLevel,proto3" json:"trust_level,omitempty"`
-	AttestFlags   uint64                 `protobuf:"varint,3,opt,name=attest_flags,json=attestFlags,proto3" json:"attest_flags,omitempty"`
-	ExpiresAtMs   uint64                 `protobuf:"varint,4,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
-	Notes         []string               `protobuf:"bytes,5,rep,name=notes,proto3" json:"notes,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	SessionToken string                 `protobuf:"bytes,1,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"` // PASETO v4.public
+	TrustLevel   uint32                 `protobuf:"varint,2,opt,name=trust_level,json=trustLevel,proto3" json:"trust_level,omitempty"`
+	AttestFlags  uint64                 `protobuf:"varint,3,opt,name=attest_flags,json=attestFlags,proto3" json:"attest_flags,omitempty"`
+	ExpiresAtMs  uint64                 `protobuf:"varint,4,opt,name=expires_at_ms,json=expiresAtMs,proto3" json:"expires_at_ms,omitempty"`
+	Notes        []string               `protobuf:"bytes,5,rep,name=notes,proto3" json:"notes,omitempty"`
+	// The session is bound to the account in its token: the studio vouched for it. False:
+	// the session belongs to no account, its token names a device ("unbound:<device id>")
+	// and a game server that asks for an account refuses it.
+	PlayerBound   bool `protobuf:"varint,6,opt,name=player_bound,json=playerBound,proto3" json:"player_bound,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2181,6 +2211,13 @@ func (x *Session) GetNotes() []string {
 		return x.Notes
 	}
 	return nil
+}
+
+func (x *Session) GetPlayerBound() bool {
+	if x != nil {
+		return x.PlayerBound
+	}
+	return false
 }
 
 type Finding struct {
@@ -3887,7 +3924,7 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\belevated\x18\x02 \x01(\bR\belevated\x12\x1f\n" +
 	"\vtpm_present\x18\x03 \x01(\bR\n" +
 	"tpmPresent\x12)\n" +
-	"\x10tpm_manufacturer\x18\x04 \x01(\tR\x0ftpmManufacturer\"\xd9\x03\n" +
+	"\x10tpm_manufacturer\x18\x04 \x01(\tR\x0ftpmManufacturer\"\xa1\x04\n" +
 	"\x05Hello\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x1f\n" +
 	"\vsdk_version\x18\x02 \x01(\tR\n" +
@@ -3903,7 +3940,9 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"\x19tpm_attestation_available\x18\n" +
 	" \x01(\bR\x17tpmAttestationAvailable\x12 \n" +
 	"\fclient_ts_ms\x18\v \x01(\x04R\n" +
-	"clientTsMs\"p\n" +
+	"clientTsMs\x12#\n" +
+	"\rplayer_ticket\x18\f \x01(\tR\fplayerTicket\x12!\n" +
+	"\fresume_token\x18\r \x01(\tR\vresumeToken\"p\n" +
 	"\vEkChallenge\x12#\n" +
 	"\robject_public\x18\x01 \x01(\fR\fobjectPublic\x12\x1c\n" +
 	"\tduplicate\x18\x02 \x01(\fR\tduplicate\x12\x1e\n" +
@@ -3953,14 +3992,15 @@ const file_carthago_v1_handshake_proto_rawDesc = "" +
 	"device_sig\x18\x01 \x01(\fR\tdeviceSig\x12:\n" +
 	"\vattestation\x18\x02 \x01(\v2\x18.carthago.v1.TpmEvidenceR\vattestation\x128\n" +
 	"\vdriver_list\x18\x03 \x01(\v2\x17.carthago.v1.DriverListR\n" +
-	"driverList\"\xac\x01\n" +
+	"driverList\"\xcf\x01\n" +
 	"\aSession\x12#\n" +
 	"\rsession_token\x18\x01 \x01(\tR\fsessionToken\x12\x1f\n" +
 	"\vtrust_level\x18\x02 \x01(\rR\n" +
 	"trustLevel\x12!\n" +
 	"\fattest_flags\x18\x03 \x01(\x04R\vattestFlags\x12\"\n" +
 	"\rexpires_at_ms\x18\x04 \x01(\x04R\vexpiresAtMs\x12\x14\n" +
-	"\x05notes\x18\x05 \x03(\tR\x05notes\"\x84\x01\n" +
+	"\x05notes\x18\x05 \x03(\tR\x05notes\x12!\n" +
+	"\fplayer_bound\x18\x06 \x01(\bR\vplayerBound\"\x84\x01\n" +
 	"\aFinding\x12\x10\n" +
 	"\x03job\x18\x01 \x01(\tR\x03job\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\rR\x04code\x12\f\n" +

@@ -181,22 +181,34 @@ func (s *SQLite) UpsertDevice(ctx context.Context, d *Device) error {
 }
 
 func (s *SQLite) PutSession(ctx context.Context, x *Session) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (session_id, tenant_id, player_hash, device_id, trust_level, attest_flags, state, kick_reason, created_ms, expires_ms, last_heartbeat_ms, heartbeats)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (session_id, tenant_id, player_hash, device_id, trust_level, attest_flags, state, kick_reason, created_ms, expires_ms, last_heartbeat_ms, heartbeats, player_bound)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (session_id) DO UPDATE SET state = excluded.state, kick_reason = excluded.kick_reason, expires_ms = excluded.expires_ms,
 			last_heartbeat_ms = excluded.last_heartbeat_ms, heartbeats = excluded.heartbeats, trust_level = excluded.trust_level, attest_flags = excluded.attest_flags`,
 		x.SessionID, x.TenantID, x.PlayerHash, x.DeviceID, x.TrustLevel, int64(x.AttestFlags), string(x.State), x.KickReason, // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
-		ms(x.CreatedAt), ms(x.ExpiresAt), ms(x.LastHeartbeat), int64(x.Heartbeats)) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
+		ms(x.CreatedAt), ms(x.ExpiresAt), ms(x.LastHeartbeat), int64(x.Heartbeats), x.Bound) // #nosec G115 -- SQLite has no unsigned integers: a uint64 is stored as its bit pattern and read back the same way
 	return err
+}
+
+func (s *SQLite) SpendTicket(ctx context.Context, tenant, nonce string, expires, now time.Time) (bool, error) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM spent_tickets WHERE expires_ms < ?`, ms(now)); err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO spent_tickets (tenant_id, nonce, expires_ms) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, tenant, nonce, ms(expires))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (s *SQLite) GetSession(ctx context.Context, id string) (*Session, error) {
 	x := Session{SessionID: id}
 	var flags, hb, created, expires, last int64
 	var state string
-	err := s.db.QueryRowContext(ctx, `SELECT tenant_id, player_hash, device_id, trust_level, attest_flags, state, kick_reason, created_ms, expires_ms, last_heartbeat_ms, heartbeats
+	err := s.db.QueryRowContext(ctx, `SELECT tenant_id, player_hash, device_id, trust_level, attest_flags, state, kick_reason, created_ms, expires_ms, last_heartbeat_ms, heartbeats, player_bound
 		FROM sessions WHERE session_id = ?`, id).
-		Scan(&x.TenantID, &x.PlayerHash, &x.DeviceID, &x.TrustLevel, &flags, &state, &x.KickReason, &created, &expires, &last, &hb)
+		Scan(&x.TenantID, &x.PlayerHash, &x.DeviceID, &x.TrustLevel, &flags, &state, &x.KickReason, &created, &expires, &last, &hb, &x.Bound)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -211,7 +223,7 @@ func (s *SQLite) GetSession(ctx context.Context, id string) (*Session, error) {
 // ActiveSessions returns every session the database holds as active, for all tenants:
 // what a gateway reads back when it starts (gateway.Manager.Recover).
 func (s *SQLite) ActiveSessions(ctx context.Context) ([]Session, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT session_id, tenant_id, player_hash, device_id, trust_level, attest_flags, kick_reason, created_ms, expires_ms, last_heartbeat_ms, heartbeats
+	rows, err := s.db.QueryContext(ctx, `SELECT session_id, tenant_id, player_hash, device_id, trust_level, attest_flags, kick_reason, created_ms, expires_ms, last_heartbeat_ms, heartbeats, player_bound
 		FROM sessions WHERE state = ? ORDER BY created_ms`, string(SessionActive))
 	if err != nil {
 		return nil, err
@@ -221,7 +233,7 @@ func (s *SQLite) ActiveSessions(ctx context.Context) ([]Session, error) {
 	for rows.Next() {
 		x := Session{State: SessionActive}
 		var flags, hb, created, expires, last int64
-		if err := rows.Scan(&x.SessionID, &x.TenantID, &x.PlayerHash, &x.DeviceID, &x.TrustLevel, &flags, &x.KickReason, &created, &expires, &last, &hb); err != nil {
+		if err := rows.Scan(&x.SessionID, &x.TenantID, &x.PlayerHash, &x.DeviceID, &x.TrustLevel, &flags, &x.KickReason, &created, &expires, &last, &hb, &x.Bound); err != nil {
 			return nil, err
 		}
 		x.AttestFlags, x.Heartbeats = uint64(flags), uint64(hb) // #nosec G115 -- both were stored from a uint64 as its bit pattern (PutSession)

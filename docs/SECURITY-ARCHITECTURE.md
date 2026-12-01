@@ -38,10 +38,21 @@ there".
 
 The gateway keeps the two apart:
 
+- **Studio-vouched account binding.** The `player_id_hash` a client claims in `Hello` is
+  never trusted by itself. By default (`-player-tickets <studio>=required`), the gateway
+  opens a session only with a single-use, short-lived player ticket signed by the studio's
+  server key (or a `resume_token` from the same device's earlier bound session). Single-use
+  nonces are persisted in SQLite (`spent_tickets`) until expiry so replays fail across
+  restarts. In opt-out `optional` mode, a session without a ticket is stored as
+  `unbound:<device_id>` (`player_bound = false`), produces no evidence or bans against any
+  account, and is refused by game servers (`wrong_player`).
 - Every piece of evidence records who observed it (`client`, `gateway` or `game_server`),
   the mechanism, and the trust level of the session it came from.
 - A single client report is at most *strong* evidence. Reaching the default threshold for
-  the gateway to act needs strong evidence from two independent mechanisms.
+  the gateway to act needs strong evidence from two independent mechanisms. When
+  `-ban-policy=enforce` is enabled, a per-studio hourly ban cap (`-ban-max-per-hour`,
+  default 20) downgrades any excess automatic bans into review proposals and logs an
+  `ERROR` alert (`alert=ban_cap`).
 - What the gateway establishes itself (a missing heartbeat, a wrong answer to a challenge,
   a balance the ledger does not explain) is recorded with the gateway as its observer.
 

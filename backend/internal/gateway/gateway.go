@@ -33,6 +33,9 @@ type Config struct {
 	// so a studio can replace a key with an overlap period. A tenant must also be in
 	// Tenants.
 	MoreServerKeys map[string][]string
+	// PlayerTickets says, per tenant, what a client handshake must present for its
+	// player id (tickets.go). A tenant that is not named is TicketsRequired.
+	PlayerTickets map[string]TicketMode
 
 	HeartbeatInterval time.Duration
 	HeartbeatTimeout  time.Duration

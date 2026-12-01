@@ -45,6 +45,7 @@ typedef int32_t CarthagoResult;
  * or this device's key is banned. carthago_get_ban has the reference. */
 #define CARTHAGO_ERR_BANNED 9
 #define CARTHAGO_ERR_NOT_BANNED 10
+#define CARTHAGO_ERR_NOT_READY 11
 #define CARTHAGO_ERR_INTERNAL 99
 
 /* CarthagoConfig.flags */
@@ -187,10 +188,21 @@ uint32_t carthago_abi_version(void);
 const char* carthago_sdk_version(void);
 /* Returns immediately; scheduler and device identity start on the SDK thread. */
 CarthagoResult carthago_init(const CarthagoConfig* cfg);
-/* Handshake with the gateway; on_ready runs on the SDK thread, exactly once per call that
- * returned CARTHAGO_OK: when the handshake completes or fails, or when the request is
- * abandoned by carthago_shutdown. */
+/* Handshake with the gateway without a player ticket (accepted only when the gateway
+ * allows optional tickets for this tenant); on_ready runs on the SDK thread, exactly once
+ * per call that returned CARTHAGO_OK: when the handshake completes or fails, or when the
+ * request is abandoned by carthago_shutdown. */
 CarthagoResult carthago_begin_session(const char* player_id_hash, CarthagoSessionCb on_ready, void* user);
+/* Handshake with the gateway using a studio-issued single-use player ticket (issued by
+ * carthago_gs_issue_ticket or the studio's login backend). Required by default. */
+CarthagoResult carthago_begin_session_with_ticket(const char* player_id_hash, const char* player_ticket, CarthagoSessionCb on_ready, void* user);
+/* Supplies a fresh player ticket for the next automatic reconnect attempt (or clears a
+ * pending one when NULL or empty). */
+CarthagoResult carthago_set_player_ticket(const char* player_ticket);
+/* Copies the hex id of this device's key (32 hex chars + NUL, so 33 bytes are enough)
+ * once the SDK thread has opened it; returns CARTHAGO_ERR_NOT_READY before then. Send
+ * this to the studio's login backend when requesting a device-bound player ticket. */
+CarthagoResult carthago_get_device_id(char* buf, size_t* len);
 /* Copies the session token to forward to the game server. *len: in = buffer size,
  * out = token length (or the required size incl. NUL on CARTHAGO_ERR_BUFFER_TOO_SMALL). */
 CarthagoResult carthago_get_session_token(char* buf, size_t* len);

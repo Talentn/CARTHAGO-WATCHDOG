@@ -32,6 +32,22 @@ func NewDeviceKey() DeviceKey {
 	return DeviceKey{pub, priv}
 }
 
+// ID is the device id the gateway knows this key by.
+func (k DeviceKey) ID() string {
+	return protocol.DeviceID(uint8(pb.DeviceKeyAlg_DEVICE_KEY_ALG_ED25519_SOFTWARE), k.pub)
+}
+
+// Ticket is the player ticket a studio's backend gives a player it has authenticated,
+// for a sign-in on this PC: under the ticket key of the studio's server key, for this
+// device key, valid for the default lifetime from now.
+func Ticket(serverKey, tenant, name string, dk DeviceKey) string {
+	t, err := protocol.IssueTicket(protocol.TicketKey(serverKey), protocol.NewTicket(tenant, name, dk.ID(), time.Now(), protocol.DefaultTicketLifetime))
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
 var ErrBanned = errors.New("refused: banned")
 
 // Player is one simulated game client: a real session with the gateway that sends a
@@ -252,7 +268,10 @@ func (p *Player) Play(ctx context.Context, every time.Duration) {
 
 // SignIn runs the client handshake for an account on a PC. It returns ErrBanned when the
 // gateway answers with a ban refusal instead of a session.
-func SignIn(ctx context.Context, url, tenant, name string, identity ed25519.PublicKey, dk DeviceKey) (*Player, time.Duration, error) {
+// ticket is the player ticket the studio gave the client for this sign-in (Ticket makes
+// one, as the studio's backend would); with an empty one the session is unbound (or
+// refused if the studio requires tickets).
+func SignIn(ctx context.Context, url, tenant, name string, identity ed25519.PublicKey, dk DeviceKey, ticket string) (*Player, time.Duration, error) {
 	ws, _, err := websocket.Dial(ctx, url, nil)
 	if err != nil {
 		return nil, 0, err
@@ -267,6 +286,7 @@ func SignIn(ctx context.Context, url, tenant, name string, identity ed25519.Publ
 	hello, _ := proto.Marshal(&pb.Hello{
 		ProtocolVersion: protocol.ProtocolVersion, SdkVersion: SDKVersion, TenantId: tenant, BuildId: "sim", ClientEphPub: ephPub,
 		DeviceKey: &pb.DeviceKey{Alg: pb.DeviceKeyAlg_DEVICE_KEY_ALG_ED25519_SOFTWARE, PublicKey: dk.pub}, PlayerIdHash: name, ClientTsMs: uint64(time.Now().UnixMilli()),
+		PlayerTicket: ticket,
 	})
 	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{protocol.FrameHello}, hello...)); err != nil {
 		return fail(err)

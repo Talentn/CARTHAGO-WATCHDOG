@@ -43,6 +43,7 @@ typedef int32_t CarthagoGsResult;
  * is kept and sent with the next flush. Past 32 kept batches the oldest is dropped. */
 #define CARTHAGO_GS_ERR_QUEUE_FULL (-4)
 #define CARTHAGO_GS_ERR_INTERNAL (-5)
+#define CARTHAGO_GS_ERR_BUFFER_TOO_SMALL (-6)
 /* carthago_gs_admit refusals. Do not admit the player. */
 #define CARTHAGO_GS_REJECT_MALFORMED (-10)
 #define CARTHAGO_GS_REJECT_UNKNOWN_KEY (-11) /* signed by a key that is not in public_keys_json: refresh it */
@@ -146,6 +147,14 @@ const char* carthago_gs_result_name(CarthagoGsResult code);
  * reconnect, in the background. The strings are copied. */
 CarthagoGsResult carthago_gs_create(const CarthagoGsConfig* config, CarthagoGs** out);
 void carthago_gs_destroy(CarthagoGs* gs);
+
+/* Issues a short-lived, single-use player ticket for player_hash (and optional device_id,
+ * which may be NULL) using the configured server_key. ttl_secs == 0 uses the 5-minute
+ * default (max 900 s). *out_len is the buffer size on entry and the length written
+ * (excluding NUL) on CARTHAGO_GS_OK, or the size needed (including NUL) on
+ * CARTHAGO_GS_ERR_BUFFER_TOO_SMALL (1025 bytes is always enough). Returns
+ * CARTHAGO_GS_ERR_NOT_CONFIGURED when CarthagoGsConfig.server_key was NULL. */
+CarthagoGsResult carthago_gs_issue_ticket(const CarthagoGs* gs, const char* player_hash, const char* device_id, uint32_t ttl_secs, char* out_buf, size_t* out_len);
 
 /* Admission. token is what the player's client sent (carthago_get_session_token on the
  * client); player_hash is the account this connection authenticated as by the game's own

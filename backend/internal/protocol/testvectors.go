@@ -175,10 +175,17 @@ func BuildTokenVectors() (*TokenVectors, error) {
 	if err != nil {
 		return nil, err
 	}
+	bound := renewed
+	bound.PlayerBound = true
+	boundTok, err := SignToken(sk, bound)
+	if err != nil {
+		return nil, err
+	}
 	at := FormatTime(vectorEpoch.Add(time.Minute))
 	v.Valid = []TokenCase{
 		{Name: "ranked_device", Claims: &claims, Token: tok, VerifyAt: at},
 		{Name: "ranked_device_with_attested_at", Claims: &renewed, Token: renewedTok, VerifyAt: at},
+		{Name: "player_bound_by_a_ticket", Claims: &bound, Token: boundTok, VerifyAt: at},
 		{Name: "software_device_unusual_chars", Claims: &soft, Token: softTok, VerifyAt: at},
 		{Name: "within_exp_leeway", Claims: &claims, Token: tok, VerifyAt: FormatTime(vectorEpoch.Add(15*time.Minute + 29*time.Second))},
 	}

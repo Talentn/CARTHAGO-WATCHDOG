@@ -113,7 +113,7 @@ func (s *sim) signIn(name, pc string) (*player, error) {
 		dk = newDeviceKey()
 		s.pcs[pc] = dk
 	}
-	p, every, err := signIn(s.ctx, s.ws, demoTenant, name, s.local.identity, dk)
+	p, every, err := signIn(s.ctx, s.ws, demoTenant, name, s.local.identity, dk, ticketFor(s.key, demoTenant, name, dk))
 	if err != nil {
 		return nil, err
 	}
@@ -616,7 +616,7 @@ func (s *sim) landed() (string, error) {
 	// The account, the second account and a third one on that PC are all refused.
 	var refused []string
 	for _, n := range []string{"kex", "kex2", "kex3"} {
-		_, _, err := signIn(s.ctx, s.ws, demoTenant, n, s.local.identity, s.pcs["kex"])
+		_, _, err := signIn(s.ctx, s.ws, demoTenant, n, s.local.identity, s.pcs["kex"], ticketFor(s.key, demoTenant, n, s.pcs["kex"]))
 		if !errors.Is(err, errBanned) {
 			return "", fmt.Errorf("%s signs in after the ban: %v, want the ban refusal", n, err)
 		}

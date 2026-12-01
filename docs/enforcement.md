@@ -81,6 +81,18 @@ What no setting changes:
 - **The gateway never bans without an end.** There is no policy value for it, the decision
   function has no such action, the ban service gives its own bans an end, and the store
   refuses an automatic ban without an end or with one more than 30 days away.
+- **Unbound sessions never accrue evidence or bans.** A session is bound to an account only
+  by a studio-signed player ticket (or a resume token from an earlier bound session on the
+  same device). In `-player-tickets <studio>=optional` mode, an unbound session's player is
+  `unbound:<device_id>` and its evidence is ignored by the ban policy and shadow pool.
+- **Per-studio hourly ban cap (`-ban-max-per-hour`, default 20, max 1000).** Under
+  `-ban-policy=enforce`, once a studio reaches the hourly cap on automatic bans, further
+  automatic decisions in that rolling hour are downgraded to review proposals instead of
+  banning, logged at `ERROR` (`alert=ban_cap`), and counted in
+  `carthago_bans_capped_total`. Under `-ban-policy=review`, proposals past the hourly cap
+  are skipped (the evidence stays on record) and counted in
+  `carthago_ban_proposals_capped_total`. Setting `-ban-max-per-hour 0` disables the cap
+  only if explicitly chosen.
 - **Uncertain evidence never counts.** Statistical, behavioural, advisory, health and
   environment evidence, and anything below strong or expired, is not read by the decision.
 - **Every decision is kept.** A ban or proposal the gateway makes stores the policy, the

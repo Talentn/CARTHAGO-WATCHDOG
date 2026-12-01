@@ -94,7 +94,17 @@ func handshake(t *testing.T, e *env, dk deviceKey, corruptSig bool) (*testClient
 	return handshakeAs(t, e, dk, "player-1", corruptSig)
 }
 
-func handshakeAs(t *testing.T, e *env, dk deviceKey, player string, corruptSig bool) (*testClient, error) {
+func ticketFor(player string, dk deviceKey) string {
+	t, err := protocol.IssueTicket(protocol.TicketKey(serverKey), protocol.NewTicket("demo", player, deviceIDOf(dk), time.Now(), protocol.DefaultTicketLifetime))
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+func deviceIDOf(dk deviceKey) string { return protocol.DeviceID(uint8(dk.alg), dk.pub) }
+
+func handshakeAs(t *testing.T, e *env, dk deviceKey, player string, corruptSig bool, change ...func(*pb.Hello)) (*testClient, error) {
 	ctx := context.Background()
 	ws, _, err := websocket.Dial(ctx, e.url("/v1/client"), e.dial)
 	if err != nil {
@@ -104,14 +114,22 @@ func handshakeAs(t *testing.T, e *env, dk deviceKey, player string, corruptSig b
 	eph := make([]byte, 32)
 	rand.Read(eph)
 	ephPub, _ := protocol.X25519Public(eph)
-	hello, _ := proto.Marshal(&pb.Hello{
+	h := &pb.Hello{
 		ProtocolVersion: 1, SdkVersion: "test", TenantId: "demo", BuildId: "b1", ClientEphPub: ephPub,
 		DeviceKey: &pb.DeviceKey{Alg: dk.alg, PublicKey: dk.pub}, PlayerIdHash: player, ClientTsMs: uint64(time.Now().UnixMilli()),
-	})
+		PlayerTicket: ticketFor(player, dk),
+	}
+	for _, f := range change {
+		f(h)
+	}
+	hello, _ := proto.Marshal(h)
 	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{protocol.FrameHello}, hello...)); err != nil {
 		t.Fatal(err)
 	}
 	_, data, err := ws.Read(ctx)
+	if err != nil && len(change) > 0 {
+		return nil, err
+	}
 	if err != nil || data[0] != protocol.FrameChallenge {
 		t.Fatalf("challenge: %v", err)
 	}

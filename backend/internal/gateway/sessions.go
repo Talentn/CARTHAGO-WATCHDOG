@@ -50,6 +50,10 @@ func newSessionMetrics(r *metrics.Registry) sessionMetrics {
 	}
 }
 
+// reasonHeartbeatTimeout ends a session whose client stopped sending heartbeats: the one
+// ending a client may come back from without the studio's word (tickets.go).
+const reasonHeartbeatTimeout = "heartbeat_timeout"
+
 // kickClass is the reason of a kick without what follows a colon (the rule name of an
 // integrity kick), so the series stay a closed set.
 func kickClass(reason string) string {
@@ -120,7 +124,7 @@ func (m *Manager) Start(rec store.Session, timeout time.Duration) error {
 	// gets its deadline from the next process (Recover).
 	if !m.stopped {
 		ls.deadline = time.Now().Add(timeout)
-		ls.timer = time.AfterFunc(timeout, func() { m.kick(rec.SessionID, "heartbeat_timeout", true) })
+		ls.timer = time.AfterFunc(timeout, func() { m.kick(rec.SessionID, reasonHeartbeatTimeout, true) })
 	}
 	m.mu.Unlock()
 	m.met.started.With().Inc()
@@ -174,7 +178,7 @@ func (m *Manager) Recover(ctx context.Context, grace time.Duration) (int, error)
 		id := rec.SessionID
 		after := grace + time.Duration(n)*step
 		ls := &liveSession{rec: rec, timeout: after, recovered: true, deadline: time.Now().Add(after)}
-		ls.timer = time.AfterFunc(after, func() { m.kick(id, "heartbeat_timeout", true) })
+		ls.timer = time.AfterFunc(after, func() { m.kick(id, reasonHeartbeatTimeout, true) })
 		m.sessions[id] = ls
 		m.active++
 		n++

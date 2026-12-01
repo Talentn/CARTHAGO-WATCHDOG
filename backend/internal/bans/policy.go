@@ -55,7 +55,15 @@ type Policy struct {
 	MinTier analyzer.Tier
 	// Duration is how long a ban of ModeEnforce lasts from the moment it takes effect.
 	Duration time.Duration
+	// MaxPerHour is how many bans the gateway makes by itself for one studio in an
+	// hour, and how many proposals it writes; 0 is DefaultMaxPerHour. Past it, a ban
+	// becomes a proposal for a reviewer, and a proposal is not written (Service.Consider).
+	MaxPerHour int
 }
+
+// DefaultMaxPerHour is the hourly cap on a studio's automatic bans, and on its proposals,
+// when the operator names none. Past the cap a person decides.
+const DefaultMaxPerHour = 20
 
 // DefaultDuration is how long an automatic ban lasts when the policy names no duration,
 // and how long a person's ban lasts when the person names none.
@@ -79,15 +87,27 @@ func (p Policy) Validate() error {
 	if p.Duration <= 0 || p.Duration > store.MaxAutomaticBan {
 		return fmt.Errorf("ban policy: an automatic ban lasts between a moment and %s", store.MaxAutomaticBan)
 	}
+	if p.MaxPerHour < 0 || p.MaxPerHour > maxPerHourLimit {
+		return fmt.Errorf("ban policy: the hourly cap is between 1 and %d", maxPerHourLimit)
+	}
 	return nil
+}
+
+const maxPerHourLimit = 1000
+
+func (p Policy) perHour() int {
+	if p.MaxPerHour <= 0 {
+		return DefaultMaxPerHour
+	}
+	return p.MaxPerHour
 }
 
 func (p Policy) String() string {
 	switch p.Mode {
 	case ModeReview:
-		return "review: a ban is proposed to reviewers when evidence is " + p.MinTier.String() + " or better"
+		return fmt.Sprintf("review: a ban is proposed to reviewers when evidence is %s or better, at most %d proposals an hour for a studio", p.MinTier, p.perHour())
 	case ModeEnforce:
-		return fmt.Sprintf("enforce: a temporary ban of %s when evidence is %s or better", p.Duration, p.MinTier)
+		return fmt.Sprintf("enforce: a temporary ban of %s when evidence is %s or better, at most %d an hour for a studio (further ones are proposed to reviewers)", p.Duration, p.MinTier, p.perHour())
 	}
 	return "off: nothing is banned or proposed automatically"
 }
@@ -205,6 +225,9 @@ type Decision struct {
 	Mechanisms []string  `json:"mechanisms,omitempty"`
 	Counted    []Signal  `json:"counted,omitempty"`
 	Why        string    `json:"why"`
+	// Capped is set when the policy said ban and the studio's hourly cap on automatic
+	// bans was reached: the action is then a proposal, and this says so.
+	Capped string `json:"capped,omitempty"`
 
 	tier     analyzer.Tier
 	duration time.Duration
@@ -231,6 +254,13 @@ func Decide(p Policy, signals []Signal, now time.Time) Decision {
 		d.Action = ActionBan
 		d.duration = min(max(p.Duration, time.Minute), store.MaxAutomaticBan)
 		d.Why = fmt.Sprintf("the evidence is %s: %d signal(s) from %d independent mechanism(s); banned for %s, for a reviewer to confirm or lift", a.Tier, len(a.Counted), len(a.Mechanisms), d.duration)
+	}
+	return d
+}
+
+func (d Decision) capped(why string) Decision {
+	if d.Action == ActionBan {
+		d.Action, d.Capped = ActionPropose, why
 	}
 	return d
 }
@@ -273,6 +303,9 @@ func Replay(stored string) (was, again Decision, err error) {
 		return was, again, errors.New("decision record: the policy in it cannot be read")
 	}
 	again = Decide(Policy{Mode: mode, MinTier: tier, Duration: dur}, was.Counted, was.At)
+	if was.Capped != "" {
+		again = again.capped(was.Capped)
+	}
 	return was, again, nil
 }
 

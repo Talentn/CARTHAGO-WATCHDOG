@@ -133,10 +133,17 @@ func newKey(tpmClaim bool) deviceKey {
 	}}
 }
 
-func handshake(ctx context.Context, url, tenant, player string, identity ed25519.PublicKey, dk deviceKey) (*client, error) {
+func handshake(ctx context.Context, url, tenant, player, serverKey string, identity ed25519.PublicKey, dk deviceKey) (*client, error) {
 	ws, _, err := websocket.Dial(ctx, url, nil)
 	if err != nil {
 		return nil, err
+	}
+	ticket := ""
+	if serverKey != "" {
+		deviceID := protocol.DeviceID(uint8(dk.alg), dk.pub) // #nosec G115 -- one of the two device key algorithms of the protocol
+		if ticket, err = protocol.IssueTicket(protocol.TicketKey(serverKey), protocol.NewTicket(tenant, player, deviceID, time.Now(), protocol.DefaultTicketLifetime)); err != nil {
+			return nil, err
+		}
 	}
 	eph := make([]byte, 32)
 	rand.Read(eph)
@@ -144,6 +151,7 @@ func handshake(ctx context.Context, url, tenant, player string, identity ed25519
 	hello, _ := proto.Marshal(&pb.Hello{
 		ProtocolVersion: protocol.ProtocolVersion, SdkVersion: "carthago-sim", TenantId: tenant, BuildId: "sim", ClientEphPub: ephPub,
 		DeviceKey: &pb.DeviceKey{Alg: dk.alg, PublicKey: dk.pub}, PlayerIdHash: player, ClientTsMs: uint64(time.Now().UnixMilli()),
+		PlayerTicket: ticket,
 	})
 	if err := ws.Write(ctx, websocket.MessageBinary, append([]byte{protocol.FrameHello}, hello...)); err != nil {
 		return nil, err
@@ -249,8 +257,8 @@ type ready struct {
 	sessionID string
 }
 
-func run(ctx context.Context, url, tenant string, identity ed25519.PublicKey, p player, done chan<- ready) {
-	c, err := handshake(ctx, url, tenant, p.hash, identity, newKey(p.profile == "tpm"))
+func run(ctx context.Context, url, tenant, serverKey string, identity ed25519.PublicKey, p player, done chan<- ready) {
+	c, err := handshake(ctx, url, tenant, p.hash, serverKey, identity, newKey(p.profile == "tpm"))
 	if err != nil {
 		log.Printf("slot %d (%s): %v", p.slot, p.profile, err)
 		done <- ready{p: p}
@@ -330,6 +338,7 @@ func main() {
 	url := flag.String("gateway", "ws://127.0.0.1:8750/v1/client", "gateway client endpoint")
 	keysPath := flag.String("keys", "gateway-data/public-keys.json", "gateway public-keys.json (pins the identity key)")
 	tenant := flag.String("tenant", "demo", "tenant id")
+	serverKey := flag.String("server-key", "demo-server-key", "the tenant's server key: every session signs in with a player ticket issued under it; empty for sessions without a ticket")
 	profiles := flag.String("profiles", "clean,tpm,overlay,integrity,clock,input,clean,tpm", "comma-separated profile per slot")
 	duration := flag.Duration("duration", 90*time.Second, "how long to keep the sessions heartbeating")
 	sessionsOut := flag.String("sessions-out", "", "write slot/session lines here for gs-stub simulate --sessions")
@@ -422,7 +431,7 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			run(ctx, *url, *tenant, identity, p, done)
+			run(ctx, *url, *tenant, *serverKey, identity, p, done)
 		}()
 	}
 	var lines []string

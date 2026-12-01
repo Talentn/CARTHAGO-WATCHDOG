@@ -137,6 +137,7 @@ pub struct SessionReady {
     pub trust_level: u32,
     pub attest_flags: u64,
     pub notes: Vec<String>,
+    pub player_bound: bool,
 }
 
 pub type ReadyFn = Box<dyn FnOnce(Result<SessionReady, String>) + Send>;
@@ -184,6 +185,7 @@ const NOTICE_QUEUE: usize = 8;
 enum Cmd {
     Begin {
         player_id_hash: String,
+        player_ticket: String,
         on_ready: Ready,
     },
 }
@@ -191,10 +193,13 @@ enum Cmd {
 struct Inner {
     cfg: Config,
     jobs: Mutex<Option<JobFactory>>,
+    device_id: OnceLock<String>,
     session_id: Mutex<String>,
     sched: Mutex<Option<Scheduler>>,
     state: AtomicU32,
     token: Mutex<String>,
+    player_bound: AtomicBool,
+    pending_ticket: Mutex<Option<String>>,
     trust_level: AtomicU32,
     attest_flags: AtomicU64,
     frames: AtomicU64,
@@ -287,10 +292,13 @@ impl Runtime {
         let inner = Arc::new(Inner {
             cfg,
             jobs: Mutex::new(jobs),
+            device_id: OnceLock::new(),
             session_id: Mutex::new(String::new()),
             sched: Mutex::new(None),
             state: AtomicU32::new(State::Idle as u32),
             token: Mutex::new(String::new()),
+            player_bound: AtomicBool::new(false),
+            pending_ticket: Mutex::new(None),
             trust_level: AtomicU32::new(0),
             attest_flags: AtomicU64::new(0),
             frames: AtomicU64::new(0),
@@ -332,9 +340,21 @@ impl Runtime {
     }
 
     pub fn begin_session(&self, player_id_hash: String, on_ready: ReadyFn) -> bool {
+        self.begin_session_with_ticket(player_id_hash, String::new(), on_ready)
+    }
+
+    /// Starts a session using a studio-issued single-use player ticket. Required by
+    /// gateways with the default ticket policy; see `carthago_server::TicketIssuer`.
+    pub fn begin_session_with_ticket(
+        &self,
+        player_id_hash: String,
+        player_ticket: String,
+        on_ready: ReadyFn,
+    ) -> bool {
         match lock(&self.cmd).as_ref() {
             Some(tx) => match tx.send(Cmd::Begin {
                 player_id_hash,
+                player_ticket,
                 on_ready: Ready(Some(on_ready)),
             }) {
                 Ok(()) => true,
@@ -347,6 +367,20 @@ impl Runtime {
             },
             None => false,
         }
+    }
+
+    /// Supplies a fresh studio-issued player ticket for the next automatic reconnect
+    /// attempt (or clears a pending one when empty), useful when a connection was lost
+    /// longer than the previous session token's lifetime.
+    pub fn set_player_ticket(&self, player_ticket: String) {
+        *lock(&self.inner.pending_ticket) = (!player_ticket.is_empty()).then_some(player_ticket);
+    }
+
+    /// Hex id of this device's key (32 lowercase hex chars), available once the SDK thread
+    /// has opened the device identity. Send this to the studio's login backend when
+    /// requesting a device-bound player ticket.
+    pub fn device_id(&self) -> Option<String> {
+        self.inner.device_id.get().cloned()
     }
 
     /// Per-frame call: a counter and a non-blocking scheduler tick (skipped, never waited
@@ -601,6 +635,7 @@ fn sdk_thread(inner: Arc<Inner>, rx: Receiver<Cmd>) {
     let t_sched = t0.elapsed();
     let device = match DeviceIdentity::open(&inner.cfg.tenant_id, inner.cfg.allow_tpm) {
         Ok((d, why)) => {
+            let _ = inner.device_id.set(d.device_id());
             if let Some(why) = why {
                 inner.log(
                     LOG_WARN,
@@ -630,13 +665,14 @@ fn sdk_thread(inner: Arc<Inner>, rx: Receiver<Cmd>) {
         match cmd {
             Cmd::Begin {
                 player_id_hash,
+                player_ticket,
                 mut on_ready,
             } => match &device {
                 Some(d) => {
                     // A panic in one session must not end the SDK thread: later sessions
                     // would then be refused for the rest of the process.
                     if catch_unwind(AssertUnwindSafe(|| {
-                        run_session(&inner, d, player_id_hash, &mut on_ready)
+                        run_session(&inner, d, player_id_hash, player_ticket, &mut on_ready)
                     }))
                     .is_err()
                     {
@@ -809,6 +845,8 @@ enum End {
 enum OpenError {
     /// The gateway refused the player as banned; the refusal is stored for [`Runtime::ban`].
     Banned(String),
+    /// Could not connect to the gateway (no bytes exchanged; an unused ticket is still fresh).
+    Connect(String),
     Failed(String),
 }
 
@@ -818,12 +856,16 @@ fn open_session(
     inner: &Inner,
     device: &DeviceIdentity,
     player_id_hash: &str,
+    player_ticket: &str,
+    resume_token: &str,
 ) -> Result<session::Established, OpenError> {
     let params = session::Params {
         gateway_url: inner.cfg.gateway_url.clone(),
         tenant_id: inner.cfg.tenant_id.clone(),
         build_id: inner.cfg.build_id.clone(),
         player_id_hash: player_id_hash.to_owned(),
+        player_ticket: player_ticket.to_owned(),
+        resume_token: resume_token.to_owned(),
         server_identity: inner.cfg.server_identity,
         tls_pins: inner.cfg.tls_pins.clone(),
     };
@@ -848,10 +890,12 @@ fn open_session(
             *lock(&inner.ban) = Some(refusal);
             return Err(OpenError::Banned(msg));
         }
+        Err(session::SessionError::Connect(e)) => return Err(OpenError::Connect(e)),
         Err(e) => return Err(OpenError::Failed(e.to_string())),
     };
     *lock(&inner.ban) = None;
     *lock(&inner.token) = est.session.session_token.clone();
+    inner.player_bound.store(est.session.player_bound, Relaxed);
     *lock(&inner.session_id) = est
         .chan
         .session_id()
@@ -956,17 +1000,44 @@ fn reopen(
             }
             std::thread::sleep(left.min(Duration::from_millis(20)));
         }
-        match open_session(inner, device, player_id_hash) {
-            Ok(est) => return Some(est),
+        let fresh_ticket = lock(&inner.pending_ticket).clone().unwrap_or_default();
+        let (ticket, resume) = if !fresh_ticket.is_empty() {
+            (fresh_ticket, String::new())
+        } else if inner.player_bound.load(Relaxed) {
+            (String::new(), lock(&inner.token).clone())
+        } else {
+            (String::new(), String::new())
+        };
+        let clear_ticket = |used: &str| {
+            if !used.is_empty() {
+                let mut g = lock(&inner.pending_ticket);
+                if g.as_deref() == Some(used) {
+                    *g = None;
+                }
+            }
+        };
+        match open_session(inner, device, player_id_hash, &ticket, &resume) {
+            Ok(est) => {
+                clear_ticket(&ticket);
+                return Some(est);
+            }
             Err(OpenError::Banned(_)) => {
+                clear_ticket(&ticket);
                 inner.set_state(State::Banned);
                 inner.session_event(SessionEvent::Lost);
                 return None;
             }
-            Err(OpenError::Failed(e)) => inner.log(
+            Err(OpenError::Connect(e)) => inner.log(
                 LOG_WARN,
-                &format!("reconnect attempt {attempt} failed: {e}"),
+                &format!("reconnect attempt {attempt} failed: connect: {e}"),
             ),
+            Err(OpenError::Failed(e)) => {
+                clear_ticket(&ticket);
+                inner.log(
+                    LOG_WARN,
+                    &format!("reconnect attempt {attempt} failed: {e}"),
+                );
+            }
         }
         lock(&inner.conn).take();
     }
@@ -990,14 +1061,22 @@ fn run_session(
     inner: &Inner,
     device: &DeviceIdentity,
     player_id_hash: String,
+    player_ticket: String,
     on_ready: &mut Ready,
 ) {
     inner.set_state(State::Connecting);
-    let mut est = match open_session(inner, device, &player_id_hash) {
+    let mut est = match open_session(inner, device, &player_id_hash, &player_ticket, "") {
         Ok(e) => e,
         Err(OpenError::Banned(msg)) => {
             inner.set_state(State::Banned);
             on_ready.call(Err(msg));
+            return;
+        }
+        Err(OpenError::Connect(e)) => {
+            let e = format!("connect: {e}");
+            inner.set_state(State::Failed);
+            inner.log(LOG_ERROR, &format!("handshake failed: {e}"));
+            on_ready.call(Err(e));
             return;
         }
         Err(OpenError::Failed(e)) => {
@@ -1011,6 +1090,7 @@ fn run_session(
         trust_level: est.session.trust_level,
         attest_flags: est.session.attest_flags,
         notes: est.session.notes.clone(),
+        player_bound: est.session.player_bound,
     }));
     let mut rng = (Instant::now().elapsed().as_nanos() as u64)
         ^ 0x9e37_79b9_7f4a_7c15
@@ -1642,6 +1722,7 @@ mod tests {
                 trust_level: 3,
                 attest_flags: 0xfff,
                 attested_at: String::new(),
+                player_bound: true,
             },
         );
         trust_follows_token(&rt.inner, &other);
@@ -1831,6 +1912,7 @@ mod tests {
             trust_level: 1,
             attest_flags: 0,
             notes: Vec::new(),
+            player_bound: true,
         }));
         drop(r);
         assert!(rx.try_recv().unwrap().is_ok());
@@ -1856,6 +1938,82 @@ mod tests {
         assert_eq!(rt.status().last_ack_age_ms, u64::MAX);
         rt.set_kick_callback(None);
         let _ = heartbeat(&rt.inner);
+        rt.shutdown();
+    }
+
+    #[test]
+    fn begin_session_sends_ticket_and_reconnect_sends_resume_or_fresh_ticket() {
+        let gw = carthago_testgw::TestGateway::start();
+        let rt = Runtime::start(Config {
+            tenant_id: "demo".into(),
+            build_id: "test".into(),
+            gateway_url: gw.url(),
+            server_identity: gw.identity(),
+            tls_pins: Vec::new(),
+            allow_tpm: false,
+            log: None,
+            mitigations: MitigationProfile::Off,
+            input_monitor: false,
+            jobs: Some(Box::new(Vec::new)),
+            reconnect: Some(Reconnect {
+                max_attempts: 4,
+                base_delay: Duration::from_millis(20),
+                max_delay: Duration::from_millis(50),
+            }),
+        })
+        .unwrap();
+        let (ev_tx, ev_rx) = channel();
+        rt.set_session_callback(Some(Arc::new(move |e: &SessionEvent| {
+            let _ = ev_tx.send(e.clone());
+        })));
+        let (ready_tx, ready_rx) = channel();
+        assert!(rt.begin_session_with_ticket(
+            "alice".into(),
+            "ct1.initial-ticket".into(),
+            Box::new(move |r| {
+                let _ = ready_tx.send(r);
+            }),
+        ));
+        let ready = ready_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("ready")
+            .expect("session ok");
+        assert!(ready.player_bound);
+        assert_eq!(rt.device_id().map(|d| d.len()), Some(32));
+        let first_token = rt.token().expect("token");
+        assert_eq!(gw.tickets(), vec!["ct1.initial-ticket"]);
+        assert_eq!(gw.resumes(), vec![""]);
+
+        // Drop connection without a fresh ticket: reconnect must carry the previous
+        // bound session's token as resume_token.
+        gw.drop_connections();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match ev_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(SessionEvent::Restored { .. }) => break,
+                Ok(_) => {}
+                Err(e) => panic!("no Restored event: {e}"),
+            }
+        }
+        assert_eq!(gw.tickets(), vec!["ct1.initial-ticket", ""]);
+        assert_eq!(gw.resumes(), vec!["", first_token.as_str()]);
+
+        // Provide a fresh ticket before the next drop: reconnect prefers it over resume_token.
+        rt.set_player_ticket("ct1.fresh-ticket".into());
+        gw.drop_connections();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match ev_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(SessionEvent::Restored { .. }) => break,
+                Ok(_) => {}
+                Err(e) => panic!("no second Restored event: {e}"),
+            }
+        }
+        assert_eq!(
+            gw.tickets(),
+            vec!["ct1.initial-ticket", "", "ct1.fresh-ticket"]
+        );
+        assert_eq!(gw.resumes(), vec!["", first_token.as_str(), ""]);
         rt.shutdown();
     }
 }

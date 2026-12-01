@@ -33,12 +33,15 @@ func main() {
 	must(err)
 	self, err := sdkref.BuildVector()
 	must(err)
+	ticket, err := protocol.BuildTicketVectors()
+	must(err)
 	must(os.MkdirAll(*out, 0o755)) // #nosec G301 -- test vectors are public and committed to the repository
 	write(*out, "token.json", tok)
 	write(*out, "handshake.json", hs)
 	write(*out, "aead.json", aead)
 	write(*out, "notice.json", notice)
 	write(*out, "selfcheck.json", self)
+	write(*out, "ticket.json", ticket)
 }
 
 func write(dir, name string, v any) {

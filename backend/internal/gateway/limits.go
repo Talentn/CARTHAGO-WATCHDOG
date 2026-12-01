@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ const (
 	gsReadLimit      = 16 << 10  // a game server's Watch or Unwatch of one session id
 
 	maxShortString  = 128
+	maxResumeToken  = 2048 // a session token is under 700 bytes
 	maxTPMBlob      = 4 << 10
 	maxCertBytes    = 16 << 10
 	maxEKCerts      = 8
@@ -151,12 +153,24 @@ func printableASCII(s string) bool {
 // validateHello bounds every variable-length Hello field. Version, tenant, ephemeral key
 // and device key are checked by the caller.
 func validateHello(h *pb.Hello) error {
-	if n := len(h.PlayerIdHash); n == 0 || n > 128 {
+	// Without a ticket and without a token to resume from, the player id is not read:
+	// a session that is issued then belongs to no account.
+	n := len(h.PlayerIdHash)
+	if n > 128 || (n == 0 && (h.PlayerTicket != "" || h.ResumeToken != "")) {
 		return reject("bad_hello", "player_id_hash must be 1-128 bytes")
 	}
 	// The hash is logged, stored and shown in the dashboard.
 	if !printableASCII(h.PlayerIdHash) {
 		return reject("bad_hello", "player_id_hash must be printable ASCII without spaces")
+	}
+	if strings.HasPrefix(h.PlayerIdHash, protocol.UnboundPlayerPrefix) {
+		return reject("bad_hello", "player_id_hash cannot start with %q", protocol.UnboundPlayerPrefix)
+	}
+	if len(h.PlayerTicket) > protocol.MaxTicketLen {
+		return reject("bad_hello", "player_ticket longer than %d bytes", protocol.MaxTicketLen)
+	}
+	if len(h.ResumeToken) > maxResumeToken {
+		return reject("bad_hello", "resume_token longer than %d bytes", maxResumeToken)
 	}
 	for name, s := range map[string]string{"sdk_version": h.SdkVersion, "build_id": h.BuildId} {
 		if len(s) > maxShortString {

@@ -443,7 +443,8 @@ func TestGatewayRestartsUnderLiveSessions(t *testing.T) {
 	var old []*simclient.Player
 	for i := range players {
 		keys[i] = simclient.NewDeviceKey()
-		p, every, err := simclient.SignIn(ctx, "ws://"+first.addr+"/v1/client", "demo", fmt.Sprintf("player-%d", i), identity, keys[i])
+		name := fmt.Sprintf("player-%d", i)
+		p, every, err := simclient.SignIn(ctx, "ws://"+first.addr+"/v1/client", "demo", name, identity, keys[i], simclient.Ticket(demoServerKey, "demo", name, keys[i]))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -511,7 +512,8 @@ func TestGatewayRestartsUnderLiveSessions(t *testing.T) {
 	// connection; the third does not come back.
 	var fresh []*simclient.Player
 	for i := range players - 1 {
-		p, every, err := simclient.SignIn(ctx, "ws://"+second.addr+"/v1/client", "demo", fmt.Sprintf("player-%d", i), identity, keys[i])
+		name := fmt.Sprintf("player-%d", i)
+		p, every, err := simclient.SignIn(ctx, "ws://"+second.addr+"/v1/client", "demo", name, identity, keys[i], simclient.Ticket(demoServerKey, "demo", name, keys[i]))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -574,7 +576,8 @@ func TestGatewayRecoversAfterAKill(t *testing.T) {
 	identity := identityOf(t, data)
 	var ids []string
 	for i := range 2 {
-		p, every, err := simclient.SignIn(ctx, "ws://"+first.addr+"/v1/client", "demo", fmt.Sprintf("player-%d", i), identity, simclient.NewDeviceKey())
+		name, dk := fmt.Sprintf("player-%d", i), simclient.NewDeviceKey()
+		p, every, err := simclient.SignIn(ctx, "ws://"+first.addr+"/v1/client", "demo", name, identity, dk, simclient.Ticket(demoServerKey, "demo", name, dk))
 		if err != nil {
 			t.Fatal(err)
 		}

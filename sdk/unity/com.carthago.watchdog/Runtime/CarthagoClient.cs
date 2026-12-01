@@ -108,13 +108,48 @@ namespace Carthago
         }
 
         /// <summary><paramref name="playerIdHash"/> names the signed-in account: a stable
-        /// hash of the account id, printable ASCII without spaces, at most 128 bytes. The
-        /// game server must be given the same value when it admits the player.</summary>
+        /// hash of the account id, printable ASCII without spaces, at most 128 bytes. Only
+        /// accepted by gateways configured with optional tickets; pass a studio-issued
+        /// ticket via <see cref="BeginSessionWithTicket"/> otherwise.</summary>
         public static int BeginSession(string playerIdHash)
         {
             if (!initialized) return CarthagoNative.ErrNotInitialized;
             kickReason = null;
             return CarthagoNative.carthago_begin_session(CarthagoNative.Utf8(playerIdHash), IntPtr.Zero, IntPtr.Zero);
+        }
+
+        /// <summary>Starts a session using a studio-issued single-use player ticket
+        /// (<see cref="CarthagoGameServer.IssueTicket"/>). Required by default.</summary>
+        public static int BeginSessionWithTicket(string playerIdHash, string playerTicket)
+        {
+            if (!initialized) return CarthagoNative.ErrNotInitialized;
+            kickReason = null;
+            return CarthagoNative.carthago_begin_session_with_ticket(
+                CarthagoNative.Utf8(playerIdHash),
+                CarthagoNative.Utf8(playerTicket),
+                IntPtr.Zero,
+                IntPtr.Zero);
+        }
+
+        /// <summary>Supplies a fresh player ticket for the next automatic reconnect attempt
+        /// (or clears a pending one when null or empty).</summary>
+        public static int SetPlayerTicket(string playerTicket)
+        {
+            if (!initialized) return CarthagoNative.ErrNotInitialized;
+            return CarthagoNative.carthago_set_player_ticket(CarthagoNative.Utf8(playerTicket));
+        }
+
+        /// <summary>Hex id of this device's key (32 hex chars), or null until ready.</summary>
+        public static string DeviceId
+        {
+            get
+            {
+                if (!initialized) return null;
+                var buf = new byte[64];
+                var len = (UIntPtr)buf.Length;
+                int r = CarthagoNative.carthago_get_device_id(buf, ref len);
+                return r == CarthagoNative.Ok ? CarthagoNative.Text(buf) : null;
+            }
         }
 
         /// <summary>Once per frame. Never blocks and does not allocate.</summary>

@@ -39,6 +39,14 @@ func newService(t *testing.T) (*Service, *store.Memory, *ended, *time.Time) {
 // found puts strong client evidence of a rule on record for a session's player and then
 // puts the player before the ban policy, as the pipeline does.
 func (s *Service) found(sess store.Session, rule, summary string) Outcome {
+	sess.Bound = true
+	if ps, ok := s.st.(interface {
+		PutSession(context.Context, *store.Session) error
+	}); ok && sess.SessionID != "" {
+		if err := ps.PutSession(context.Background(), &sess); err != nil {
+			panic(err)
+		}
+	}
 	e := store.Evidence{TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, SessionID: sess.SessionID, Source: store.SourceClient, Rule: rule,
 		Severity: int(analyzer.SeverityCritical), Score: 1, Integrity: true, Summary: summary, ObservedAt: s.Now()}
 	provenance.Stamp(&e, analyzer.TierOf(rule), store.ObserverClient, 1, summary, sess.SessionID+summary)
@@ -54,7 +62,7 @@ func (s *Service) found(sess store.Session, rule, summary string) Outcome {
 	return out
 }
 
-var sess = store.Session{SessionID: "s1", TenantID: "t1", PlayerHash: "p1", DeviceID: "d1"}
+var sess = store.Session{SessionID: "s1", TenantID: "t1", PlayerHash: "p1", DeviceID: "d1", Bound: true}
 
 // A pending ban ends the player's session when it comes due, and not if it was lifted
 // before that.

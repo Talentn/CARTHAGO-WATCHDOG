@@ -17,6 +17,12 @@ import (
 // policy.
 func record(t *testing.T, s *Service, st *store.Memory, sess store.Session, rule, about string) {
 	t.Helper()
+	sess.Bound = true
+	if sess.SessionID != "" {
+		if err := st.PutSession(context.Background(), &sess); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e := store.Evidence{TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, SessionID: sess.SessionID, Source: store.SourceClient, Rule: rule,
 		Severity: int(analyzer.SeverityHigh), Score: 1, Integrity: true, Summary: rule + " " + about, ObservedAt: s.Now()}
 	provenance.Stamp(&e, analyzer.TierOf(rule), store.ObserverClient, 1, about, about)
@@ -169,7 +175,7 @@ func TestReviewPolicyProposes(t *testing.T) {
 	}
 
 	// A rejected proposal bans nobody.
-	other := store.Session{SessionID: "s9", TenantID: "t1", PlayerHash: "p9", DeviceID: "d9"}
+	other := store.Session{SessionID: "s9", TenantID: "t1", PlayerHash: "p9", DeviceID: "d9", Bound: true}
 	record(t, s, st, other, "mapped_image", "z")
 	out, _ = s.Consider(ctx, other)
 	rej, err := s.Reject(ctx, "t1", out.Proposal.ID, "rev", "a known mod, seen on video")

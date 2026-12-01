@@ -61,6 +61,24 @@ func (t tenantFlag) Set(v string) error {
 	return nil
 }
 
+// ticketModes is -player-tickets: per studio, what a client handshake must present for
+// its player id.
+type ticketModes map[string]gateway.TicketMode
+
+func (t ticketModes) String() string { return fmt.Sprint(map[string]gateway.TicketMode(t)) }
+func (t ticketModes) Set(v string) error {
+	id, mode, ok := strings.Cut(v, "=")
+	if !ok || id == "" {
+		return errors.New("want studio=required, studio=device or studio=optional")
+	}
+	m, err := gateway.ParseTicketMode(mode)
+	if err != nil {
+		return err
+	}
+	t[id] = m
+	return nil
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "bans" {
 		os.Exit(bansCommand(os.Args[2:], os.Stdout, os.Stderr))
@@ -131,6 +149,9 @@ func main() {
 	banPolicy := flag.String("ban-policy", "", "what the gateway does by itself when a player's evidence reaches -ban-min-tier: off (nothing, the default: every ban is a reviewer's), review (propose a ban on the dashboard's Bans page for a reviewer to decide) or enforce (a temporary ban of -ban-duration that a reviewer confirms, extends or lifts). The gateway never bans without an end by itself, and statistical, behavioural and advisory evidence is never counted")
 	banMinTier := flag.String("ban-min-tier", "corroborated", "the evidence tier the ban policy acts on: corroborated (strong evidence from two independent mechanisms), conclusive (corroborated, one of them a file on the list of known cheats) or strong (one strong observation; more wrong bans, not recommended)")
 	banDuration := flag.Duration("ban-duration", bans.DefaultDuration, "how long a ban the gateway makes by itself lasts under -ban-policy=enforce; at most 720h")
+	banMaxPerHour := flag.Int("ban-max-per-hour", 0, fmt.Sprintf("how many bans the gateway makes by itself for one studio in an hour under -ban-policy=enforce, and how many proposals it writes under review; past it a ban becomes a proposal for a reviewer and an alert is logged (0 = default %d)", bans.DefaultMaxPerHour))
+	playerTickets := ticketModes{}
+	flag.Var(playerTickets, "player-tickets", "studio=MODE (repeatable): what a client must present for its player id. required (the default for every studio): a player ticket from the studio, or the token of the device's earlier session; device: the ticket must also name the device key; optional: a client without a ticket gets a session that belongs to no account")
 	autoBan := flag.Bool("auto-ban", false, "kept for older scripts: -auto-ban is -ban-policy=enforce when -ban-policy is not given, and -auto-ban=false is the default")
 	reattestFlag := flag.Duration("reattest-every", 5*time.Minute, "how often a session with a TPM device key is asked to sign a fresh nonce with it (0 = never)")
 	attestMaxAge := flag.Duration("attest-max-age", 15*time.Minute, "how long a session keeps a trust level above 1 after its device key last answered (0 = for the whole session); at least twice -reattest-every")
@@ -177,6 +198,15 @@ func main() {
 	log := newLogger(*ops.logFormat, level, os.Stderr)
 	if w := serverKeys.commandLineWarning(*listen); w != "" {
 		log.Warn(w, "tenants", strings.Join(serverKeys.onCommandLine, ",")) // #nosec G706 -- w is a static string and tenants are operator-supplied startup flags
+	}
+	for studio, mode := range playerTickets {
+		if _, known := serverKeys.primary()[studio]; !known {
+			log.Error("-player-tickets names a studio that has no server key", "studio", studio) // #nosec G706 -- operator-supplied startup flag
+			os.Exit(2)
+		}
+		if mode == gateway.TicketsOptional {
+			log.Warn("player tickets are optional for this studio: a client without one gets a session that belongs to no account, and nothing it reports is evidence about a player", "studio", studio) // #nosec G706 -- operator-supplied startup flag
+		}
 	}
 
 	keys, err := gateway.LoadOrCreateKeys(*dataDir)
@@ -266,6 +296,7 @@ func main() {
 		log.Error("ban policy", "err", err)
 		os.Exit(2)
 	}
+	policy.MaxPerHour = *banMaxPerHour
 	banning := bans.New(st, log)
 	if err := banning.SetPolicy(policy); err != nil {
 		log.Error("ban policy", "err", err)
@@ -298,7 +329,7 @@ func main() {
 		challengeEvery = -1
 	}
 	gw = gateway.New(gateway.Config{
-		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
+		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), PlayerTickets: playerTickets, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reportService(st, *ops.reportsPerHour), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
 		ReattestEvery: reattestEvery, AttestMaxAge: attestAge,
@@ -306,6 +337,14 @@ func main() {
 	detections.SetNotifier(gw)
 	banning.SetEnder(gw.Sessions())
 	registerQueue(gw.Metrics(), "carthago_pipeline", "Heartbeats and gameplay batches for analysis", detections)
+	gw.Metrics().CounterFunc("carthago_bans_capped_total", "Automatic bans that became proposals for a reviewer because the studio's hourly cap (-ban-max-per-hour) was reached.", func() float64 {
+		n, _ := banning.Capped()
+		return float64(n)
+	})
+	gw.Metrics().CounterFunc("carthago_ban_proposals_capped_total", "Ban proposals that were not written because the studio's hourly cap was reached; the evidence stays on record.", func() float64 {
+		_, n := banning.Capped()
+		return float64(n)
+	})
 	if orc.queue != nil {
 		registerQueue(gw.Metrics(), "carthago_oracle", "Scoring events for the Oracle", orc.queue)
 	}

@@ -34,30 +34,6 @@ public static class BindingsTest
         Check(Marshal.SizeOf(typeof(CarthagoNative.GsEvent)) == 336, "CarthagoGsEvent is 336 bytes");
         Check(Marshal.SizeOf(typeof(CarthagoNative.GsShot)) == 32, "CarthagoGsShot is 32 bytes");
 
-        int r = CarthagoClient.Init(new CarthagoSettings
-        {
-            TenantId = "demo",
-            BuildId = "bindings-test",
-            GatewayUrl = "ws://" + host + "/v1/client",
-            ServerIdentityKeyHex = key,
-            ReconnectMaxAttempts = 2,
-        });
-        Check(r == CarthagoNative.Ok, "CarthagoClient.Init");
-        Check(CarthagoClient.SdkVersion.Length > 0, "SDK version " + CarthagoClient.SdkVersion);
-        Check(CarthagoClient.BeginSession(player) == CarthagoNative.Ok, "BeginSession");
-
-        string token = null;
-        for (int frame = 0; frame < 4000 && token == null; frame++)
-        {
-            CarthagoClient.Tick();
-            CarthagoClientEvent e;
-            while (CarthagoClient.Poll(out e))
-                if (e.Kind == CarthagoClientEventKind.SessionStarted) token = CarthagoClient.Token;
-            Thread.Sleep(5);
-        }
-        Check(token != null && token.StartsWith("v4.public."), "a session started and has a token");
-        CarthagoClient.SetActivity(CarthagoActivity.InMatch);
-
         int result;
         using (CarthagoGameServer server = CarthagoGameServer.Open(new CarthagoGameServerSettings
         {
@@ -70,6 +46,39 @@ public static class BindingsTest
         {
             Check(server != null, "CarthagoGameServer.Open: " + CarthagoGameServer.ResultName(result));
             if (server == null) return 1;
+
+            int r = CarthagoClient.Init(new CarthagoSettings
+            {
+                TenantId = "demo",
+                BuildId = "bindings-test",
+                GatewayUrl = "ws://" + host + "/v1/client",
+                ServerIdentityKeyHex = key,
+                ReconnectMaxAttempts = 2,
+            });
+            Check(r == CarthagoNative.Ok, "CarthagoClient.Init");
+            Check(CarthagoClient.SdkVersion.Length > 0, "SDK version " + CarthagoClient.SdkVersion);
+            string deviceId = null;
+            for (int i = 0; i < 400 && deviceId == null; i++)
+            {
+                deviceId = CarthagoClient.DeviceId;
+                if (deviceId == null) Thread.Sleep(5);
+            }
+            Check(deviceId != null && deviceId.Length == 32, "device id ready");
+            string ticket = server.IssueTicket(player, deviceId);
+            Check(ticket != null && ticket.StartsWith("ct1."), "IssueTicket");
+            Check(CarthagoClient.BeginSessionWithTicket(player, ticket) == CarthagoNative.Ok, "BeginSessionWithTicket");
+
+            string token = null;
+            for (int frame = 0; frame < 4000 && token == null; frame++)
+            {
+                CarthagoClient.Tick();
+                CarthagoClientEvent e;
+                while (CarthagoClient.Poll(out e))
+                    if (e.Kind == CarthagoClientEventKind.SessionStarted) token = CarthagoClient.Token;
+                Thread.Sleep(5);
+            }
+            Check(token != null && token.StartsWith("v4.public."), "a session started and has a token");
+            CarthagoClient.SetActivity(CarthagoActivity.InMatch);
 
             CarthagoAdmission wrong = server.Admit(token, "somebody-else");
             Check(wrong.Result == CarthagoNative.GsRejectWrongPlayer && wrong.Reason == "wrong_player", "another account's token is refused: " + wrong.Reason);

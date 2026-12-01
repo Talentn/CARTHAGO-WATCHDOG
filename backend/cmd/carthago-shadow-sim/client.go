@@ -12,5 +12,6 @@ type (
 var (
 	newDeviceKey = simclient.NewDeviceKey
 	signIn       = simclient.SignIn
+	ticketFor    = simclient.Ticket
 	errBanned    = simclient.ErrBanned
 )

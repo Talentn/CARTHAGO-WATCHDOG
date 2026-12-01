@@ -173,7 +173,8 @@ players of a real game.
 | DASH-12 | Low | The redirect after a community decision put the posted value into its address unescaped and relied on a check in another package | Phase 5 | fixed 338f121 (not reachable before: `Decide` refuses every other value first; a test now posts values that would have changed the address) |
 | DASH-13 | Low | The dashboard has no label or filter for flag-only (`trial`) evidence or for the rule `time_to_damage_baseline`: such a row shows as info with the prefix "Flag-only, counts for nothing" | Phase 5 | open |
 | SDK-03 | Low | Decoys and the newer gameplay messages are reachable from the Rust game-server SDK only, not from the C ABI, the Unity package or the Unreal plugin | Phase 5 | open |
-| OPS-05 | Medium | A studio's server key is given on the gateway's command line (`-tenant id=key`), where the process list shows it; there is no file or environment form | Phase 5 | open |
+| OPS-05 | Medium | A studio's server key is given on the gateway's command line (`-tenant id=key`), where the process list shows it; there is no file or environment form | Phase 5 | fixed 0cb4043 (`-tenant-keys FILE` with 0600 check, `CARTHAGO_TENANT_KEYS`, multi-key overlap per studio; `-tenant` kept with off-loopback warning) |
+| CLT-17 | Critical | The gateway trusted `Hello.player_id_hash` directly from any unauthenticated client, allowing a single client to frame or trigger bans/evidence against any other player's account without holding that account's credentials | Phase 5 | fixed (studio-signed single-use player tickets required by default, persisted nonce spend in SQLite, `resume_token` reconnects, unbound isolation in opt-out mode, and `-ban-max-per-hour` cap) |
 | BE-16 | Medium | Two processes that opened a new database at the same moment (a command-line tool beside a gateway at its first start) both ran the schema steps; the second wrote the version number back over a later one, and every later start refused the database | Phase 5 | fixed 2156e39 (found while checking the restore procedure: in 10 tries the tool failed 7 times, the gateway 3 times, and the database was left unopenable; after the fix 20 tries, none failed). Each step takes the write lock and looks again. `TestOpenSQLiteAtTheSameMomentLeavesAnOpenableDatabase`, `TestMigrationStepIsSkippedWhenAlreadyApplied` |
 | DASH-14 | Low | After a restore, a gateway started on an audit journal kept outside the data directory appends entries whose numbers the journal already has. From then on `dashboard-audit verify` fails with "differs from its copy in the audit journal" and cannot tell the restore from tampering. With the default journal (inside the data directory) the entries written after the backup are gone from both and nothing reports it | Phase 5 | open. Tried with a gateway and a restore; `docs/operations.md` says to run the check before the restart and then begin a new journal |
 
@@ -527,6 +528,46 @@ removed them from its queue.
 while the game server's connection to the gateway is down it keeps admitting verified
 tokens and receives no kicks. *Remediation (phase 5):* an option to fail closed after a
 grace period.
+
+**CLT-17 (Critical). Unverified `Hello.player_id_hash` lets any client frame another player.**
+*Files:* `backend/internal/gateway/client.go`, `proto/carthago/v1/handshake.proto`.
+*Impact:* Prior to this fix, the gateway accepted whatever `player_id_hash` an unauthenticated
+client wrote in `Hello`, created a session under that account, attributed all subsequent
+heartbeats and findings to that account, and evaluated the ban policy and shadow pool
+against that account. A single attacker who knew or guessed another player's `player_id_hash`
+(or iterated IDs) could fabricate strong integrity findings from two mechanisms in one
+heartbeat and trigger evidence, proposals, or—under `-ban-policy=enforce`—bans against
+arbitrary innocent players without ever logging into their accounts. Additionally, without
+a per-studio hourly ban cap, a rule bug or mass spoofing incident under `enforce` could
+ban a large fraction of the player base before an operator intervened.
+*Binding approaches weighed:*
+1. **Studio-signed single-use player ticket at handshake (chosen).** After login, the
+   studio's backend or game server mints a short-lived (`<= 15 min`, default `5 min`),
+   single-use HMAC ticket (`ct1.<payload>.<mac>`) using a key derived from the studio's
+   server key (`HMAC-SHA256(server_key, "carthago/v1/player-ticket")`), binding tenant,
+   `player_hash`, optional `device_id`, lifetime, and a random nonce. The gateway verifies
+   the ticket on the first `Hello` frame (rejecting unauthenticated traffic before any
+   store write or attestation work) and spends the nonce in SQLite (`spent_tickets`) once
+   `Prove` verifies the device key. Reconnects carry the previous bound session's signed
+   `resume_token` for the same device key so the login backend is not called on every
+   network drop. Works before a player joins a match, requires zero extra round trips from
+   the gateway to the studio, and rotates cleanly with server-key overlap (OPS-05).
+2. **Game-server confirmation over `/v1/gs` (not chosen).** Requiring a game server to vouch
+   for a session only when the player joins a match leaves menu/lobby sessions unbound,
+   couples handshake liveness to the `/v1/gs` watch stream, and breaks offline token
+   verification during gateway outages.
+3. **Pre-login unbound session + later bind message (not chosen).** Letting anonymous
+   clients open sessions before login still spends gateway handshake/session slots and
+   SQLite rows on unauthenticated callers and introduces an ambiguous state transition for
+   pre-bind findings. Unbound sessions are therefore restricted to an explicit opt-out
+   (`-player-tickets <studio>=optional`), where they use `unbound:<device_id>`, never
+   accrue evidence or bans against any account, and are refused by game servers.
+*Remediation:* Required player tickets by default (`-player-tickets`, modes `required`,
+`device`, `optional`), added `TicketIssuer` / `carthago_gs_issue_ticket` and client
+`begin_session_with_ticket` / `resume_token` / `device_id` APIs, isolated unbound sessions
+from evidence/bans/shadow pool/game servers, and added the per-studio hourly automatic-ban
+cap (`-ban-max-per-hour`, default 20, overflow downgraded to review proposals with an
+`ERROR` log `alert=ban_cap` and Prometheus metrics).
 
 ## 7. Attestation (brief, section 3)
 

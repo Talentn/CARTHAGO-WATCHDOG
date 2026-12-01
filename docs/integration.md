@@ -43,8 +43,14 @@ game server ── carthago_gameserver ──(server API key, pinned TLS)──�
    scheduler start on the SDK's own thread. `cfg.server_identity_key_hex` and
    `cfg.tls_pins_hex` come from the gateway's `public-keys.json` and are compiled into the
    build, not downloaded at run time.
-2. `carthago_begin_session(player_id_hash, on_ready, user)` when the player is signed in.
+2. Once the player signs in to the game's own backend (or game server), issue a short-lived,
+   single-use **player ticket** for that authenticated `player_id_hash` (optionally bound to
+   `carthago_get_device_id`) and call
+   `carthago_begin_session_with_ticket(player_id_hash, player_ticket, on_ready, user)`.
    `on_ready` may be `NULL`: a game that polls reads `carthago_get_status` instead.
+   `carthago_begin_session` (without a ticket) is accepted only when the gateway has been
+   explicitly configured with `-player-tickets <studio>=optional`, and produces an unbound
+   session that game servers refuse.
 3. `carthago_tick()` every frame on the game thread, and `carthago_set_activity(...)` when
    the game changes between menu, loading and match.
 4. When a session is established, `carthago_get_session_token` and send the token to the
@@ -68,15 +74,43 @@ text of a kick: session state, trust level and a new session are all visible in
 is a good choice), printable ASCII without spaces, at most 128 bytes. It is what the gateway
 keys bans and evidence on.
 
-The token the gateway signs carries that value. The game server must check it against the
-account the connection authenticated as **by the game's own login**:
+The gateway never trusts the `player_id_hash` a client claims in `Hello`. A session is bound
+to an account only when the studio vouches for it:
+
+1. **At sign-in (player ticket):** after authenticating the player, the studio's login
+   backend or game server issues a short-lived (default 5 min, max 15 min), single-use
+   ticket signed with `HMAC-SHA256(server_key, "carthago/v1/player-ticket")` and returns it
+   to the client:
+   - C / C++: `carthago_gs_issue_ticket(gs, player_hash, device_id_or_null, 0, buf, &len)`
+     / `server.issue_ticket(...)`
+   - Rust: `TicketIssuer::from_server_key(tenant, server_key).issue(player_hash, device_id, 0)`
+     (or `TicketIssuer::from_ticket_key` so a login service holds only the derived 32-byte key)
+   - Unity / C#: `server.IssueTicket(playerHash, deviceId)`
+   The client passes the ticket to `carthago_begin_session_with_ticket`
+   (`Runtime::begin_session_with_ticket`, `CarthagoClient.BeginSessionWithTicket`). When the
+   client has already initialised the SDK, it can send `carthago_get_device_id` to login so
+   the ticket also binds the device key (required when `-player-tickets <studio>=device`).
+2. **On reconnect:** when an established bound session drops, the SDK automatically presents
+   the previous session's signed token as `Hello.resume_token`. The gateway accepts it for
+   the same device key and account without asking the login backend again, unless the token
+   expired or the session was kicked for cause. If the player was offline longer than the
+   token's 15-minute lifetime, supply a fresh ticket with `carthago_set_player_ticket`.
+
+By default (`-player-tickets <studio>=required`), the gateway refuses handshakes without a
+valid ticket or resume token. Opting out (`-player-tickets <studio>=optional`) yields an
+unbound session (`player_hash = "unbound:<device_id>"`, `player_bound = false`) that cannot
+accrue evidence, ban proposals or bans against any claimed account and is always refused by
+game servers.
+
+The token the gateway signs carries that bound `player_hash`. The game server must still
+check it against the account the connection authenticated as **by the game's own login**:
 
 - C: `carthago_gs_admit(gs, token, player_hash, &out)`
 - Rust: `Admission::admit(&kick, token, player_hash)` or `Verifier::verify_for_player`
 
-A valid token of another account is refused as `wrong_player`. Without this check a token
-copied from one client admits another. `Verifier::verify` (no account) exists for tools; a
-game server should not use it for admission.
+A valid token of another account (or any `unbound:` token) is refused as `wrong_player`.
+Without this check a token copied from one client admits another. `Verifier::verify` (no
+account) exists for tools; a game server must never use it for admission.
 
 The server must take `player_hash` from its own authentication, never from the same message
 that carries the token.

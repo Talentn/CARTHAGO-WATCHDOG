@@ -25,6 +25,7 @@ pub const CARTHAGO_ERR_NO_NOTICE: i32 = 8;
 /// because the account or this device's key is banned.
 pub const CARTHAGO_ERR_BANNED: i32 = 9;
 pub const CARTHAGO_ERR_NOT_BANNED: i32 = 10;
+pub const CARTHAGO_ERR_NOT_READY: i32 = 11;
 pub const CARTHAGO_STATE_IDLE: u32 = carthago_core::State::Idle as u32;
 pub const CARTHAGO_STATE_CONNECTING: u32 = carthago_core::State::Connecting as u32;
 pub const CARTHAGO_STATE_ACTIVE: u32 = carthago_core::State::Active as u32;
@@ -214,6 +215,7 @@ fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 /// sensible is longer, so an oversized (or unterminated) string is refused here rather than
 /// copied into every Hello and log line.
 const MAX_ID: usize = 128;
+const MAX_TICKET: usize = 1024;
 const MAX_URL: usize = 2048;
 const MAX_PINS: usize = 2048;
 /// More attempts than this are not more patience, they are a loop: with the waits capped
@@ -363,7 +365,53 @@ pub unsafe extern "C" fn carthago_init(cfg: *const CarthagoConfig) -> i32 {
     })
 }
 
-/// Starts the handshake on the SDK thread; `on_ready` runs there when it completes.
+fn begin_session_inner(
+    player: String,
+    ticket: String,
+    on_ready: Option<CarthagoSessionCb>,
+    user: *mut c_void,
+) -> i32 {
+    let Some(rt) = runtime() else {
+        return CARTHAGO_ERR_NOT_INITIALIZED;
+    };
+    let user = UserPtr(user);
+    let ok = rt.begin_session_with_ticket(
+        player,
+        ticket,
+        Box::new(move |r| {
+            let user = user;
+            if let Some(cb) = on_ready {
+                match r {
+                    Ok(s) => unsafe { cb(CARTHAGO_OK, s.trust_level, s.attest_flags, user.0) },
+                    Err(_) => {
+                        let banned = runtime().is_some_and(|rt| rt.ban().is_some());
+                        unsafe {
+                            cb(
+                                if banned {
+                                    CARTHAGO_ERR_BANNED
+                                } else {
+                                    CARTHAGO_ERR_SESSION_FAILED
+                                },
+                                0,
+                                0,
+                                user.0,
+                            )
+                        }
+                    }
+                }
+            }
+        }),
+    );
+    if ok {
+        CARTHAGO_OK
+    } else {
+        CARTHAGO_ERR_NOT_INITIALIZED
+    }
+}
+
+/// Starts the handshake on the SDK thread without a player ticket (only accepted by
+/// gateways configured with `-player-tickets <tenant>=optional`); `on_ready` runs there
+/// when it completes.
 ///
 /// # Safety
 /// `player_id_hash` must be a NUL-terminated string (the studio's HMAC of the platform id).
@@ -377,41 +425,85 @@ pub unsafe extern "C" fn carthago_begin_session(
         let Some(player) = (unsafe { str_arg(player_id_hash, MAX_ID) }).filter(|p| is_id(p)) else {
             return CARTHAGO_ERR_INVALID_ARG;
         };
+        begin_session_inner(player, String::new(), on_ready, user)
+    })
+}
+
+/// Starts the handshake on the SDK thread with a studio-issued single-use player ticket.
+///
+/// # Safety
+/// `player_id_hash` and `player_ticket` must be NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn carthago_begin_session_with_ticket(
+    player_id_hash: *const c_char,
+    player_ticket: *const c_char,
+    on_ready: Option<CarthagoSessionCb>,
+    user: *mut c_void,
+) -> i32 {
+    guard(CARTHAGO_ERR_INTERNAL, || {
+        let Some(player) = (unsafe { str_arg(player_id_hash, MAX_ID) }).filter(|p| is_id(p)) else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
+        let Some(ticket) = (unsafe { str_arg(player_ticket, MAX_TICKET) }).filter(|t| is_id(t))
+        else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
+        begin_session_inner(player, ticket, on_ready, user)
+    })
+}
+
+/// Supplies a fresh studio-issued player ticket for the next automatic reconnect attempt
+/// (or clears a pending one when NULL or empty).
+///
+/// # Safety
+/// `player_ticket` is NULL or a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn carthago_set_player_ticket(player_ticket: *const c_char) -> i32 {
+    guard(CARTHAGO_ERR_INTERNAL, || {
+        let ticket = if player_ticket.is_null() {
+            String::new()
+        } else {
+            match unsafe { str_arg(player_ticket, MAX_TICKET) } {
+                Some(t) if t.is_empty() || is_id(&t) => t,
+                _ => return CARTHAGO_ERR_INVALID_ARG,
+            }
+        };
         let Some(rt) = runtime() else {
             return CARTHAGO_ERR_NOT_INITIALIZED;
         };
-        let user = UserPtr(user);
-        let ok = rt.begin_session(
-            player,
-            Box::new(move |r| {
-                let user = user;
-                if let Some(cb) = on_ready {
-                    match r {
-                        Ok(s) => unsafe { cb(CARTHAGO_OK, s.trust_level, s.attest_flags, user.0) },
-                        Err(_) => {
-                            let banned = runtime().is_some_and(|rt| rt.ban().is_some());
-                            unsafe {
-                                cb(
-                                    if banned {
-                                        CARTHAGO_ERR_BANNED
-                                    } else {
-                                        CARTHAGO_ERR_SESSION_FAILED
-                                    },
-                                    0,
-                                    0,
-                                    user.0,
-                                )
-                            }
-                        }
-                    }
-                }
-            }),
-        );
-        if ok {
-            CARTHAGO_OK
-        } else {
-            CARTHAGO_ERR_NOT_INITIALIZED
+        rt.set_player_ticket(ticket);
+        CARTHAGO_OK
+    })
+}
+
+/// Copies the hex id of this device's key (32 hex chars + NUL). Returns
+/// `CARTHAGO_ERR_NOT_READY` until the SDK thread has opened the device identity.
+///
+/// # Safety
+/// `len` must be valid; `buf` must have room for `*len` bytes (or be null to query size).
+#[no_mangle]
+pub unsafe extern "C" fn carthago_get_device_id(buf: *mut c_char, len: *mut usize) -> i32 {
+    guard(CARTHAGO_ERR_INTERNAL, || {
+        let Some(len) = (unsafe { len.as_mut() }) else {
+            return CARTHAGO_ERR_INVALID_ARG;
+        };
+        let Some(rt) = runtime() else {
+            return CARTHAGO_ERR_NOT_INITIALIZED;
+        };
+        let Some(id) = rt.device_id() else {
+            return CARTHAGO_ERR_NOT_READY;
+        };
+        let need = id.len() + 1;
+        if buf.is_null() || *len < need {
+            *len = need;
+            return CARTHAGO_ERR_BUFFER_TOO_SMALL;
         }
+        unsafe {
+            std::ptr::copy_nonoverlapping(id.as_ptr(), buf.cast::<u8>(), id.len());
+            *buf.add(id.len()) = 0;
+        }
+        *len = id.len();
+        CARTHAGO_OK
     })
 }
 
@@ -809,6 +901,40 @@ mod tests {
                 carthago_begin_session(c"".as_ptr(), None, std::ptr::null_mut()),
                 CARTHAGO_ERR_INVALID_ARG
             );
+            assert_eq!(
+                carthago_begin_session_with_ticket(
+                    c"p".as_ptr(),
+                    c"".as_ptr(),
+                    None,
+                    std::ptr::null_mut()
+                ),
+                CARTHAGO_ERR_INVALID_ARG
+            );
+            assert_eq!(
+                carthago_set_player_ticket(c"has space".as_ptr()),
+                CARTHAGO_ERR_INVALID_ARG
+            );
+            assert_eq!(carthago_set_player_ticket(c"ct1.ok".as_ptr()), CARTHAGO_OK);
+            assert_eq!(carthago_set_player_ticket(std::ptr::null()), CARTHAGO_OK);
+            let mut dev = [0i8; 64];
+            let mut dev_len = dev.len();
+            let mut got_dev = CARTHAGO_ERR_NOT_READY;
+            for _ in 0..200 {
+                dev_len = dev.len();
+                got_dev = carthago_get_device_id(dev.as_mut_ptr(), &mut dev_len);
+                if got_dev != CARTHAGO_ERR_NOT_READY {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(got_dev, CARTHAGO_OK);
+            assert_eq!(dev_len, 32);
+            let mut small = 4usize;
+            assert_eq!(
+                carthago_get_device_id(dev.as_mut_ptr(), &mut small),
+                CARTHAGO_ERR_BUFFER_TOO_SMALL
+            );
+            assert_eq!(small, 33);
             let mut notice = CarthagoNotice {
                 struct_size: size_of::<CarthagoNotice>() as u32,
                 ..Default::default()

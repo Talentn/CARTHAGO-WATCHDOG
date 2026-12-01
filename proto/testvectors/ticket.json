@@ -1,0 +1,145 @@
+{
+  "description": "Player tickets. ticket_key is HMAC-SHA256(key = server_key, message = \"carthago/v1/player-ticket\"). Issue `ticket` under it and compare the text byte-for-byte; verify each case at verify_at with leeway_secs.",
+  "server_key": "vector-server-key-8de28c52b1a53980",
+  "ticket_key": "02b3225d5d7050bb53b2a591ce9e4c35ddb38a8ef3c7a96869cfc12095f65bbf",
+  "leeway_secs": 30,
+  "valid": [
+    {
+      "name": "bound_to_a_device",
+      "ticket": {
+        "tenant": "tenant-demo",
+        "player_hash": "9f2c1e7a55d04b3c",
+        "device_id": "0123456789abcdef0123456789abcdef",
+        "iat": 1794225600,
+        "exp": 1794225900,
+        "nonce": "7jgSX042lPg6immY3Z2fBQ"
+      },
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjGmz9M",
+      "verify_at": "2026-11-09T12:01:00Z"
+    },
+    {
+      "name": "any_device",
+      "ticket": {
+        "tenant": "tenant-demo",
+        "player_hash": "9f2c1e7a55d04b3c",
+        "iat": 1794225600,
+        "exp": 1794225900,
+        "nonce": "lXyII2t4fJTrTSmunyvqaQ"
+      },
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImlhdCI6MTc5NDIyNTYwMCwiZXhwIjoxNzk0MjI1OTAwLCJub25jZSI6ImxYeUlJMnQ0ZkpUclRTbXVueXZxYVEifQ.WcVelHaznWx9Fr1xQ2uxUD-gJK8Y0OvXEUILv1dHyiM",
+      "verify_at": "2026-11-09T12:01:00Z"
+    },
+    {
+      "name": "unusual_chars_longest_lifetime",
+      "ticket": {
+        "tenant": "tenant-demo",
+        "player_hash": "player\u003c\u0026\u003e\"quoted\"é",
+        "device_id": "0123456789abcdef0123456789abcdef",
+        "iat": 1794225600,
+        "exp": 1794226500,
+        "nonce": "t2XTdlGB2dru4nqQOUuF0g"
+      },
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoicGxheWVyPCY-XCJxdW90ZWRcIsOpIiwiZGV2aWNlX2lkIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJpYXQiOjE3OTQyMjU2MDAsImV4cCI6MTc5NDIyNjUwMCwibm9uY2UiOiJ0MlhUZGxHQjJkcnU0bnFRT1V1RjBnIn0.8V8kA9h148kE7Y3TXJz0SsS2cILe1yZFi7Mh145mUZQ",
+      "verify_at": "2026-11-09T12:01:00Z"
+    },
+    {
+      "name": "within_exp_leeway",
+      "ticket": {
+        "tenant": "tenant-demo",
+        "player_hash": "9f2c1e7a55d04b3c",
+        "device_id": "0123456789abcdef0123456789abcdef",
+        "iat": 1794225600,
+        "exp": 1794225900,
+        "nonce": "7jgSX042lPg6immY3Z2fBQ"
+      },
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjGmz9M",
+      "verify_at": "2026-11-09T12:05:29Z"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "tampered_body",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hAnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjGmz9M",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "bad_mac"
+    },
+    {
+      "name": "tampered_mac",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjAmz9M",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "bad_mac"
+    },
+    {
+      "name": "signed_with_the_server_key_itself",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.Uh6m6tWgB3s3zlD1YcZ-bXPNojZd0hysX7gb52QxS2Q",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "bad_mac"
+    },
+    {
+      "name": "signed_with_another_studios_key",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.Rxyqz4NaFHo7Lf3fo9x0Bhn5ernadU45a32QJb33ER4",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "bad_mac"
+    },
+    {
+      "name": "expired",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjGmz9M",
+      "verify_at": "2026-11-09T12:05:30Z",
+      "error": "expired"
+    },
+    {
+      "name": "not_yet_valid",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjGmz9M",
+      "verify_at": "2026-11-09T11:59:29Z",
+      "error": "not_yet_valid"
+    },
+    {
+      "name": "valid_for_too_long",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjY1MDEsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.aoSeitwjYOFsfU1jhgagLn7iTWhNgCl5G72kktt0vXc",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "lifetime"
+    },
+    {
+      "name": "exp_not_after_iat",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU2MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.dhUj2H3tIDOenFhXZHwxNOFm-KdDHGDegU-uz4p0-3M",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "lifetime"
+    },
+    {
+      "name": "short_nonce",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoic2hvcnQifQ.wrD4KCTHvw6OA3cYy5rzRM4T6goQ2uD64dEGz5M3gVQ",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "malformed"
+    },
+    {
+      "name": "no_player",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiIiwiZGV2aWNlX2lkIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYiLCJpYXQiOjE3OTQyMjU2MDAsImV4cCI6MTc5NDIyNTkwMCwibm9uY2UiOiI3amdTWDA0MmxQZzZpbW1ZM1oyZkJRIn0.eCQvixMo0vl7SS1VkVur_s7duNZQJElGNIcSdQ92l6Q",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "malformed"
+    },
+    {
+      "name": "reserved_player_name",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoidW5ib3VuZDowMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.X3KV-q2NiBrVnp_tQzbZ9atnQAr7fLKLEaQOCMMcaBs",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "malformed"
+    },
+    {
+      "name": "wrong_version",
+      "text": "cwt2.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjGmz9M",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "malformed"
+    },
+    {
+      "name": "missing_mac",
+      "text": "cwt1.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "malformed"
+    },
+    {
+      "name": "a_session_token",
+      "text": "v4.public.eyJ0ZW5hbnQiOiJ0ZW5hbnQtZGVtbyIsInBsYXllcl9oYXNoIjoiOWYyYzFlN2E1NWQwNGIzYyIsImRldmljZV9pZCI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiaWF0IjoxNzk0MjI1NjAwLCJleHAiOjE3OTQyMjU5MDAsIm5vbmNlIjoiN2pnU1gwNDJsUGc2aW1tWTNaMmZCUSJ9.WcL548kY95CCBM0A3Zcc6wGuawoN7P_fd1_uyjGmz9M",
+      "verify_at": "2026-11-09T12:01:00Z",
+      "error": "malformed"
+    }
+  ]
+}

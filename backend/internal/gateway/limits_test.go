@@ -26,7 +26,7 @@ func validHello() *pb.Hello {
 	pub, _ := protocol.X25519Public(eph)
 	dk := softwareKey()
 	return &pb.Hello{ProtocolVersion: 1, SdkVersion: "test", TenantId: "demo", BuildId: "b1", ClientEphPub: pub,
-		DeviceKey: &pb.DeviceKey{Alg: dk.alg, PublicKey: dk.pub}, PlayerIdHash: "player-1"}
+		DeviceKey: &pb.DeviceKey{Alg: dk.alg, PublicKey: dk.pub}, PlayerIdHash: "player-1", PlayerTicket: ticketFor("player-1", dk)}
 }
 
 // sendHello returns the close reason the gateway answers a Hello with ("" when it sends a

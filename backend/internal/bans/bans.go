@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pb "carthago/backend/gen/carthago/v1"
@@ -30,6 +31,7 @@ import (
 type Store interface {
 	store.BanStore
 	GetDevice(ctx context.Context, id string) (*store.Device, error)
+	GetSession(ctx context.Context, id string) (*store.Session, error)
 	ListEvidence(ctx context.Context, tenant string, f store.EvidenceFilter) ([]store.Evidence, error)
 }
 
@@ -63,6 +65,16 @@ type Service struct {
 	// stopped is set by Stop; timers counts the timer callbacks that are running.
 	stopped bool
 	timers  sync.WaitGroup
+
+	// What the hourly cap held back, and when each studio's alert was last logged.
+	cappedBans, cappedProposals atomic.Uint64
+	capAlert                    map[string]time.Time
+}
+
+// Capped is how many automatic bans the hourly cap turned into proposals, and how many
+// proposals it kept from being written, since the process started.
+func (s *Service) Capped() (bans, proposals uint64) {
+	return s.cappedBans.Load(), s.cappedProposals.Load()
 }
 
 // Stop is for the gateway's shutdown: the timers of bans that have not come due do
@@ -237,10 +249,31 @@ func (s *Service) signals(ctx context.Context, tenant, playerHash string, now ti
 		return nil, err
 	}
 	out := make([]Signal, 0, len(rows))
+	vouched := map[string]bool{}
 	for i := range rows {
-		if !rows[i].Bot {
-			out = append(out, SignalOf(&rows[i]))
+		if rows[i].Bot {
+			continue
 		}
+		// What a session reported is evidence about an account only when the studio
+		// vouched for the account of that session. A row from a session that was not
+		// bound (one from before player tickets, where the player id was the client's
+		// claim) is on record and is not read here. A row without a session is the
+		// studio's own server speaking.
+		if id := rows[i].SessionID; id != "" {
+			ok, seen := vouched[id]
+			if !seen {
+				sess, err := s.st.GetSession(ctx, id)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return nil, err
+				}
+				ok = err == nil && sess.Bound && sess.TenantID == tenant && sess.PlayerHash == playerHash
+				vouched[id] = ok
+			}
+			if !ok {
+				continue
+			}
+		}
+		out = append(out, SignalOf(&rows[i]))
 	}
 	return out, nil
 }
@@ -282,7 +315,9 @@ type Outcome struct {
 func (s *Service) Consider(ctx context.Context, sess store.Session, extra ...Signal) (Outcome, error) {
 	p := s.Policy()
 	now := s.Now()
-	if p.Mode == ModeOff {
+	if p.Mode == ModeOff || !sess.Bound {
+		// An unbound session belongs to no account (store.Session.Bound): the policy
+		// does not act for it.
 		return Outcome{Decision: Decide(p, nil, now)}, nil
 	}
 	if sess.TenantID == "" || sess.PlayerHash == "" {
@@ -299,25 +334,44 @@ func (s *Service) Consider(ctx context.Context, sess store.Session, extra ...Sig
 	if len(reason) > 280 {
 		reason = reason[:280]
 	}
-	switch d.Action {
-	case ActionPropose:
-		if b, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now); err == nil {
+	if d.Action == ActionNone {
+		return out, nil
+	}
+	if b, err := s.st.StandingBan(ctx, sess.TenantID, sess.PlayerHash, "", now); err == nil {
+		if d.Action == ActionPropose {
 			out.Ban = b
 			return out, nil
-		} else if !errors.Is(err, store.ErrNotFound) {
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return out, err
+	} else if d.Action == ActionBan {
+		// A new ban of this account would be made. The cap is on what the gateway does
+		// by itself in an hour for one studio: past it, a person decides.
+		n, err := s.automaticSince(ctx, sess.TenantID, now.Add(-time.Hour))
+		if err != nil {
 			return out, err
 		}
-		prop := &store.BanProposal{TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, DeviceID: sess.DeviceID, SessionID: sess.SessionID, Rule: lead.Rule, Reason: reason,
-			Tier: int(d.tier), Decision: d.JSON(), CreatedAt: now}
-		created, err := s.st.AddBanProposal(ctx, prop)
+		if n >= p.perHour() {
+			s.cappedBans.Add(1)
+			s.alert(sess.TenantID, now, "ban cap reached: further automatic bans are proposed to reviewers", "bans_this_hour", n, "cap", p.perHour(), "player", sess.PlayerHash)
+			d = d.capped(fmt.Sprintf("the gateway made %d bans by itself for this studio in the last hour, the cap is %d: this one is proposed to reviewers", n, p.perHour()))
+			out.Decision = d
+		}
+	}
+	switch d.Action {
+	case ActionPropose:
+		prop, created, err := s.propose(ctx, p, sess, lead, reason, d, now)
 		if err != nil {
 			return out, err
 		}
 		out.Proposal = prop
 		if created {
-			s.log.Info("ban proposed", "tenant", sess.TenantID, "player", sess.PlayerHash, "rule", lead.Rule, "tier", d.Tier, "session", sess.SessionID)
-			s.record(ctx, &store.AuditEntry{TenantID: sess.TenantID, At: now, Actor: store.BanAutomatic, Action: "ban.propose", Target: "player " + sess.PlayerHash,
-				Detail: fmt.Sprintf("proposal %d on %s evidence, rule %s; waiting for a reviewer", prop.ID, d.Tier, lead.Rule)})
+			s.log.Info("ban proposed", "tenant", sess.TenantID, "player", sess.PlayerHash, "rule", lead.Rule, "tier", d.Tier, "session", sess.SessionID, "capped", d.Capped != "")
+			detail := fmt.Sprintf("proposal %d on %s evidence, rule %s; waiting for a reviewer", prop.ID, d.Tier, lead.Rule)
+			if d.Capped != "" {
+				detail += " (" + d.Capped + ")"
+			}
+			s.record(ctx, &store.AuditEntry{TenantID: sess.TenantID, At: now, Actor: store.BanAutomatic, Action: "ban.propose", Target: "player " + sess.PlayerHash, Detail: detail})
 		}
 	case ActionBan:
 		out.Ban, out.Created, err = s.make(ctx, order{sess: sess, reason: reason, rule: lead.Rule, expiresIn: d.duration, tier: d.tier, decision: d.JSON()})
@@ -328,12 +382,68 @@ func (s *Service) Consider(ctx context.Context, sess store.Session, extra ...Sig
 	return out, nil
 }
 
+const capScan = 4 * maxPerHourLimit
+
+func (s *Service) automaticSince(ctx context.Context, tenant string, since time.Time) (int, error) {
+	rows, err := s.st.ListBans(ctx, tenant, capScan)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := range rows {
+		if rows[i].Automatic() && rows[i].BannedAt.After(since) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *Service) propose(ctx context.Context, p Policy, sess store.Session, lead Signal, reason string, d Decision, now time.Time) (*store.BanProposal, bool, error) {
+	rows, err := s.st.ListBanProposals(ctx, sess.TenantID, "", capScan)
+	if err != nil {
+		return nil, false, err
+	}
+	n := 0
+	for i := range rows {
+		if rows[i].State == store.ProposalOpen && rows[i].PlayerHash == sess.PlayerHash {
+			return &rows[i], false, nil
+		}
+		if rows[i].CreatedAt.After(now.Add(-time.Hour)) {
+			n++
+		}
+	}
+	if n >= p.perHour() {
+		s.cappedProposals.Add(1)
+		s.alert(sess.TenantID, now, "proposal cap reached: further proposals are not written, the evidence stays on record", "proposals_this_hour", n, "cap", p.perHour(), "player", sess.PlayerHash)
+		return nil, false, nil
+	}
+	prop := &store.BanProposal{TenantID: sess.TenantID, PlayerHash: sess.PlayerHash, DeviceID: sess.DeviceID, SessionID: sess.SessionID, Rule: lead.Rule, Reason: reason,
+		Tier: int(d.tier), Decision: d.JSON(), CreatedAt: now}
+	created, err := s.st.AddBanProposal(ctx, prop)
+	return prop, created, err
+}
+
+func (s *Service) alert(tenant string, now time.Time, msg string, args ...any) {
+	s.mu.Lock()
+	last, seen := s.capAlert[tenant]
+	if seen && now.Sub(last) < time.Minute && !now.Before(last) {
+		s.mu.Unlock()
+		return
+	}
+	if s.capAlert == nil {
+		s.capAlert = map[string]time.Time{}
+	}
+	s.capAlert[tenant] = now
+	s.mu.Unlock()
+	s.log.Error(msg, append([]any{"tenant", tenant, "alert", "ban_cap"}, args...)...)
+}
+
 // Would reports whether Consider would make a ban for this session's player now: the
 // policy enforces, the evidence carries it and no ban stands yet. The detection pipeline
 // asks before it decides what the player is told.
 func (s *Service) Would(sess store.Session) bool {
 	p := s.Policy()
-	if p.Mode != ModeEnforce {
+	if p.Mode != ModeEnforce || !sess.Bound {
 		return false
 	}
 	ctx, now := context.Background(), s.Now()
@@ -341,7 +451,11 @@ func (s *Service) Would(sess store.Session) bool {
 		return false
 	}
 	signals, err := s.signals(ctx, sess.TenantID, sess.PlayerHash, now)
-	return err == nil && Decide(p, signals, now).Action == ActionBan
+	if err != nil || Decide(p, signals, now).Action != ActionBan {
+		return false
+	}
+	n, err := s.automaticSince(ctx, sess.TenantID, now.Add(-time.Hour))
+	return err == nil && n < p.perHour()
 }
 
 // make stores one ban and applies it. A person's takes effect at once. The gateway's own

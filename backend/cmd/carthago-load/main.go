@@ -136,6 +136,7 @@ type restart struct {
 
 type runner struct {
 	url, tenant string
+	serverKey   string
 	identity    ed25519.PublicKey
 	players     []*simclient.Player
 	keys        []simclient.DeviceKey
@@ -169,7 +170,11 @@ func (r *runner) round(ctx context.Context, name string, n int, rate float64, ho
 			sctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 			defer cancel()
 			t0 := time.Now()
-			p, every, err := simclient.SignIn(sctx, r.url, r.tenant, fmt.Sprintf("%s-%06d", prefix, i), r.identity, r.keys[i])
+			name, ticket := fmt.Sprintf("%s-%06d", prefix, i), ""
+			if r.serverKey != "" {
+				ticket = simclient.Ticket(r.serverKey, r.tenant, name, r.keys[i])
+			}
+			p, every, err := simclient.SignIn(sctx, r.url, r.tenant, name, r.identity, r.keys[i], ticket)
 			if err != nil {
 				failures.Add(1)
 				firstFailure.CompareAndSwap(nil, err.Error())
@@ -354,6 +359,7 @@ func main() {
 	gw := flag.String("gateway", "ws://127.0.0.1:8750", "gateway address (ws:// or wss://)")
 	keysPath := flag.String("keys", "gateway-data/public-keys.json", "the gateway's public-keys.json (pins its identity key)")
 	tenant := flag.String("tenant", "demo", "tenant the simulated clients sign in to")
+	serverKey := flag.String("server-key", "demo-server-key", "the tenant's server key: every client signs in with a player ticket issued under it; empty for sessions without a ticket")
 	n := flag.Int("sessions", 1000, "simulated clients")
 	rate := flag.Float64("ramp", 200, "sign-ins started per second")
 	hold := flag.Duration("hold", 60*time.Second, "how long the sessions are kept after the last sign-in")
@@ -380,7 +386,7 @@ func main() {
 	defer cancel()
 	rep := report{When: time.Now().UTC().Format(time.RFC3339), Machine: machine(),
 		Config: map[string]any{"sessions": *n, "ramp_per_second": *rate, "hold": hold.String(), "gateway": *gw, "restart": *doRestart}}
-	r := &runner{url: strings.TrimRight(*gw, "/") + "/v1/client", tenant: *tenant, identity: identity}
+	r := &runner{url: strings.TrimRight(*gw, "/") + "/v1/client", tenant: *tenant, serverKey: *serverKey, identity: identity}
 	problem := func(format string, a ...any) { rep.Problems = append(rep.Problems, fmt.Sprintf(format, a...)) }
 	check := func(ph phase) {
 		lost := ph.Sessions - ph.OnlineAtEnd

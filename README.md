@@ -462,7 +462,10 @@ carthago_init(&cfg);                                 // returns at once, work ha
 carthago_set_kick_callback(on_kick, nullptr);
 carthago_set_session_callback(on_session_event, nullptr); // reconnecting, restored, lost, trust changed
 carthago_set_notice_callback(on_notice, nullptr);    // the gateway flagged this session: draw your own screen
-carthago_begin_session(player_id_hmac, on_session_ready, nullptr); // async; you get trust level + flags
+
+// after your login backend or game server vouches for the signed-in account and issues a
+// single-use player ticket (optionally bound to carthago_get_device_id):
+carthago_begin_session_with_ticket(player_id_hmac, player_ticket, on_session_ready, nullptr); // async; you get trust level + flags
 
 // every frame, on the game thread:
 carthago_tick();                                     // never blocks, does not allocate
@@ -501,8 +504,14 @@ cfg.fail_closed_after_ms = 0;                      // or a grace period, see bel
 carthago::GameServer server;
 server.open(cfg);
 
-// a player connects: the token it sent, and the account the connection authenticated as
-carthago::Admission a = server.admit(token, account_hash);   // offline; refuses another account's token
+// when a player authenticates with your backend or server: issue a short-lived, single-use
+// player ticket (default 5 min, max 15 min) and return it to the client for its handshake
+char ticket[1025];
+size_t ticket_len = sizeof ticket;
+server.issue_ticket(account_hash, client_device_id_or_null, 0, ticket, &ticket_len);
+
+// when the player joins a match: the token it sent, and the account the connection authenticated as
+carthago::Admission a = server.admit(token, account_hash);   // offline; refuses another account's token or an unbound session
 if (!a.ok()) refuse(a.reason());                             // "wrong_player", "expired", "gateway_unreachable", ...
 
 // every server frame
@@ -514,6 +523,8 @@ while (server.poll(e))
 The same in Rust with `carthago-server`:
 
 ```rust
+let issuer = TicketIssuer::from_server_key("your-studio", SERVER_KEY);
+let ticket = issuer.issue(&account_hash, client_device_id.as_deref(), 0)?; // hand to client for handshake
 let verifier = Verifier::new(PublicKeys::load("public-keys.json")?.token_keys, "your-studio").with_min_trust(2);
 let admission = Admission::new(verifier);              // .fail_closed_after(Duration::from_secs(10))
 let pins = carthago_net::parse_pins(GATEWAY_TLS_PINS)?;  // tls_spki_sha256 from public-keys.json

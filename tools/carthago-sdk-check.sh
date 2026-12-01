@@ -93,10 +93,10 @@ step "a session, an admission and a match"
 start_gateway
 key="$(sed -n '/server_identity/,/}/s/.*"public_key": "\(.*\)".*/\1/p' "$run/data/public-keys.json")"
 [[ -n "$key" ]] || fail "no identity key in public-keys.json"
-"$run/gameserver" --keys "$run/data/public-keys.json" --token-file "$run/token" --player sdk-check-player \
+"$run/gameserver" --keys "$run/data/public-keys.json" --token-file "$run/token" --ticket-out "$run/ticket" --player sdk-check-player \
   --gateway "ws://127.0.0.1:$port/v1/gs" --ingest "ws://127.0.0.1:$port/v1/ingest" --secs 60 >"$run/server.log" 2>&1 &
 server=$!; pids+=("$server")
-"$run/client" --key "$key" --token-out "$run/token" --player sdk-check-player \
+"$run/client" --key "$key" --token-out "$run/token" --ticket-file "$run/ticket" --player sdk-check-player \
   --gateway "ws://127.0.0.1:$port/v1/client" --secs 60 >"$run/client.log" 2>&1 &
 client=$!; pids+=("$client")
 wait_for "$run/client.log" '^SESSION 1 trust=0' 20 || fail "the client got no session (client.log)"

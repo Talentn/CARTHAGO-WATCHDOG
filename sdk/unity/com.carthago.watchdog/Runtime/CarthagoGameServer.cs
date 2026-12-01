@@ -89,6 +89,23 @@ namespace Carthago
             return CarthagoNative.Text(CarthagoNative.carthago_gs_result_name(result));
         }
 
+        /// <summary>Issues a short-lived, single-use player ticket for
+        /// <paramref name="playerHash"/> (and optional <paramref name="deviceId"/>).
+        /// <paramref name="ttlSecs"/> == 0 uses the 5-minute default (max 900 s).</summary>
+        public string IssueTicket(string playerHash, string deviceId = null, uint ttlSecs = 0)
+        {
+            var buf = new byte[1025];
+            var len = (UIntPtr)buf.Length;
+            int r = CarthagoNative.carthago_gs_issue_ticket(
+                handle,
+                CarthagoNative.Utf8(playerHash ?? ""),
+                string.IsNullOrEmpty(deviceId) ? null : CarthagoNative.Utf8(deviceId),
+                ttlSecs,
+                buf,
+                ref len);
+            return r == CarthagoNative.GsOk ? CarthagoNative.Text(buf) : null;
+        }
+
         /// <summary><paramref name="playerHash"/> is the account this connection
         /// authenticated as by the game's own login, in the form the client gave to
         /// BeginSession. The token is accepted for that account only.</summary>

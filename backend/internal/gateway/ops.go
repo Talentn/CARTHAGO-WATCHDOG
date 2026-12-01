@@ -30,6 +30,7 @@ type gatewayMetrics struct {
 	ingest           metrics.CounterVec
 	gsSlow           metrics.CounterVec
 	reattest         metrics.CounterVec
+	tickets          metrics.CounterVec
 	conns            [connKinds]atomic.Int64
 }
 
@@ -52,6 +53,7 @@ func (g *Gateway) instrument(r *metrics.Registry) {
 		ingest:           r.Counter("carthago_ingest_batches_total", "Gameplay batches by outcome: accepted, duplicate, busy (the game server retries), invalid, error.", "result"),
 		gsSlow:           r.Counter("carthago_gameserver_slow_closed_total", "Game-server control channels closed because the game server was not reading; it reconnects and watches again."),
 		reattest:         r.Counter("carthago_attestation_changes_total", "Sessions whose trust level changed after the handshake: expired (the device key did not answer in time) or renewed.", "change"),
+		tickets:          r.Counter("carthago_player_tickets_total", "Client handshakes by what bound their session to an account: ok (a player ticket), resumed (the token of the device's earlier bound session), none (an unbound session, where the studio allows it), or why the handshake was refused: ticket_required, bad_ticket, ticket_expired, ticket_wrong_player, ticket_wrong_device, ticket_replayed, resume_expired, resume_refused.", "result"),
 	}
 	r.GaugeFunc("carthago_sessions_active", "Sessions with a running heartbeat deadline.", func() float64 { return float64(g.sessions.Active()) })
 	r.GaugeFunc("carthago_handshakes_in_progress", "Client handshakes that hold a slot of the handshake limit.", func() float64 { return float64(g.handshakes.inProgress()) })

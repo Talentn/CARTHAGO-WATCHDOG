@@ -273,6 +273,13 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	}
 	deviceID := protocol.DeviceID(uint8(hello.DeviceKey.Alg), hello.DeviceKey.PublicKey) // #nosec G115 -- validateDeviceKey above accepted only the two known algorithms
 	isTPM := hello.DeviceKey.Alg == pb.DeviceKeyAlg_DEVICE_KEY_ALG_ECDSA_P256_TPM
+	// Whose session this is: the studio's word, never the client's (tickets.go).
+	// Checked before the store is read or any key is made for this handshake.
+	who, err := g.bind(ctx, &hello, deviceID, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	player := who.player
 
 	dev, err := g.store.GetDevice(ctx, deviceID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -375,20 +382,23 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 		return sc, nil, reject("bad_device_sig", "device key signature over the transcript is invalid")
 	}
 	// Only now is it known that the client holds the device key it named.
+	if err := g.spendTicket(ctx, who, now); err != nil {
+		return sc, nil, err
+	}
 	if g.cfg.Bans != nil {
-		ban, err := g.cfg.Bans.Refused(ctx, hello.TenantId, hello.PlayerIdHash, deviceID)
+		ban, err := g.cfg.Bans.Refused(ctx, hello.TenantId, player, deviceID)
 		if err != nil {
 			return sc, nil, err
 		}
 		if ban != nil {
 			refusal, err := protocol.SignBan(g.keys.Identity, g.keys.IdentityKID, &pb.BanRefusalBody{
-				SessionId: sc.sid, TenantId: hello.TenantId, PlayerIdHash: hello.PlayerIdHash, IssuedAtMs: uint64(now.UnixMilli()), BanRef: ban.Ref,
+				SessionId: sc.sid, TenantId: hello.TenantId, PlayerIdHash: player, IssuedAtMs: uint64(now.UnixMilli()), BanRef: ban.Ref,
 			})
 			if err != nil {
 				return sc, nil, err
 			}
 			by := "device key"
-			if ban.PlayerHash == hello.PlayerIdHash {
+			if ban.PlayerHash == player {
 				by = "account"
 			}
 			return sc, nil, &banRefused{refusal: refusal, ref: ban.Ref, by: by}
@@ -415,8 +425,12 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	trust := protocol.TrustLevel(flags)
 	expiry := now.Add(g.cfg.TokenTTL)
 	claims := protocol.Claims{
-		Iss: protocol.TokenIssuer, Tenant: hello.TenantId, PlayerHash: hello.PlayerIdHash, DeviceID: deviceID, SessionID: sc.sessionID,
+		Iss: protocol.TokenIssuer, Tenant: hello.TenantId, PlayerHash: player, DeviceID: deviceID, SessionID: sc.sessionID,
 		Iat: protocol.FormatTime(now), Exp: protocol.FormatTime(expiry), TrustLevel: trust, AttestFlags: flags,
+		PlayerBound: who.bound,
+	}
+	if !who.bound {
+		notes = append(notes, "no player ticket: the session is unbound and belongs to no account")
 	}
 	if isTPM {
 		// The device key signed this handshake's transcript a moment ago.
@@ -427,8 +441,8 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 		return sc, nil, err
 	}
 	rec := store.Session{
-		SessionID: sc.sessionID, TenantID: hello.TenantId, PlayerHash: hello.PlayerIdHash, DeviceID: deviceID,
-		TrustLevel: trust, AttestFlags: flags, CreatedAt: now, ExpiresAt: expiry, LastHeartbeat: now,
+		SessionID: sc.sessionID, TenantID: hello.TenantId, PlayerHash: player, DeviceID: deviceID,
+		TrustLevel: trust, AttestFlags: flags, CreatedAt: now, ExpiresAt: expiry, LastHeartbeat: now, Bound: who.bound,
 	}
 	hb = &sessionCtx{claims: claims, expiry: expiry, devicePub: devicePub}
 	if err := g.sessions.Start(rec, g.cfg.HeartbeatTimeout); err != nil {
@@ -437,7 +451,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	// Before the client has its answer, so the studio's matchmaking is never told
 	// "normal" about a session that is in the shadow pool. What the client is sent next
 	// is the same either way.
-	if g.cfg.Pool != nil {
+	if who.bound && g.cfg.Pool != nil {
 		g.cfg.Pool.Connected(ctx, rec)
 	}
 	if boot != nil {
@@ -454,12 +468,12 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 		notes = append(notes, n)
 	}
 	if err := sc.send(ctx, &pb.ServerMsg{Body: &pb.ServerMsg_Session{Session: &pb.Session{
-		SessionToken: token, TrustLevel: trust, AttestFlags: flags, ExpiresAtMs: uint64(expiry.UnixMilli()), Notes: notes,
+		SessionToken: token, TrustLevel: trust, AttestFlags: flags, ExpiresAtMs: uint64(expiry.UnixMilli()), Notes: notes, PlayerBound: who.bound,
 	}}}); err != nil {
 		return sc, nil, err
 	}
-	g.log.Info("session issued", "session", sc.sessionID, "tenant", hello.TenantId, "player", hello.PlayerIdHash, "device", deviceID,
-		"trust_level", trust, "attest_flags", fmt.Sprintf("%#x", flags), "ak_enrolled_now", pending != nil && flags&protocol.FlagAKBoundToEK != 0,
+	g.log.Info("session issued", "session", sc.sessionID, "tenant", hello.TenantId, "player", player, "device", deviceID,
+		"player_bound", who.bound, "trust_level", trust, "attest_flags", fmt.Sprintf("%#x", flags), "ak_enrolled_now", pending != nil && flags&protocol.FlagAKBoundToEK != 0,
 		"notes", notes, "handshake_ms", g.cfg.Now().Sub(now).Milliseconds())
 	return sc, hb, nil
 }
@@ -576,7 +590,11 @@ func (g *Gateway) serve(ctx context.Context, ws *websocket.Conn, sc *sealedConn,
 	id := sc.sessionID
 	kicked := make(chan string, 1)
 	if !g.sessions.Attach(id, func(reason string) { kicked <- reason }) {
-		kicked <- "kicked"
+		reason := "kicked"
+		if s, ok := g.sessions.Get(id); ok && s.KickReason != "" {
+			reason = s.KickReason
+		}
+		kicked <- reason
 	}
 	defer g.sessions.Detach(id)
 	notices := make(chan *pb.EnforcementNotice, maxNoticesPerSession)

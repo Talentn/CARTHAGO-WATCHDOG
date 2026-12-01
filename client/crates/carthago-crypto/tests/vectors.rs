@@ -103,6 +103,7 @@ fn hello_from(h: &Value) -> pb::Hello {
         }),
         tpm_attestation_available: h["tpm_attestation_available"].as_bool().unwrap(),
         client_ts_ms: h["client_ts_ms"].as_u64().unwrap(),
+        ..Default::default()
     }
 }
 
@@ -286,4 +287,34 @@ fn channel_roundtrip_and_replay() {
     assert_eq!(s.open_next(&f0).unwrap_err().class(), "seq");
     let back = s.seal_next(b"ack");
     assert_eq!(c.open_next(&back).unwrap().1, b"ack");
+}
+
+#[test]
+fn ticket_vectors() {
+    let v = load("ticket.json");
+    let key = ticket_key(&s(&v["server_key"]));
+    assert_eq!(key.to_vec(), hx(&v["ticket_key"]));
+    let leeway = v["leeway_secs"].as_i64().unwrap();
+    let other = ticket_key("some-other-key");
+    for c in v["valid"].as_array().unwrap() {
+        let ticket: Ticket = serde_json::from_value(c["ticket"].clone()).unwrap();
+        assert_eq!(
+            issue_ticket(&key, &ticket).unwrap(),
+            s(&c["text"]),
+            "{}: issue",
+            c["name"]
+        );
+        let got = verify_ticket(&[other, key], &s(&c["text"]), unix(&c["verify_at"]), leeway);
+        assert_eq!(got.as_ref(), Ok(&ticket), "{}: verify", c["name"]);
+    }
+    for c in v["invalid"].as_array().unwrap() {
+        let err = verify_ticket(&[key], &s(&c["text"]), unix(&c["verify_at"]), leeway)
+            .expect_err(c["name"].as_str().unwrap());
+        assert_eq!(
+            err.class(),
+            c["error"].as_str().unwrap(),
+            "{}: {err}",
+            c["name"]
+        );
+    }
 }

@@ -17,6 +17,12 @@ import (
 // strongEvidence puts one strong observation on record for a session's player.
 func (f *oracleFixture) strongEvidence(t *testing.T, session, player, rule string) {
 	t.Helper()
+	if cur, err := f.st.GetSession(context.Background(), session); err == nil {
+		cur.Bound = true
+		_ = f.st.PutSession(context.Background(), cur)
+	} else {
+		_ = f.st.PutSession(context.Background(), &store.Session{SessionID: session, TenantID: "demo", PlayerHash: player, DeviceID: "d-" + player, State: store.SessionActive, Bound: true})
+	}
 	e := store.Evidence{TenantID: "demo", PlayerHash: player, SessionID: session, Source: store.SourceClient, Rule: rule, Severity: 4, Score: 1, Integrity: true,
 		Summary: rule + " (test)", ObservedAt: f.now}
 	provenance.Stamp(&e, analyzer.TierOf(rule), store.ObserverClient, 1, rule, rule)
@@ -129,7 +135,7 @@ func TestBanProposalsByRole(t *testing.T) {
 	propose := func(session, player string) int64 {
 		t.Helper()
 		f.strongEvidence(t, session, player, "mapped_image")
-		out, err := f.srv.bans.Consider(ctx, store.Session{SessionID: session, TenantID: "demo", PlayerHash: player, DeviceID: "d-" + player})
+		out, err := f.srv.bans.Consider(ctx, store.Session{SessionID: session, TenantID: "demo", PlayerHash: player, DeviceID: "d-" + player, Bound: true})
 		if err != nil || out.Proposal == nil || out.Ban != nil {
 			t.Fatalf("proposal for %s: %+v %v", player, out, err)
 		}

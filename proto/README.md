@@ -27,11 +27,11 @@ traffic after the Challenge is AEAD under ephemeral keys.
 ## Handshake
 
 ```
-C->S Hello      { eph_pub_c, device_key, tenant, build, player_id_hash, env, tpm_enrollment? }
+C->S Hello      { eph_pub_c, device_key, tenant, build, player_id_hash, player_ticket | resume_token, env, tpm_enrollment? }
 S->C Challenge  { body = ChallengeBody{ nonce_s, eph_pub_s, session_id, attest_req?, heartbeat timing },
                   server_sig = Ed25519_identity("carthago/v1/challenge-sig" || th) }
 C->S Sealed#0   ClientMsg{ Prove{ device_sig(prove_digest), TpmEvidence? } }
-S->C Sealed#0   ServerMsg{ Session{ token, trust_level, attest_flags, exp } }
+S->C Sealed#0   ServerMsg{ Session{ token, trust_level, attest_flags, exp, player_bound } }
 then Heartbeat / HeartbeatAck (and Kicked, EnforcementNotice) both ways, seq strictly +1 per direction
 ```
 
@@ -48,6 +48,35 @@ then Heartbeat / HeartbeatAck (and Kicked, EnforcementNotice) both ways, seq str
   Windows for the signed driver list in Prove (`GetRuntimeAttestationReport`), which binds the
   list to this handshake.
 - `device_id = hex(SHA-256("carthago/v1/device-id" || alg_u8 || device_public_key)[..16])`.
+
+### Player tickets and session binding
+
+The gateway does not trust the `player_id_hash` a client writes in `Hello`. A session is
+bound to an account (`Session.player_bound = true`, token claim `player_bound = true`) only
+when `Hello` presents one of:
+
+- `Hello.player_ticket` (field 12): a single-use ticket issued by the studio's backend or
+  game server, formatted as `ct1.<b64url(payload_json)>.<b64url(mac)>` (unpadded base64url).
+  `payload_json` has fields `tenant`, `player_hash`, optional `device_id`, `iat`, `exp`
+  (Unix seconds; `0 < exp - iat <= 900`, default 300), and `nonce` (16–64 printable ASCII
+  chars, default 16 random bytes hex-encoded).
+  `ticket_key = HMAC-SHA256(server_key, "carthago/v1/player-ticket")` (verified against
+  every configured server key for the tenant so key rotation overlaps cleanly).
+  `mac = HMAC-SHA256(ticket_key, "carthago/v1/player-ticket-mac\0" || payload_b64)`.
+  The gateway spends the ticket's `(tenant, nonce)` in SQLite (`spent_tickets`) after
+  verifying the device signature in `Prove`, so replay fails even across gateway restarts.
+  Golden vectors: `proto/testvectors/ticket.json`.
+- `Hello.resume_token` (field 13): a non-expired PASETO session token previously issued by
+  this gateway for a bound session on the same device key and account that is still active
+  or ended only by `heartbeat_timeout`.
+
+By default (`-player-tickets <tenant>=required`) the gateway rejects handshakes with
+neither (`ticket_required`). In `device` mode (`-player-tickets <tenant>=device`) a ticket
+must also name `device_id`. In `optional` mode (`-player-tickets <tenant>=optional`) a
+handshake with neither receives an unbound session (`player_bound = false`,
+`player_hash = "unbound:" + device_id`), which cannot accrue evidence or bans against any
+account and is refused by game servers (`wrong_player`). `Hello.player_id_hash` must never
+start with `unbound:`.
 
 ## Enforcement notice
 
@@ -106,9 +135,10 @@ heartbeat echoing the gateway's own timestamp (see "Heartbeat continuity and fre
 PASETO **v4.public** (Ed25519) of the form `v4.public.<b64url(claims_json || sig)>.<b64url(footer)>`,
 where the footer is `{"kid":"<hex(SHA-256(pub)[..8])>"}` and the implicit assertion is empty. Claims (in
 this order): `iss, tenant, player_hash, device_id, session_id, iat, exp, trust_level, attest_flags`,
-and `attested_at` for a TPM device key (when the gateway last verified a fresh signature by
-that key, at the handshake or in a renewal; left out for a software key). A verifier that
-does not know `attested_at` ignores it.
+`attested_at` for a TPM device key (when the gateway last verified a fresh signature by
+that key, at the handshake or in a renewal; left out for a software key), and `player_bound`
+(`true` when the studio vouched for `player_hash` via a player ticket or bound resume token;
+omitted when false). A verifier that does not know `attested_at` or `player_bound` ignores them.
 `iat`, `exp` and `attested_at` are RFC 3339 UTC strings in whole seconds. Verifiers allow 30 s of clock-skew
 leeway on `iat` and `exp`. The TTL is 15 minutes, and the gateway renews the token in a
 `HeartbeatAck` once less than 5 minutes remain.

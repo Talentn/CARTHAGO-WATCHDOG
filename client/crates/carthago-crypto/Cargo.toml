@@ -10,8 +10,10 @@ publish.workspace = true
 base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
 ed25519-dalek = "3.0.0"
+getrandom = "0.4.3"
 hex = "0.4.3"
 hkdf = "0.13.0"
+hmac = "0.13.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"

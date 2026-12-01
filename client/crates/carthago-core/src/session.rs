@@ -38,6 +38,10 @@ pub struct Params {
     pub tenant_id: String,
     pub build_id: String,
     pub player_id_hash: String,
+    /// Studio-issued single-use player ticket binding this handshake to `player_id_hash`.
+    pub player_ticket: String,
+    /// Token of this device's earlier bound session, used when reconnecting without a new ticket.
+    pub resume_token: String,
     /// Pinned server identity key (plan §5.1: embedded and obfuscated in production builds).
     pub server_identity: VerifyingKey,
     /// Pinned gateway TLS keys (SHA-256 of the SPKI), current plus backup; required for wss://.
@@ -168,6 +172,8 @@ pub fn handshake(
         tpm_enrollment: device.enrollment(),
         tpm_attestation_available: device.is_tpm(),
         client_ts_ms: now_ms(),
+        player_ticket: p.player_ticket.clone(),
+        resume_token: p.resume_token.clone(),
     }
     .encode_to_vec();
     let mut frame = vec![carthago_crypto::FRAME_HELLO];

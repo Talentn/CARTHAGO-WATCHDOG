@@ -50,6 +50,12 @@ type Session struct {
 	ExpiresAt     time.Time
 	LastHeartbeat time.Time
 	Heartbeats    uint64
+	// Bound: the studio vouched that PlayerHash is the account behind this session, with
+	// a player ticket at the handshake, or by naming the player itself (game-server
+	// reports). False: the session belongs to no account (PlayerHash is a name for its
+	// device key, or in a pre-migration row what a client claimed). The ban policy does
+	// not act for an unbound session and does not read what one reported.
+	Bound bool
 }
 
 // Attestation keeps only derived booleans and hashes (plan §10): never the raw WBCL.
@@ -74,5 +80,9 @@ type Store interface {
 	PutSession(ctx context.Context, s *Session) error
 	GetSession(ctx context.Context, sessionID string) (*Session, error)
 	AddAttestation(ctx context.Context, a *Attestation) error
+	// SpendTicket records that a player ticket was used, until it expires. fresh is
+	// false when the tenant's ticket with this nonce is on record and has not expired:
+	// it was used before. Records that expired before now are dropped.
+	SpendTicket(ctx context.Context, tenant, nonce string, expires, now time.Time) (fresh bool, err error)
 	Close() error
 }
