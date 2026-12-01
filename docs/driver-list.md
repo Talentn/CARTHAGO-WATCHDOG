@@ -34,9 +34,23 @@ review what should not be there. It covers part of the kernel-cheat gap, not all
 
   | Rule | Raised when |
   | --- | --- |
-  | `driver_vulnerable` | A listed driver's internal name is on the built-in list of 34 known vulnerable drivers (`internal/gateway/drivers.go`; the names the client's own scan uses). Several ship with ordinary tools, such as RTCore64 with MSI Afterburner |
+  | `driver_vulnerable` | A listed driver matches the BYOVD denylist (`internal/byovd`): either an exact canonical SHA-256 match (`byovd_hash_match`) from a studio-loaded `-byovd-blocklist` policy file, or a case-insensitive normalized base-filename (+ optional signer/OEM) match (`byovd_name_match`) against the built-in 36 publicly documented vulnerable driver families (`RTCore64.sys`, `DBUtil_2_3.sys`, `iqvw64e.sys`, `gdrv.sys`, `ene.sys`, `AsIO2.sys`, `AsUpIO.sys`, `zam64.sys`, `procexp152.sys`, etc.). Several ship with ordinary tools, so matches are corroborating / review signals only |
   | `driver_unsigned` | A listed driver carries no signer certificate thumbprint |
   | `driver_test_signing` | The session's verified boot record says Windows was started accepting test-signed drivers. The list has no per-driver signing level, so this is per PC, not per driver |
+
+- **Updatable BYOVD hash denylist (`-byovd-blocklist`).** Carthago ships zero hardcoded
+  SHA-256 digests in the binary. Studios can supply Microsoft's official Vulnerable Driver
+  Blocklist `SiPolicy` XML directly or convert it to Carthago's JSON policy schema with:
+
+  ```
+  carthago-gateway drivers import-blocklist -in SiPolicy_Enforced.xml -out byovd.json
+  carthago-gateway -byovd-blocklist byovd.json ...
+  ```
+
+  Client `FINDING_CODE_VULNERABLE_DRIVER` findings (`vulnerable_driver`) report only the
+  sanitized base filename and (when present under `%SystemRoot%\System32\drivers\`) its
+  SHA-256 digest — never user directory paths — and start flag-only (`TrialByDefault`,
+  `ClassEnvironment`) so they can never trigger a standalone auto-ban or auto-kick.
 
 - **Session page.** The card "Kernel drivers" shows the status and its reason, the number
   of drivers, the drivers raised, and the whole list (name, signer, image hash, load
@@ -106,8 +120,10 @@ does not change. With the setting off the field is absent.
 - Boot-start drivers are not in the list. A full table (384 entries) is marked incomplete
   and counts as unattested.
 - DMA hardware and hypervisors are out of scope.
-- The vulnerable-driver list matches names, which a cheat author can change; the image
-  hash in the list is what identifies a driver, and a hash list is the next step.
+- The built-in vulnerable-driver list matches base filenames (which a cheat author can
+  rename); pass `-byovd-blocklist` with Microsoft's official Vulnerable Driver Blocklist
+  XML (or a JSON policy imported via `drivers import-blocklist`) to enable exact SHA-256
+  hash matching (`byovd_hash_match`) across both the signed driver list and client scans.
 - Without a verified boot record the list is the client's claim. A cheater on such a PC
   can send any list; the session is then `unverified` and unattested.
 

@@ -6,15 +6,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"carthago/backend/internal/byovd"
 	"carthago/backend/internal/store"
 )
 
 const driversUsage = `usage:
   carthago-gateway drivers pool -tenant ID [-on | -off] [-data DIR]
   carthago-gateway drivers show -tenant ID -player P [-data DIR]
+  carthago-gateway drivers import-blocklist -in FILE [-out FILE]
 
 The driver list: at its handshake a Windows client sends Windows' own signed list of the
 kernel drivers loaded since boot. The gateway verifies it against the session's boot
@@ -31,6 +35,10 @@ and sent a verified, complete driver list with nothing raised in it.
 
 show prints how the list of the player's latest session was read. Both work on the
 gateway's database directly, running or not.
+
+import-blocklist converts Microsoft's official Vulnerable Driver Blocklist SiPolicy XML
+(or an existing JSON policy) into a canonical Carthago BYOVD JSON policy file usable
+with -byovd-blocklist.
 `
 
 // driversCommand runs "carthago-gateway drivers ...".
@@ -48,12 +56,44 @@ func driversCommand(args []string, stdout, stderr io.Writer) int {
 	player := fs.String("player", "", "show: the player")
 	on := fs.Bool("on", false, "pool: turn the unattested pool on")
 	off := fs.Bool("off", false, "pool: turn the unattested pool off")
+	inFile := fs.String("in", "", "import-blocklist: input Microsoft SiPolicy XML or JSON file")
+	outFile := fs.String("out", "", "import-blocklist: output JSON file (default stdout)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "carthago-gateway drivers:", err)
 		return 1
+	}
+	if cmd == "import-blocklist" {
+		if fs.NArg() > 0 || *inFile == "" {
+			fmt.Fprint(stderr, driversUsage)
+			return 2
+		}
+		pf, err := byovd.ParseFile(*inFile)
+		if err != nil {
+			return fail(err)
+		}
+		if *outFile == "" {
+			if err := byovd.WriteJSON(stdout, pf); err != nil {
+				return fail(err)
+			}
+			return 0
+		}
+		cleanOut := filepath.Clean(*outFile)
+		f, err := os.OpenFile(cleanOut, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304,G703 -- operator-supplied output path from CLI flag
+		if err != nil {
+			return fail(err)
+		}
+		if err := byovd.WriteJSON(f, pf); err != nil {
+			_ = f.Close()
+			return fail(err)
+		}
+		if err := f.Close(); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(stdout, "imported %d BYOVD policy entries into %s\n", len(pf.Entries), cleanOut)
+		return 0
 	}
 	if (cmd != "pool" && cmd != "show") || fs.NArg() > 0 {
 		fmt.Fprint(stderr, driversUsage)

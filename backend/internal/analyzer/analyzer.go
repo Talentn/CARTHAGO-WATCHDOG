@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	pb "carthago/backend/gen/carthago/v1"
+	"carthago/backend/internal/byovd"
 )
 
 // Severity orders evidence for the dashboard and for the auto-kick policy.
@@ -138,6 +139,10 @@ type Config struct {
 	// with what the rule found, and has no other effect (no risk, no notice, no kick, no
 	// part in a ban decision). Defaults() starts it from TrialByDefault.
 	Trial map[string]bool
+
+	// BYOVD matches reported kernel driver base names and SHA-256 hashes against
+	// built-in vulnerable driver families plus any studio-loaded blocklist policy.
+	BYOVD *byovd.Matcher
 }
 
 // Default overlay allowlist: common overlays and capture tools that legitimately inject into or
@@ -169,6 +174,7 @@ func Defaults() Config {
 	}
 	return Config{
 		Trial:                   trial,
+		BYOVD:                   byovd.Default(),
 		OverlayAllow:            defaultOverlayAllow,
 		SnapDeg:                 35,
 		SnapSettleDeg:           1.5,
@@ -265,10 +271,7 @@ func (c Config) ClassifyFinding(code uint32, a, b uint64, detail string) (Eviden
 		}
 		return ev("debugger", SeverityLow, 0.3, false, fmt.Sprintf("weak debug signal %#x", a)), true
 	case pb.FindingCode_FINDING_CODE_VULNERABLE_DRIVER:
-		// Hardware-monitoring, RGB and overclocking tools ship several of these drivers, so a
-		// match says something about the machine, not about this player: a note for review
-		// that neither flags the player on its own nor counts as tampering.
-		return ev("vulnerable_driver", SeverityLow, 0.5, false, "known-vulnerable driver loaded: "+detail), true
+		return c.ClassifyVulnerableDriverFinding(&pb.Finding{Code: code, A: a, B: b, Detail: detail})
 	case pb.FindingCode_FINDING_CODE_MODULE_SIGNATURE:
 		if b>>16&0xffff != 0 {
 			return c.classifyObservedModule(b, detail), true

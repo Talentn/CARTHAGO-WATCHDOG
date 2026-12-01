@@ -334,7 +334,8 @@ impl Job for VulnerableDrivers {
             };
             if let Some(hit) = drivers::match_name(file) {
                 if self.seen.first(fnv1a(&[hit.as_bytes()])) {
-                    ctx.report_detail(FindingCode::VulnerableDriver as u32, 0, 0, hit);
+                    let hash = drivers::hash_system_driver(hit);
+                    ctx.report_file(FindingCode::VulnerableDriver as u32, 0, 0, hit, hash);
                 }
             }
         }

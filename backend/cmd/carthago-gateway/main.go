@@ -22,6 +22,7 @@ import (
 	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/attest/ekroots"
 	"carthago/backend/internal/bans"
+	"carthago/backend/internal/byovd"
 	"carthago/backend/internal/dashboard"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/gateway"
@@ -139,6 +140,7 @@ func main() {
 	fetchEK := flag.Bool("fetch-ek", false, "fetch EK certificates from TPM manufacturer services when not in NV, and missing EK chain intermediates via AIA")
 	ekRootsDir := flag.String("ek-roots-dir", "", "directory of extra trusted EK root CA certificates (PEM or DER), e.g. a development swtpm CA")
 	requireDMA := flag.Bool("require-dma-protection", false, "require Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) for trust level 3 (Ranked boot)")
+	byovdBlocklist := flag.String("byovd-blocklist", "", "path to a BYOVD blocklist policy file (Microsoft Vulnerable Driver Blocklist SiPolicy XML or Carthago JSON)")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate chain (PEM); with -tls-key serves wss://")
 	tlsKey := flag.String("tls-key", "", "TLS private key (PEM)")
 	tlsDev := flag.Bool("tls-dev-cert", false, "serve wss:// with a self-signed certificate kept in -data (created on first use)")
@@ -370,6 +372,16 @@ func main() {
 	for r := range pcfg.Rules.Trial {
 		log.Info("rule on trial: its evidence is recorded flag-only and counts for nothing", "rule", r)
 	}
+	byovdMatcher := byovd.Default()
+	if *byovdBlocklist != "" {
+		byovdMatcher, err = byovd.LoadFile(*byovdBlocklist)
+		if err != nil {
+			log.Error("byovd-blocklist", "err", err)
+			os.Exit(1)
+		}
+		log.Info("byovd blocklist loaded", "file", *byovdBlocklist, "hashes", byovdMatcher.HashCount(), "names", byovdMatcher.NameCount())
+	}
+	pcfg.Rules.BYOVD = byovdMatcher
 	if *mapPins != "" {
 		if pcfg.MapPins, err = loadMapPins(*mapPins); err != nil {
 			log.Error("map-pins", "err", err)
@@ -428,7 +440,7 @@ func main() {
 		challengeEvery = -1
 	}
 	gwCfg := gateway.Config{
-		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), PlayerTickets: playerTickets, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots, RequireDMAProtection: *requireDMA,
+		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), PlayerTickets: playerTickets, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots, RequireDMAProtection: *requireDMA, BYOVD: byovdMatcher,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reportService(st, *ops.reportsPerHour), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
 		ReattestEvery: reattestEvery, AttestMaxAge: attestAge, Metrics: reg,

@@ -13,6 +13,7 @@ import (
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/attest"
+	"carthago/backend/internal/byovd"
 	"carthago/backend/internal/provenance"
 	"carthago/backend/internal/store"
 )
@@ -35,25 +36,8 @@ const (
 	StatusUnattested = "unattested"
 )
 
-// vulnerableDrivers are kernel drivers that are signed and let any administrator read and
-// write kernel memory, which is how most kernel cheats get in (BYOVD). By the internal
-// name of the image, lower case, without ".sys"; the same names the client's own scan
-// knows. Several ship with ordinary tools (RTCore64 with MSI Afterburner, WinRing0 with
-// fan and RGB software), so a match is for review.
-var vulnerableDrivers = func() map[string]bool {
-	m := map[string]bool{}
-	for _, n := range []string{
-		"asio", "asio64", "asrdrv101", "asrdrv102", "asrdrv104", "asrdrv106", "atillk64", "aswarpot", "bs_def64", "cpuz141_x64", "dbk32", "dbk64",
-		"dbutil_2_3", "echo_driver", "ene", "gdrv", "glckio2", "inpoutx64", "iqvw64e", "kprocesshacker", "mhyprot2", "msio64", "nicm", "ntiolib_x64",
-		"phymemx64", "procexp152", "rtcore64", "rwdrv", "speedfan", "truesight", "winio64", "winring0x64", "zam64", "zamguard64",
-	} {
-		m[n] = true
-	}
-	return m
-}()
-
 func vulnerableDriver(name string) bool {
-	return vulnerableDrivers[strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".sys")]
+	return byovd.Default().Match(name, "", "", "").Matched
 }
 
 func driverListUnavailable(dl *pb.DriverList) string {
@@ -73,6 +57,13 @@ func driverListUnavailable(dl *pb.DriverList) string {
 // readDriverList turns what Prove carried into the session's record. boot is the session's
 // boot evidence, nil without a TPM quote.
 func readDriverList(dl *pb.DriverList, nonce [32]byte, boot *attest.BootResult) *store.DriverList {
+	return readDriverListWith(dl, nonce, boot, nil)
+}
+
+func readDriverListWith(dl *pb.DriverList, nonce [32]byte, boot *attest.BootResult, matcher *byovd.Matcher) *store.DriverList {
+	if matcher == nil {
+		matcher = byovd.Default()
+	}
 	out := &store.DriverList{Status: store.DriversNotSent, Reason: "the client sent no driver list (a build from before it)"}
 	if dl == nil {
 		return out
@@ -115,7 +106,11 @@ func readDriverList(dl *pb.DriverList, nonce [32]byte, boot *attest.BootResult) 
 		if d.Signer == nil {
 			l.Flags = append(l.Flags, store.DriverFlagUnsigned)
 		}
-		if vulnerableDriver(d.Name) {
+		shaHex := ""
+		if strings.EqualFold(d.HashAlg, "sha256") || strings.EqualFold(d.HashAlg, "sha-256") || len(d.ImageHash) == 32 {
+			shaHex = l.ImageHash
+		}
+		if res := matcher.Match(d.Name, shaHex, l.Signer, d.OEM); res.Matched {
 			l.Flags = append(l.Flags, store.DriverFlagVulnerable)
 		}
 		if len(l.Flags) > 0 {
@@ -210,7 +205,7 @@ func (g *Gateway) recordDriverList(ctx context.Context, sess store.Session, dl *
 	if g.cfg.Drivers == nil {
 		return ""
 	}
-	d := readDriverList(dl, nonce, boot)
+	d := readDriverListWith(dl, nonce, boot, g.cfg.BYOVD)
 	d.TenantID, d.SessionID, d.PlayerHash, d.TrustLevel, d.ReceivedAt = sess.TenantID, sess.SessionID, sess.PlayerHash, int(sess.TrustLevel), now
 	if err := g.cfg.Drivers.PutDriverList(ctx, d); err != nil {
 		g.log.Warn("persist driver list", "session", sess.SessionID, "err", err)

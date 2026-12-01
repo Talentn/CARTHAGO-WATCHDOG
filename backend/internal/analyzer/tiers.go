@@ -225,6 +225,9 @@ const RuleKnownCheat = "known_cheat"
 // RuleYaraMatch is the rule of client-reported YARA signature matches.
 const RuleYaraMatch = "yara_match"
 
+// RuleVulnerableDriver is the rule of client-reported BYOVD loaded driver findings.
+const RuleVulnerableDriver = "vulnerable_driver"
+
 // KnownCheat is the evidence for a module of the game whose file has the SHA-256 of an
 // entry of the studio's list of known cheat files. The hash decides: the file's name, its
 // folder, its signature and whether an earlier start already had it do not matter.
@@ -258,6 +261,10 @@ var TrialByDefault = map[string]bool{
 	// New client-side YARA signature scanning: starts flag-only so studios can validate
 	// their rule sets against real players before letting matches add to dashboard risk.
 	RuleYaraMatch: true,
+	// BYOVD vulnerable driver denylist matches: several known vulnerable drivers ship
+	// with legitimate hardware utilities, so matches start flag-only and never trigger
+	// standalone auto-ban or auto-kick.
+	RuleVulnerableDriver: true,
 }
 
 // Triable reports whether a rule can be put on trial: it is a rule of the table whose

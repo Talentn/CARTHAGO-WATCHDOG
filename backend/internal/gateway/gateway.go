@@ -17,6 +17,7 @@ import (
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/attest/ekroots"
+	"carthago/backend/internal/byovd"
 	"carthago/backend/internal/economy"
 	"carthago/backend/internal/metrics"
 	"carthago/backend/internal/protocol"
@@ -90,6 +91,9 @@ type Config struct {
 	// Drivers, when set, keeps the driver list each client sends at its handshake and
 	// answers the unattested pool on /v1/shadow/status. Without it the list is ignored.
 	Drivers DriverLists
+	// BYOVD matches reported kernel driver SHA-256 hashes and normalized family names
+	// against the studio's BYOVD blocklist (defaults to built-in family names).
+	BYOVD *byovd.Matcher
 	// Reports, when set, serves POST /v1/reports: reports players make about other
 	// players, kept for reviewers (internal/reports).
 	Reports *reports.Service

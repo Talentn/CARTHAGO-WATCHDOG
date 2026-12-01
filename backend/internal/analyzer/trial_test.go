@@ -19,7 +19,7 @@ var establishedRules = []string{
 	"overlay_reader", "overlay_window", "external_reader", "external_handle", "memory_tool", "debugger",
 	"system_library_replaced", "system_library_shadowed", "game_file_changed", "new_game_module", "module_signature",
 	"code_patch", "api_hook", "image_not_in_loader", "unbacked_exec", "module_not_image", "thread_start_unbacked", "external_exec_regions",
-	"vulnerable_driver", "driver_vulnerable", "driver_unsigned", "driver_test_signing",
+	"driver_vulnerable", "driver_unsigned", "driver_test_signing",
 	"time_source_divergence", "clock_drift",
 	"scanner_stalled", "scan_quarantined", "scan_coverage", "evidence_flood", "scanner_unavailable", "scanner_suspended",
 	"scan_job_unavailable", "scan_job_failing", "coverage_regressed",

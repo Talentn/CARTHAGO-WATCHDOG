@@ -28,6 +28,7 @@ import (
 	pb "carthago/backend/gen/carthago/v1"
 	"carthago/backend/internal/analyzer"
 	"carthago/backend/internal/bans"
+	"carthago/backend/internal/byovd"
 	"carthago/backend/internal/knowledge"
 	"carthago/backend/internal/provenance"
 	"carthago/backend/internal/store"
@@ -654,9 +655,12 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 		}
 		var e analyzer.Evidence
 		var ok bool
-		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_YARA_MATCH { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+		switch pb.FindingCode(f.Code) { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+		case pb.FindingCode_FINDING_CODE_YARA_MATCH:
 			e, ok = p.cfg.Rules.ClassifyYaraFinding(f)
-		} else {
+		case pb.FindingCode_FINDING_CODE_VULNERABLE_DRIVER:
+			e, ok = p.cfg.Rules.ClassifyVulnerableDriverFinding(f)
+		default:
 			e, ok = p.cfg.Rules.ClassifyFinding(f.Code, f.A, f.B, f.Detail)
 		}
 		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_SELF_CHECK { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
@@ -684,6 +688,28 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			}
 			if len(f.FileSha256) == sha256.Size {
 				fields["sha256"] = hex.EncodeToString(f.FileSha256)
+			}
+		}
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_VULNERABLE_DRIVER { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+			base := byovd.SanitizeBaseName(f.Detail)
+			fields["detail"] = base
+			shaHex := ""
+			if len(f.FileSha256) == sha256.Size {
+				shaHex = hex.EncodeToString(f.FileSha256)
+				fields["sha256"] = shaHex
+			}
+			matcher := p.cfg.Rules.BYOVD
+			if matcher == nil {
+				matcher = byovd.Default()
+			}
+			res := matcher.Match(base, shaHex, "", "")
+			if res.Matched {
+				fields["match_kind"] = string(res.Kind)
+				if res.Family != "" {
+					fields["family"] = res.Family
+				}
+			} else if base != "" {
+				fields["match_kind"] = string(byovd.MatchName)
 			}
 		}
 		if sum != "" {
