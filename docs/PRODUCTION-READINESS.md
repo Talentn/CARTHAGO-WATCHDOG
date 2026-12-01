@@ -706,6 +706,18 @@ Nothing below was done. Each needs a person, a real PC and in most cases a real 
 14. **Passkeys with Windows Hello**, a security key and a phone, in Chrome, Firefox and
     Safari, behind an HTTPS proxy. The tests use a software authenticator, and one
     pass was made in headless Chrome with its virtual authenticator.
+15. **Pure user-mode hardware/kernel resistance checks on real Windows hardware**
+    (`docs/hardware-and-kernel-resistance.md`):
+    - Kernel DMA Protection (`NtQuerySystemInformation(SystemDmaGuardPolicyInformation)`
+      and PCR 12 `IOMMURequired`) across Intel VT-d and AMD-Vi systems (both enabled and
+      disabled firmware states) before enabling `-require-dma-protection=true`.
+    - BYOVD `%SystemRoot%\System32\drivers\` read-only SHA-256 hashing alongside an
+      official Microsoft Vulnerable Driver Blocklist `SiPolicy` XML passed to
+      `-byovd-blocklist`.
+    - User-mode mouse Raw Input (`WM_INPUT` `RIDEV_INPUTSINK` on focus) and
+      `GetRawInputDeviceList` / `GetRawInputDeviceInfoW` (`RIM_TYPEMOUSE`) across high-poll
+      USB mice (1000–8000 Hz), wireless dongles, laptops with touchpads, and KVM switches
+      to confirm zero input latency regression and acceptable advisory signal rates.
 
 ### 4.8 Not run for other reasons
 

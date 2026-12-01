@@ -90,6 +90,40 @@ bool UCarthagoClientSubsystem::BeginSession(const FString& PlayerIdHash)
 #endif
 }
 
+bool UCarthagoClientSubsystem::BeginSessionWithTicket(const FString& PlayerIdHash, const FString& PlayerTicket)
+{
+#if WITH_CARTHAGO_CLIENT
+	const FTCHARToUTF8 PlayerUtf8(*PlayerIdHash);
+	const FTCHARToUTF8 TicketUtf8(*PlayerTicket);
+	return bStarted && carthago_begin_session_with_ticket(PlayerUtf8.Get(), TicketUtf8.Get(), nullptr, nullptr) == CARTHAGO_OK;
+#else
+	return false;
+#endif
+}
+
+bool UCarthagoClientSubsystem::SetPlayerTicket(const FString& PlayerTicket)
+{
+#if WITH_CARTHAGO_CLIENT
+	const FTCHARToUTF8 TicketUtf8(*PlayerTicket);
+	return bStarted && carthago_set_player_ticket(PlayerTicket.IsEmpty() ? nullptr : TicketUtf8.Get()) == CARTHAGO_OK;
+#else
+	return false;
+#endif
+}
+
+FString UCarthagoClientSubsystem::GetDeviceId() const
+{
+#if WITH_CARTHAGO_CLIENT
+	char Buffer[64] = {};
+	size_t Len = sizeof(Buffer);
+	if (bStarted && carthago_get_device_id(Buffer, &Len) == CARTHAGO_OK)
+	{
+		return FString(UTF8_TO_TCHAR(Buffer));
+	}
+#endif
+	return FString();
+}
+
 FString UCarthagoClientSubsystem::GetSessionToken() const
 {
 #if WITH_CARTHAGO_CLIENT

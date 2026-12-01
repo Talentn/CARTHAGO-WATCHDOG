@@ -466,3 +466,25 @@ Note that dead tuples left in PostgreSQL heap pages after erasure are reclaimed 
 PostgreSQL autovacuum (or `VACUUM FULL`), and existing dumps or WAL archives keep
 historical snapshots until they age out. See [`PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md)
 section 2.12 for the legal review items studios must sign off on before production.
+
+## Hardware & kernel cheat resistance flags
+
+See [`hardware-and-kernel-resistance.md`](hardware-and-kernel-resistance.md) for architecture
+and privacy boundaries. All four pure user-mode + server-authoritative controls preserve
+`-ban-policy=off` defaults and require explicit operator opt-in for stricter admission or
+blocklist enforcement:
+
+- **`-require-dma-protection`** (default `false`): requires `FlagDMAProtection` (bit 15,
+  from verified TPM PCR 12 IOMMU authority or quote-verified Windows DMA Guard status) to
+  reach Trust Level 3 (`TrustRankedBoot`). Keep `false` during initial rollout while
+  observing **DMA Protection** coverage on the dashboard session page.
+- **`-byovd-blocklist FILE`** (default empty): loads Microsoft's official Vulnerable Driver
+  Blocklist `SiPolicy` XML or a Carthago BYOVD JSON policy file (converted via
+  `carthago-gateway drivers import-blocklist -in SiPolicy_Enforced.xml -out byovd.json`) for
+  exact SHA-256 matching (`byovd_hash_match`) on top of built-in family names
+  (`byovd_name_match`).
+- **`-decoy-min-interactions`** (default `3`) and **`-decoy-min-distinct`** (default `2`):
+  corroboration thresholds for server-only phantom decoy entity interactions submitted via
+  authenticated `POST /v1/decoys/interactions` (`Authorization: Bearer <server-key>`) or
+  `GameplayBatch.decoy_interactions`. Client heartbeats carrying
+  `FINDING_CODE_DECOY_INTERACTION` are always ignored.

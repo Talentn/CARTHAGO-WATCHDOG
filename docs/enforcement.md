@@ -91,8 +91,9 @@ What no setting changes:
   banning, logged at `ERROR` (`alert=ban_cap`), and counted in
   `carthago_bans_capped_total`. Under `-ban-policy=review`, proposals past the hourly cap
   are skipped (the evidence stays on record) and counted in
-  `carthago_ban_proposals_capped_total`. Setting `-ban-max-per-hour 0` disables the cap
-  only if explicitly chosen.
+  `carthago_ban_proposals_capped_total`. Passing `-ban-max-per-hour 0` uses the default
+  of `20`; explicit values are bounded to `1..1000` (`bans.Policy.Validate`), and the
+  hourly cap cannot be disabled.
 - **Uncertain evidence never counts.** Statistical, behavioural, advisory, health and
   environment evidence, and anything below strong or expired, is not read by the decision.
 - **Every decision is kept.** A ban or proposal the gateway makes stores the policy, the

@@ -33,6 +33,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Carthago")
 	bool BeginSession(const FString& PlayerIdHash);
 
+	/** Starts a session bound to a studio-issued single-use player ticket (cwt1.*).
+	 *  Required by default unless the studio configured optional tickets. */
+	UFUNCTION(BlueprintCallable, Category = "Carthago")
+	bool BeginSessionWithTicket(const FString& PlayerIdHash, const FString& PlayerTicket);
+
+	/** Supplies a fresh single-use player ticket for the next automatic reconnect attempt
+	 *  (pass an empty string to clear a pending ticket). */
+	UFUNCTION(BlueprintCallable, Category = "Carthago")
+	bool SetPlayerTicket(const FString& PlayerTicket);
+
+	/** Hex id of this device's key (32 hex chars), empty until initialized. */
+	UFUNCTION(BlueprintCallable, Category = "Carthago")
+	FString GetDeviceId() const;
+
 	/** The current session token, empty when there is none. */
 	UFUNCTION(BlueprintCallable, Category = "Carthago")
 	FString GetSessionToken() const;

@@ -52,6 +52,25 @@ namespace Carthago
             if (r != CarthagoNative.Ok) Debug.LogError("Carthago: no session was requested (result " + r + ")");
         }
 
+        /// <summary>Call when the player is signed in, passing a studio-issued single-use
+        /// player ticket (<see cref="CarthagoGameServer.IssueTicket"/>). Required by default.</summary>
+        public void BeginSessionWithTicket(string playerIdHash, string playerTicket)
+        {
+            int r = CarthagoClient.BeginSessionWithTicket(playerIdHash, playerTicket);
+            if (r != CarthagoNative.Ok) Debug.LogError("Carthago: no ticketed session was requested (result " + r + ")");
+        }
+
+        /// <summary>Supplies a fresh player ticket for the next automatic reconnect attempt
+        /// (or clears a pending one when null or empty).</summary>
+        public void SetPlayerTicket(string playerTicket)
+        {
+            int r = CarthagoClient.SetPlayerTicket(playerTicket);
+            if (r != CarthagoNative.Ok) Debug.LogError("Carthago: player ticket was not set (result " + r + ")");
+        }
+
+        /// <summary>Hex id of this device's key (32 hex chars), or null until ready.</summary>
+        public string DeviceId { get { return CarthagoClient.DeviceId; } }
+
         public void SetActivity(CarthagoActivity activity) { CarthagoClient.SetActivity(activity); }
 
         private void Update()

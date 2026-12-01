@@ -56,7 +56,7 @@ bound to an account (`Session.player_bound = true`, token claim `player_bound = 
 when `Hello` presents one of:
 
 - `Hello.player_ticket` (field 12): a single-use ticket issued by the studio's backend or
-  game server, formatted as `ct1.<b64url(payload_json)>.<b64url(mac)>` (unpadded base64url).
+  game server, formatted as `cwt1.<b64url(payload_json)>.<b64url(mac)>` (unpadded base64url).
   `payload_json` has fields `tenant`, `player_hash`, optional `device_id`, `iat`, `exp`
   (Unix seconds; `0 < exp - iat <= 900`, default 300), and `nonce` (16–64 printable ASCII
   chars, default 16 random bytes hex-encoded).

@@ -543,7 +543,7 @@ ban a large fraction of the player base before an operator intervened.
 *Binding approaches weighed:*
 1. **Studio-signed single-use player ticket at handshake (chosen).** After login, the
    studio's backend or game server mints a short-lived (`<= 15 min`, default `5 min`),
-   single-use HMAC ticket (`ct1.<payload>.<mac>`) using a key derived from the studio's
+   single-use HMAC ticket (`cwt1.<payload>.<mac>`) using a key derived from the studio's
    server key (`HMAC-SHA256(server_key, "carthago/v1/player-ticket")`), binding tenant,
    `player_hash`, optional `device_id`, lifetime, and a random nonce. The gateway verifies
    the ticket on the first `Hello` frame (rejecting unauthenticated traffic before any
@@ -1289,7 +1289,7 @@ Commits on top of `f730e66`:
 - `0cb4043` (**OPS-05**): studio server keys loaded from `-tenant-keys FILE` (0600 enforced
   on Unix) or `CARTHAGO_TENANT_KEYS`, with comma-separated multi-key overlap per studio;
   off-loopback strength/uniqueness checks and warning when `-tenant` is used off loopback.
-- `817bef9` (**CLT-17**): studio-vouched single-use HMAC-SHA256 player tickets (`ct1.*`,
+- `817bef9` (**CLT-17**): studio-vouched single-use HMAC-SHA256 player tickets (`cwt1.*`,
   default `-player-tickets <studio>=required`, migration `0053_player_tickets.sql`),
   `resume_token` reconnects, `unbound:<device_id>` isolation in opt-out mode, full Go /
   Rust / C / C++ / Unity C# SDK and integration-doc updates, plus per-studio
@@ -1390,3 +1390,34 @@ Commits on top of `f730e66`:
   - Still open: PostgreSQL HA/replication & PITR configuration (operator-managed), migration
     down-paths (`BE-14`), and client reconnection on individual gateway node restarts (live
     AEAD session keys remain process-local).
+- Hardware & kernel cheat resistance (pure user-mode + server-authoritative; zero kernel driver):
+  - **Kernel DMA Protection (IOMMU / VT-d / AMD-Vi)** (`carthago-attest/src/dma_guard.rs`,
+    `attest`, `protocol`, `store` migration `0071_dma_protection.sql`, `gateway`, `dashboard`):
+    read-only `NtQuerySystemInformation(SystemDmaGuardPolicyInformation)` with graceful
+    fallback, PCR 12 `IOMMURequired` inspection, `attest_flags` bit 15 (`FlagDMAProtection`,
+    awarded only on quote-verified sessions), dashboard session summary display, and opt-in
+    `-require-dma-protection=false` Ranked admission policy flag.
+  - **Updatable BYOVD denylist** (`backend/internal/byovd`, `carthago-scan/src/drivers.rs`,
+    `analyzer`, `pipeline`, `gateway`): structured JSON policy + Microsoft Vulnerable Driver
+    Blocklist `SiPolicy` XML importer (`carthago-gateway drivers import-blocklist`,
+    `-byovd-blocklist FILE`), zero embedded SHA-256 hashes, strict base-filename sanitization
+    (no user directory paths), distinct `byovd_hash_match` vs `byovd_name_match`, and
+    `vulnerable_driver` in `TrialByDefault` (`ClassEnvironment`, never standalone auto-ban).
+  - **User-mode Raw Input (`WM_INPUT`) mouse/HID forensics** (`carthago-scan/src/raw_input.rs`,
+    `input.rs`, `jobs/input.rs`, `FINDING_CODE_INPUT_ANOMALY`): strictly mouse/pointer
+    metadata & timing kinematics only (zero keyboard capture, zero serials/paths), detecting
+    `hDevice == NULL` bursts, `LLMHF_INJECTED` bursts, concurrent active mouse handles,
+    configurable microcontroller USB VID/PID profiles, and polling-interval quantization;
+    registered in `analyzer`/`pipeline` strictly as `TrialByDefault` (`ClassTrial`,
+    `TierAdvisory`, zero risk by default, never standalone auto-ban or auto-kick even if promoted).
+  - **Server-side phantom decoy entity hooks & fog-of-war guide** (`POST /v1/decoys/interactions`,
+    `GameplayBatch.decoy_interactions`, `FINDING_CODE_DECOY_INTERACTION`,
+    `docs/hardware-and-kernel-resistance.md`): studio server-key authenticated HTTP endpoint
+    rejecting untrusted callers and client session tokens with 401, client heartbeat forgery
+    ignored, deduplicated multi-decoy corroboration (`RuleDecoyInteraction`, `ClassBehavioural`,
+    `TrialByDefault`), and game-server SDK helpers across C/C++, Go (`backend/pkg/gameserver`),
+    Unity C#, and Unreal (`UCarthagoServerSubsystem`).
+  - **Verification cleanup:** fixed `ct1.` -> `cwt1.` ticket prefix references (`proto/README.md`,
+    `sdk/unity/tests/BindingsTest.cs`, `docs/SECURITY-AUDIT.md`), aligned `docs/enforcement.md`
+    with `-ban-max-per-hour` clamping (`0` -> default `20`, bounded `1..1000`), and added
+    ticketed session helpers to `CarthagoBehaviour` (Unity) and `UCarthagoClientSubsystem` (Unreal).

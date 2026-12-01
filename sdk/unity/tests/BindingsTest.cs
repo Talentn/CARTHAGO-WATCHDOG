@@ -65,7 +65,7 @@ public static class BindingsTest
             }
             Check(deviceId != null && deviceId.Length == 32, "device id ready");
             string ticket = server.IssueTicket(player, deviceId);
-            Check(ticket != null && ticket.StartsWith("ct1."), "IssueTicket");
+            Check(ticket != null && ticket.StartsWith("cwt1."), "IssueTicket");
             Check(CarthagoClient.BeginSessionWithTicket(player, ticket) == CarthagoNative.Ok, "BeginSessionWithTicket");
 
             string token = null;
