@@ -525,7 +525,11 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 		// program by name and file hash is the same thing in the player's next session.
 		about := ""
 		if f != nil {
-			about = f.Detail + "|" + hex.EncodeToString(f.FileSha256)
+			if f.Target != "" {
+				about = f.Detail + "|" + f.Target + "|" + hex.EncodeToString(f.FileSha256)
+			} else {
+				about = f.Detail + "|" + hex.EncodeToString(f.FileSha256)
+			}
 		}
 		provenance.Stamp(&row, e.Tier(), observer, int(sess.TrustLevel), about, key)
 		if e.Trial != "" {
@@ -540,7 +544,13 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			cs.mitApplied, cs.mitFailed = f.A, f.B
 			continue
 		}
-		e, ok := p.cfg.Rules.ClassifyFinding(f.Code, f.A, f.B, f.Detail)
+		var e analyzer.Evidence
+		var ok bool
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_YARA_MATCH { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+			e, ok = p.cfg.Rules.ClassifyYaraFinding(f)
+		} else {
+			e, ok = p.cfg.Rules.ClassifyFinding(f.Code, f.A, f.B, f.Detail)
+		}
 		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_SELF_CHECK { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			cs.an.SelfChanged()
 		}
@@ -549,6 +559,25 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			continue
 		}
 		fields := map[string]any{"job": f.Job, "code": pb.FindingCode(f.Code).String(), "a": fmt.Sprintf("%#x", f.A), "b": fmt.Sprintf("%#x", f.B), "detail": f.Detail} // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+		if f.Target != "" {
+			fields["target"] = f.Target
+		}
+		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_YARA_MATCH { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
+			if ym, valid := analyzer.ParseYaraFinding(f.A, f.B, f.Detail, f.Target); valid {
+				fields["yara_rule"] = ym.Rule
+				fields["yara_target_kind"] = analyzer.YaraTargetKindName(ym.TargetKind)
+				fields["yara_offset"] = fmt.Sprintf("%#x", ym.Offset)
+				if ym.Target != "" {
+					fields["yara_target"] = ym.Target
+				}
+				if ym.Matches > 0 {
+					fields["yara_matches"] = ym.Matches
+				}
+			}
+			if len(f.FileSha256) == sha256.Size {
+				fields["sha256"] = hex.EncodeToString(f.FileSha256)
+			}
+		}
 		if sum != "" {
 			fields["sha256"] = sum
 		}
@@ -566,6 +595,9 @@ func (p *Pipeline) heartbeat(sess store.Session, hb *pb.Heartbeat, link analyzer
 			continue
 		}
 		key := fmt.Sprintf("f|%d|%x|%s", f.Code, f.A, f.Detail)
+		if f.Target != "" {
+			key += "|" + f.Target
+		}
 		if pb.FindingCode(f.Code) == pb.FindingCode_FINDING_CODE_EXTERNAL_HANDLE { // #nosec G115 -- the wire carries this enum as a uint32; a value outside the enum matches none of the cases
 			// The same program may come back with more access than it had at first.
 			key += fmt.Sprintf("|%x", uint32(f.B)) // #nosec G115 -- by the protocol the access mask is the low half of B

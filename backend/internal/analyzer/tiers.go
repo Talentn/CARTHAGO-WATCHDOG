@@ -127,6 +127,7 @@ const (
 	MechScanner  = "scanner"     // the scanner's own health and coverage
 	MechTelem    = "telemetry"   // continuity and freshness of what the client sends
 	MechAttest   = "attestation" // whether the device key still answers the gateway
+	MechYara     = "yara"        // YARA rule matches inside the game process
 )
 
 // RuleInfo is what the table knows about a rule.
@@ -184,6 +185,10 @@ var ruleTable = map[string]RuleInfo{
 	"image_not_in_loader": {TierSuspicious, ClassIntegrity, MechMemory}, "unbacked_exec": {TierSuspicious, ClassIntegrity, MechMemory},
 	"module_not_image": {TierSuspicious, ClassIntegrity, MechModules}, "thread_start_unbacked": {TierSuspicious, ClassIntegrity, MechMemory},
 	"external_exec_regions": {TierSuspicious, ClassIntegrity, MechMemory},
+	// Client-side YARA matches are reported by the untrusted client over studio-supplied
+	// rules: they start flag-only (TrialByDefault) and are capped at suspicious so a single
+	// unverified client YARA hit can never trigger an automatic ban on its own.
+	RuleYaraMatch: {TierSuspicious, ClassIntegrity, MechYara},
 	// Drivers: the state of the PC, from the client's scan and from Windows' signed driver
 	// list read by the gateway at the handshake.
 	"vulnerable_driver": {TierSuspicious, ClassEnvironment, MechDrivers}, "driver_vulnerable": {TierSuspicious, ClassEnvironment, MechDrivers},
@@ -217,6 +222,9 @@ var ruleTable = map[string]RuleInfo{
 // RuleKnownCheat is the rule of KnownCheat evidence.
 const RuleKnownCheat = "known_cheat"
 
+// RuleYaraMatch is the rule of client-reported YARA signature matches.
+const RuleYaraMatch = "yara_match"
+
 // KnownCheat is the evidence for a module of the game whose file has the SHA-256 of an
 // entry of the studio's list of known cheat files. The hash decides: the file's name, its
 // folder, its signature and whether an earlier start already had it do not matter.
@@ -247,6 +255,9 @@ var TrialByDefault = map[string]bool{
 	// lobby comparison cannot, and it also flags a fast honest player with a much better
 	// connection than the others (docs/detection-validation.md).
 	RuleReactionBaseline: true,
+	// New client-side YARA signature scanning: starts flag-only so studios can validate
+	// their rule sets against real players before letting matches add to dashboard risk.
+	RuleYaraMatch: true,
 }
 
 // Triable reports whether a rule can be put on trial: it is a rule of the table whose

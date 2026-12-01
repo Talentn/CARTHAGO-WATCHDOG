@@ -294,6 +294,8 @@ func (c Config) ClassifyFinding(code uint32, a, b uint64, detail string) (Eviden
 		// it is a note about the scanner (class health), not a finding against the player.
 		return Evidence{Rule: "sdk_self_check", Severity: SeverityLow, Score: 0.3,
 			Summary: fmt.Sprintf("the SDK's own %s in memory differs from its file at %#x; a signal about the scanner and never proof", what, a)}, true
+	case pb.FindingCode_FINDING_CODE_YARA_MATCH:
+		return classifyYara(a, b, detail, "")
 	case pb.FindingCode_FINDING_CODE_MITIGATIONS, pb.FindingCode_FINDING_CODE_MODULE_LOADED, pb.FindingCode_FINDING_CODE_THREAD_START_LOADER,
 		pb.FindingCode_FINDING_CODE_MODULE_FILE:
 		// A module's file hash is evidence only when the pipeline finds it on the studio's
