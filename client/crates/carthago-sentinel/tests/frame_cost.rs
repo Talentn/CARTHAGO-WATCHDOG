@@ -121,6 +121,7 @@ fn the_frame_calls_do_not_allocate_and_stay_within_their_budget() {
         flags: CARTHAGO_FLAG_NO_TPM | CARTHAGO_FLAG_NO_MITIGATIONS | CARTHAGO_FLAG_NO_INPUT_MONITOR,
         tls_pins_hex: std::ptr::null(),
         reconnect_max_attempts: 0,
+        yara_rules: std::ptr::null(),
     };
     // SAFETY: a valid configuration whose strings outlive the call.
     assert_eq!(unsafe { carthago_init(&cfg) }, CARTHAGO_OK);

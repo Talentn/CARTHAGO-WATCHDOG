@@ -475,6 +475,7 @@ mod win {
             })),
             // The companion asks for a session again itself when one ends.
             reconnect: None,
+            yara_rules: None,
         }) {
             Ok(rt) => rt,
             Err(e) => {

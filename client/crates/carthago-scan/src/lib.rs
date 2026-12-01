@@ -16,6 +16,7 @@ pub mod selfcheck;
 pub mod signature;
 pub mod time;
 pub mod watch;
+pub mod yara;
 
 #[cfg(windows)]
 pub mod external;
@@ -33,8 +34,18 @@ pub use paths::Dirs;
 /// The Phase 1 scan set, in no particular order (the scheduler orders by priority).
 #[cfg(windows)]
 pub fn phase1_jobs(dirs: Arc<Dirs>) -> Vec<Box<dyn carthago_sched::Job>> {
-    vec![
-        Box::new(jobs::ModuleInventory::new(dirs)),
+    phase1_jobs_with_yara(dirs, None)
+}
+
+/// The Phase 1 scan set, optionally including the incremental YARA scanner job when the
+/// studio supplied a compiled rule set.
+#[cfg(windows)]
+pub fn phase1_jobs_with_yara(
+    dirs: Arc<Dirs>,
+    yara_rules: Option<Arc<yara::RuleSet>>,
+) -> Vec<Box<dyn carthago_sched::Job>> {
+    let mut out: Vec<Box<dyn carthago_sched::Job>> = vec![
+        Box::new(jobs::ModuleInventory::new(Arc::clone(&dirs))),
         Box::new(jobs::MemoryWalk::new()),
         Box::new(jobs::ThreadAudit::new()),
         Box::new(jobs::ApiHooks::new()),
@@ -44,11 +55,23 @@ pub fn phase1_jobs(dirs: Arc<Dirs>) -> Vec<Box<dyn carthago_sched::Job>> {
         Box::new(jobs::DebuggerSignals::new()),
         Box::new(jobs::VulnerableDrivers::new()),
         Box::new(jobs::SelfCheck::new()),
-    ]
+    ];
+    if let Some(rules) = yara_rules {
+        out.push(Box::new(jobs::YaraScan::new(dirs, rules)));
+    }
+    out
 }
 
 #[cfg(not(windows))]
 pub fn phase1_jobs(_dirs: Arc<Dirs>) -> Vec<Box<dyn carthago_sched::Job>> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub fn phase1_jobs_with_yara(
+    _dirs: Arc<Dirs>,
+    _yara_rules: Option<Arc<yara::RuleSet>>,
+) -> Vec<Box<dyn carthago_sched::Job>> {
     Vec::new()
 }
 
