@@ -246,6 +246,22 @@ enum FindingCode {
   // scanner: a cheat that can change the SDK can also change this check, and security
   // software changes code too, so the gateway never treats it as proof.
   FINDING_CODE_SELF_CHECK = 19;
+  // A studio-supplied YARA rule matched a loaded module or allowed executable memory region
+  // of the game process. a = matched module or region base address, b = match offset in the
+  // low 48 bits plus YaraTargetKind << 48 plus match_count (capped at 255) << 56, detail =
+  // matched rule name (<= 47 bytes), target = matched module base name (<= 47 bytes, never
+  // a full path; empty for memory regions), file_sha256 = SHA-256 of the matched module
+  // file when read from disk (empty for memory regions).
+  FINDING_CODE_YARA_MATCH = 20;
+}
+
+// Which kind of game-process target a FINDING_CODE_YARA_MATCH matched (Finding.b >> 48 & 0xff).
+enum YaraTargetKind {
+  YARA_TARGET_KIND_UNSPECIFIED = 0;
+  // A module loaded into the game process.
+  YARA_TARGET_KIND_MODULE = 1;
+  // A committed, readable, executable memory region of the game process.
+  YARA_TARGET_KIND_MEMORY_REGION = 2;
 }
 
 enum SelfCheckKind {
@@ -367,8 +383,12 @@ message Finding {
   // FINDING_CODE_MODULE_SIGNATURE and FINDING_CODE_MODULE_FILE from a companion: the
   // SHA-256 of the module's file on disk, 32 bytes, empty when the file could not be read.
   // The gateway compares it with the studio's list of known cheat files; that list never
-  // leaves the server.
+  // leaves the server. For FINDING_CODE_YARA_MATCH on a module, the SHA-256 of that module
+  // file when read.
   bytes file_sha256 = 6;
+  // FINDING_CODE_YARA_MATCH: base name of the matched game-process module (<= 47 bytes,
+  // never a full path; empty for memory regions). Empty for all other finding codes.
+  string target = 7;
 }
 
 message SchedSummary {
