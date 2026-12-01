@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -234,11 +235,17 @@ type Proposal struct {
 	Signature string
 	// BannedAccounts loaded the file.
 	BannedAccounts int
+	// BannedSessions is how many sessions of banned accounts loaded the file.
+	BannedSessions int
 	// CleanAccounts is how many established clean accounts also loaded it (within the
 	// allowed ratio; 0 when none did).
 	CleanAccounts int
-	Sessions      int
-	LastSeen      time.Time
+	// CleanPrevalence is CleanAccounts divided by the compared clean pool size (0..1).
+	CleanPrevalence float64
+	// BannedShare is BannedAccounts / (BannedAccounts + CleanAccounts) (0..1).
+	BannedShare float64
+	Sessions    int
+	LastSeen    time.Time
 }
 
 // EstablishedCleanSessions is the fewest sessions an unbanned account must have played
@@ -341,13 +348,14 @@ func FindProposals(ctx context.Context, st ProposalStore, tenant string) (*Propo
 	}
 
 	type file struct {
-		banned    map[string]bool
-		unbanned  map[string]bool
-		names     map[string]int
-		signature string
-		valid     bool
-		sessions  int
-		last      time.Time
+		banned         map[string]bool
+		unbanned       map[string]bool
+		names          map[string]int
+		signature      string
+		valid          bool
+		sessions       int
+		bannedSessions int
+		last           time.Time
 	}
 	files := map[string]*file{}
 	compared := map[string]bool{}
@@ -365,6 +373,7 @@ func FindProposals(ctx context.Context, st ProposalStore, tenant string) (*Propo
 		}
 		if banned[s.PlayerHash] {
 			f.banned[s.PlayerHash] = true
+			f.bannedSessions += s.Sessions
 		} else {
 			f.unbanned[s.PlayerHash] = true
 		}
@@ -409,14 +418,27 @@ func FindProposals(ctx context.Context, st ProposalStore, tenant string) (*Propo
 				nc++
 			}
 		}
+		bannedShare := float64(nb) / float64(max(1, nb+nc))
+		cleanPrev := 0.0
+		if poolSize > 0 {
+			cleanPrev = float64(nc) / float64(poolSize)
+		}
 		if nc > 0 {
-			bannedShare := float64(nb) / float64(nb+nc)
-			cleanPrev := float64(nc) / float64(max(1, poolSize))
 			if bannedShare < ProposalMinBannedShare || cleanPrev > ProposalMaxCleanPrevalence {
 				continue
 			}
 		}
-		p := Proposal{SHA256: sum, Signature: f.signature, BannedAccounts: nb, CleanAccounts: nc, Sessions: f.sessions, LastSeen: f.last}
+		p := Proposal{
+			SHA256:          sum,
+			Signature:       f.signature,
+			BannedAccounts:  nb,
+			BannedSessions:  f.bannedSessions,
+			CleanAccounts:   nc,
+			CleanPrevalence: math.Round(cleanPrev*10000) / 10000,
+			BannedShare:     math.Round(bannedShare*10000) / 10000,
+			Sessions:        f.sessions,
+			LastSeen:        f.last,
+		}
 		for n := range f.names {
 			p.Names = append(p.Names, n)
 		}
