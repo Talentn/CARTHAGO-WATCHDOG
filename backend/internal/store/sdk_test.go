@@ -5,18 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestSDKBuilds(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "g.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
-	for name, st := range map[string]SDKStore{"sqlite": sq, "memory": NewMemory()} {
+	pg := openTestPostgres(t)
+	for name, st := range map[string]SDKStore{"postgres": pg, "memory": NewMemory()} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			t0 := time.UnixMilli(1_800_000_000_000)

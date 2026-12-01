@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -14,13 +13,7 @@ type evidenceBackend interface {
 }
 
 func backends(t *testing.T) map[string]evidenceBackend {
-	dir := t.TempDir()
-	sq, err := OpenSQLite(filepath.Join(dir, "a.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sq.Close() })
-	return map[string]evidenceBackend{"sqlite": sq, "memory": NewMemory()}
+	return map[string]evidenceBackend{"postgres": openTestPostgres(t), "memory": NewMemory()}
 }
 
 func seed(t *testing.T, st evidenceBackend, now time.Time) {
@@ -179,22 +172,23 @@ func TestEvidenceStores(t *testing.T) {
 	}
 }
 
-func TestSQLiteReopenKeepsData(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "g.db")
-	st, err := OpenSQLite(path)
+func TestPostgresReopenKeepsData(t *testing.T) {
+	ctx := context.Background()
+	dsn := newTestSchema(t)
+	st, err := OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddEvidence(context.Background(), []Evidence{{TenantID: "t", PlayerHash: "p", Source: SourceClient, Rule: "r", Severity: 2, Score: 1, ObservedAt: time.Now()}}); err != nil {
+	if err := st.AddEvidence(ctx, []Evidence{{TenantID: "t", PlayerHash: "p", Source: SourceClient, Rule: "r", Severity: 2, Score: 1, ObservedAt: time.Now()}}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
-	st, err = OpenSQLite(path)
+	st, err = OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatalf("reapplying migrations: %v", err)
 	}
 	defer st.Close()
-	evs, _ := st.ListEvidence(context.Background(), "t", EvidenceFilter{})
+	evs, _ := st.ListEvidence(ctx, "t", EvidenceFilter{})
 	if len(evs) != 1 {
 		t.Fatalf("evidence after reopen: %+v", evs)
 	}

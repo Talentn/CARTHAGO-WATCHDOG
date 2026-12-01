@@ -3,18 +3,13 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestEconomyStore(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
-	for name, st := range map[string]EconomyStore{"sqlite": sq, "memory": NewMemory()} {
+	pg := openTestPostgres(t)
+	for name, st := range map[string]EconomyStore{"postgres": pg, "memory": NewMemory()} {
 		ctx := context.Background()
 		t0 := time.UnixMilli(1_700_000_000_000).UTC()
 		add := func(tenant, id, player string, amount int64, source, counterparty string, at time.Duration) *EconomyEntry {

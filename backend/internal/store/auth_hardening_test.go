@@ -241,18 +241,14 @@ func TestAuditSeal(t *testing.T) {
 	}
 }
 
-// With the database file in hand, the triggers can be dropped and the whole chain
-// recomputed after an edit. The seal still gives the edit away.
+// With SQL access, the triggers can be dropped and the whole chain recomputed after an
+// edit. The seal still gives the edit away.
 func TestAuditSealSurvivesARecomputedChain(t *testing.T) {
 	ctx := context.Background()
-	st, err := OpenSQLite(filepath.Join(t.TempDir(), "audit.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := openTestPostgres(t)
 	st.SetAuditSeal(testSeal)
 	rows := appendN(t, st, "t1", 4, authNow)
-	if _, err := st.db.Exec(`DROP TRIGGER dashboard_audit_no_update`); err != nil {
+	if _, err := st.pool.Exec(ctx, `DROP TRIGGER dashboard_audit_no_update ON dashboard_audit`); err != nil {
 		t.Fatal(err)
 	}
 	prev := rows[0].Hash
@@ -261,7 +257,7 @@ func TestAuditSealSurvivesARecomputedChain(t *testing.T) {
 			e.Action = "nothing.happened"
 		}
 		e.PrevHash, e.Hash = prev, auditHash(prev, e)
-		if _, err := st.db.Exec(`UPDATE dashboard_audit SET action = ?, prev_hash = ?, hash = ? WHERE id = ?`, e.Action, e.PrevHash, e.Hash, e.ID); err != nil {
+		if _, err := st.pool.Exec(ctx, `UPDATE dashboard_audit SET action = $1, prev_hash = $2, hash = $3 WHERE id = $4`, e.Action, e.PrevHash, e.Hash, e.ID); err != nil {
 			t.Fatal(err)
 		}
 		prev = e.Hash
@@ -328,31 +324,27 @@ func TestAuditPrune(t *testing.T) {
 // only moves forward, and a record written without the key is found.
 func TestAuditPruneCannotBeFaked(t *testing.T) {
 	ctx := context.Background()
-	st, err := OpenSQLite(filepath.Join(t.TempDir(), "audit.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := openTestPostgres(t)
 	st.SetAuditSeal(testSeal)
 	rows := appendN(t, st, "t1", 5, authNow.Add(-48*time.Hour))
 	if _, _, err := st.PruneAudit(ctx, "t1", authNow, rows[1].ID, authNow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.Exec(`DELETE FROM dashboard_audit WHERE id = ?`, rows[3].ID); err == nil {
+	if _, err := st.pool.Exec(ctx, `DELETE FROM dashboard_audit WHERE id = $1`, rows[3].ID); err == nil {
 		t.Fatal("an entry above the retention record was deleted")
 	}
-	if _, err := st.db.Exec(`UPDATE dashboard_audit_floor SET through_id = ? WHERE tenant_id = 't1'`, rows[0].ID); err == nil {
+	if _, err := st.pool.Exec(ctx, `UPDATE dashboard_audit_floor SET through_id = $1 WHERE tenant_id = 't1'`, rows[0].ID); err == nil {
 		t.Fatal("the retention record moved backwards")
 	}
-	if _, err := st.db.Exec(`DELETE FROM dashboard_audit_floor`); err == nil {
+	if _, err := st.pool.Exec(ctx, `DELETE FROM dashboard_audit_floor`); err == nil {
 		t.Fatal("the retention record was deleted")
 	}
 	// Someone with plain SQL access moves the record forward to delete more. They cannot
 	// make its seal.
-	if _, err := st.db.Exec(`UPDATE dashboard_audit_floor SET through_id = ?, hash = ? WHERE tenant_id = 't1'`, rows[3].ID, rows[3].Hash); err != nil {
+	if _, err := st.pool.Exec(ctx, `UPDATE dashboard_audit_floor SET through_id = $1, hash = $2 WHERE tenant_id = 't1'`, rows[3].ID, rows[3].Hash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.Exec(`DELETE FROM dashboard_audit WHERE id <= ?`, rows[3].ID); err != nil {
+	if _, err := st.pool.Exec(ctx, `DELETE FROM dashboard_audit WHERE id <= $1`, rows[3].ID); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := st.VerifyAudit(ctx, "t1"); c.Problem != AuditBrokenFloor {
@@ -360,16 +352,17 @@ func TestAuditPruneCannotBeFaked(t *testing.T) {
 	}
 }
 
-// A database opened next to the dashboard key seals what it writes, so the gateway's
+// A store opened with a key directory seals what it writes, so the gateway's
 // command-line tools and the gateway agree.
-func TestOpenSQLiteSealsBesideTheKey(t *testing.T) {
+func TestOpenPostgresSealsWithKeyDir(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	key := []byte("0123456789abcdef0123456789abcdef")
 	if err := os.WriteFile(filepath.Join(dir, DashboardKeyFile), []byte(hex.EncodeToString(key)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	st, err := OpenSQLite(filepath.Join(dir, "gateway.db"))
+	dsn := newTestSchema(t)
+	st, err := OpenPostgres(ctx, dsn, WithKeyDir(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +379,7 @@ func TestOpenSQLiteSealsBesideTheKey(t *testing.T) {
 	}
 	bad := t.TempDir()
 	_ = os.WriteFile(filepath.Join(bad, DashboardKeyFile), []byte("short"), 0o600)
-	if _, err := OpenSQLite(filepath.Join(bad, "gateway.db")); err == nil {
+	if _, err := OpenPostgres(ctx, dsn, WithKeyDir(bad)); err == nil {
 		t.Fatal("a damaged key file was ignored")
 	}
 }

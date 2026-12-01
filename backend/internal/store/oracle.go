@@ -193,6 +193,6 @@ type OracleStore interface {
 }
 
 var (
-	_ OracleStore = (*SQLite)(nil)
+	_ OracleStore = (*Postgres)(nil)
 	_ OracleStore = (*Memory)(nil)
 )

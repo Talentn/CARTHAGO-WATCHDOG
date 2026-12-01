@@ -1,0 +1,7 @@
+-- The shadow pool.
+ALTER TABLE bans ADD COLUMN shadow BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE bans ADD COLUMN shadow_of TEXT NOT NULL DEFAULT '';
+ALTER TABLE bans ADD COLUMN landed_ms BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS bans_shadow ON bans (shadow, lifted_ms, landed_ms);
+
+ALTER TABLE ban_settings ADD COLUMN shadow_s BIGINT NOT NULL DEFAULT 0;

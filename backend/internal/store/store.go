@@ -1,6 +1,6 @@
 // Package store persists devices, sessions and attestation outcomes for the gateway.
-// Implementations: in-memory (tests, ephemeral dev runs) and SQLite (single-node dev);
-// Postgres follows the same schema in Phase 1 (migrations/).
+// Implementations: PostgreSQL via pgx/v5 (production and integration) and in-memory
+// (fast unit tests and synthetic dataset generation).
 package store
 
 import (
@@ -58,7 +58,7 @@ type Session struct {
 	Bound bool
 }
 
-// Attestation keeps only derived booleans and hashes (plan §10): never the raw WBCL.
+// Attestation keeps only derived booleans and hashes: never the raw WBCL.
 type Attestation struct {
 	SessionID     string
 	DeviceID      string
@@ -74,15 +74,19 @@ type Attestation struct {
 	Failures      string
 }
 
+// TicketStore records spent handshake player tickets so each ticket is single-use.
+// Separated as an interface so hot-state backends (e.g. Valkey) can replace the SQL table
+// without changing callers.
+type TicketStore interface {
+	SpendTicket(ctx context.Context, tenant, nonce string, expires, now time.Time) (fresh bool, err error)
+}
+
 type Store interface {
 	GetDevice(ctx context.Context, deviceID string) (*Device, error)
 	UpsertDevice(ctx context.Context, d *Device) error
 	PutSession(ctx context.Context, s *Session) error
 	GetSession(ctx context.Context, sessionID string) (*Session, error)
 	AddAttestation(ctx context.Context, a *Attestation) error
-	// SpendTicket records that a player ticket was used, until it expires. fresh is
-	// false when the tenant's ticket with this nonce is on record and has not expired:
-	// it was used before. Records that expired before now are dropped.
-	SpendTicket(ctx context.Context, tenant, nonce string, expires, now time.Time) (fresh bool, err error)
+	TicketStore
 	Close() error
 }

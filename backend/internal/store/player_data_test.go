@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -14,23 +13,19 @@ import (
 // and keep bans, ban appeals, and the sealed dashboard audit chain intact.
 func TestPlayerExportAndErase(t *testing.T) {
 	ctx := context.Background()
-	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openTestPostgres(t)
 	s.SetAuditSeal(func(h string) string { return "seal:" + h })
 
 	now := time.UnixMilli(1_790_000_000_000).UTC()
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+		if _, err := s.pool.Exec(ctx, q, args...); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
 	count := func(q string, args ...any) (n int) {
 		t.Helper()
-		if err := s.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		if err := s.pool.QueryRow(ctx, q, args...).Scan(&n); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 		return n
@@ -85,24 +80,24 @@ func TestPlayerExportAndErase(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO match_replay_players (tenant_id, match_id, slot, player_hash, session_id) VALUES ('t1','m1',1,'alice','s-alice-1'), ('t1','m1',2,'bob','s-bob')`)
-	exec(`INSERT INTO oracle_scores (tenant_id, session_id, player_hash, model_id, feature_version, score, band, updated_ms) VALUES ('t1','s-alice-1','alice','m',1,0.8,'review',?), ('t1','s-bob','bob','m',1,0.1,'clear',?)`, ms(now), ms(now))
-	exec(`INSERT INTO oracle_verdicts (tenant_id, session_id, player_hash, case_hash, status, created_ms) VALUES ('t1','s-alice-1','alice','h1','ok',?)`, ms(now))
-	exec(`INSERT INTO oracle_cases (tenant_id, session_id, player_hash, state, reason, attempts, due_ms, created_ms, updated_ms) VALUES ('t1','s-alice-1','alice','waiting','rate_limited',1,?,?,?), ('t1','s-bob','bob','done','',1,?,?,?)`, ms(now), ms(now), ms(now), ms(now), ms(now), ms(now))
-	exec(`INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1','s-alice-1','alice','confirmed_cheat',?)`, ms(now))
-	exec(`INSERT INTO session_label_audit (tenant_id, session_id, action, label, at_ms) VALUES ('t1','s-alice-1','set','confirmed_cheat',?)`, ms(now))
-	exec(`INSERT INTO session_drivers (tenant_id, session_id, player_hash, status, received_ms) VALUES ('t1','s-alice-1','alice','verified',?)`, ms(now))
-	exec(`INSERT INTO toxicity_findings (tenant_id, player_hash, session_id, match_id, slot, kind, summary, observed_ms) VALUES ('t1','alice','s-alice-1','m1',1,'idle','idle',?)`, ms(now))
-	exec(`INSERT INTO player_reports (tenant_id, reporter, reported, match_id, reason, note, created_ms) VALUES ('t1','alice','bob','m1','cheating','note1',?), ('t1','bob','alice','m2','cheating','note2',?), ('t1','bob','carol','m3','cheating','note3',?)`, ms(now), ms(now), ms(now))
-	exec(`INSERT INTO review_cases (tenant_id, match_id, suspect, source, created_ms) VALUES ('t1','m1','alice','oracle',?), ('t1','m2','bob','oracle',?)`, ms(now), ms(now))
-	exec(`INSERT INTO review_assignments (tenant_id, case_id, reviewer, suspect, assigned_ms, expires_ms) VALUES ('t1',1,'bob','alice',?,?), ('t1',2,'alice','bob',?,?)`, ms(now), ms(now), ms(now), ms(now))
-	exec(`INSERT INTO review_badges (tenant_id, reviewer, badge, earned_ms) VALUES ('t1','alice','gold',?), ('t1','bob','gold',?)`, ms(now), ms(now))
+	exec(`INSERT INTO oracle_scores (tenant_id, session_id, player_hash, model_id, feature_version, score, band, updated_ms) VALUES ('t1','s-alice-1','alice','m',1,0.8,'review',$1), ('t1','s-bob','bob','m',1,0.1,'clear',$2)`, ms(now), ms(now))
+	exec(`INSERT INTO oracle_verdicts (tenant_id, session_id, player_hash, case_hash, status, created_ms) VALUES ('t1','s-alice-1','alice','h1','ok',$1)`, ms(now))
+	exec(`INSERT INTO oracle_cases (tenant_id, session_id, player_hash, state, reason, attempts, due_ms, created_ms, updated_ms) VALUES ('t1','s-alice-1','alice','waiting','rate_limited',1,$1,$2,$3), ('t1','s-bob','bob','done','',1,$4,$5,$6)`, ms(now), ms(now), ms(now), ms(now), ms(now), ms(now))
+	exec(`INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1','s-alice-1','alice','confirmed_cheat',$1)`, ms(now))
+	exec(`INSERT INTO session_label_audit (tenant_id, session_id, action, label, at_ms) VALUES ('t1','s-alice-1','set','confirmed_cheat',$1)`, ms(now))
+	exec(`INSERT INTO session_drivers (tenant_id, session_id, player_hash, status, received_ms) VALUES ('t1','s-alice-1','alice','verified',$1)`, ms(now))
+	exec(`INSERT INTO toxicity_findings (tenant_id, player_hash, session_id, match_id, slot, kind, summary, observed_ms) VALUES ('t1','alice','s-alice-1','m1',1,'idle','idle',$1)`, ms(now))
+	exec(`INSERT INTO player_reports (tenant_id, reporter, reported, match_id, reason, note, created_ms) VALUES ('t1','alice','bob','m1','cheating','note1',$1), ('t1','bob','alice','m2','cheating','note2',$2), ('t1','bob','carol','m3','cheating','note3',$3)`, ms(now), ms(now), ms(now))
+	exec(`INSERT INTO review_cases (tenant_id, match_id, suspect, source, created_ms) VALUES ('t1','m1','alice','oracle',$1), ('t1','m2','bob','oracle',$2)`, ms(now), ms(now))
+	exec(`INSERT INTO review_assignments (tenant_id, case_id, reviewer, suspect, assigned_ms, expires_ms) VALUES ('t1',1,'bob','alice',$1,$2), ('t1',2,'alice','bob',$3,$4)`, ms(now), ms(now), ms(now), ms(now))
+	exec(`INSERT INTO review_badges (tenant_id, reviewer, badge, earned_ms) VALUES ('t1','alice','gold',$1), ('t1','bob','gold',$2)`, ms(now), ms(now))
 	exec(`INSERT INTO economy_entries (tenant_id, event_id, player_hash, currency, amount, counterparty, at_ms, received_ms, dirty, dirty_from) VALUES
-		('t1','e1','alice','gold',100,'bob',?,?,0,''),
-		('t1','e2','bob','gold',50,'alice',?,?,50,'alice')`, ms(now), ms(now), ms(now), ms(now))
-	exec(`INSERT INTO economy_flags (tenant_id, player_hash, rule, at_ms) VALUES ('t1','alice','unbacked',?), ('t1','bob','unbacked',?)`, ms(now), ms(now))
-	exec(`INSERT INTO bans (tenant_id, ref, player_hash, device_id, banned_by, banned_ms, effective_ms) VALUES ('t1','REF-1','alice','d-banned','admin',?,?)`, ms(now), ms(now))
-	exec(`INSERT INTO ban_proposals (tenant_id, player_hash, tier, created_ms) VALUES ('t1','alice',3,?)`, ms(now))
-	exec(`INSERT INTO ban_appeals (tenant_id, ban_id, ban_ref, player_hash, statement, created_ms) VALUES ('t1',1,'REF-1','alice','please review',?)`, ms(now))
+		('t1','e1','alice','gold',100,'bob',$1,$2,0,''),
+		('t1','e2','bob','gold',50,'alice',$3,$4,50,'alice')`, ms(now), ms(now), ms(now), ms(now))
+	exec(`INSERT INTO economy_flags (tenant_id, player_hash, rule, at_ms) VALUES ('t1','alice','unbacked',$1), ('t1','bob','unbacked',$2)`, ms(now), ms(now))
+	exec(`INSERT INTO bans (tenant_id, ref, player_hash, device_id, banned_by, banned_ms, effective_ms) VALUES ('t1','REF-1','alice','d-banned','admin',$1,$2)`, ms(now), ms(now))
+	exec(`INSERT INTO ban_proposals (tenant_id, player_hash, tier, created_ms) VALUES ('t1','alice',3,$1)`, ms(now))
+	exec(`INSERT INTO ban_appeals (tenant_id, ban_id, ban_ref, player_hash, statement, created_ms) VALUES ('t1',1,'REF-1','alice','please review',$1)`, ms(now))
 
 	// Write two sealed dashboard audit entries, one mentioning alice.
 	if err := s.AppendAudit(ctx, &AuditEntry{TenantID: "t1", At: now, Actor: "admin@t1", Action: "ban.create", Target: "alice", Detail: "banned player alice (REF-1)"}); err != nil {
@@ -194,7 +189,7 @@ func TestPlayerExportAndErase(t *testing.T) {
 	// Bob's economy row stays intact, with counterparty and dirty_from scrubbed.
 	var cp, df string
 	var amt int64
-	if err := s.db.QueryRowContext(ctx, `SELECT amount, counterparty, dirty_from FROM economy_entries WHERE tenant_id = 't1' AND event_id = 'e2'`).Scan(&amt, &cp, &df); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT amount, counterparty, dirty_from FROM economy_entries WHERE tenant_id = 't1' AND event_id = 'e2'`).Scan(&amt, &cp, &df); err != nil {
 		t.Fatal(err)
 	}
 	if amt != 50 || cp != "" || df != "" {
@@ -243,11 +238,7 @@ func TestPlayerExportAndErase(t *testing.T) {
 // cannot silently leave player data behind.
 func TestPlayerEraseCoversTheSchema(t *testing.T) {
 	ctx := context.Background()
-	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openTestPostgres(t)
 
 	known := map[string]string{
 		"sessions":             "erased",
@@ -272,10 +263,13 @@ func TestPlayerEraseCoversTheSchema(t *testing.T) {
 		"session_label_audit":  "preserved (staff reviewer name, no player_hash)",
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT m.name, p.name
-		FROM sqlite_master m, pragma_table_info(m.name) p
-		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name NOT LIKE 'dashboard_%'
-		AND p.name IN ('player_hash', 'reporter', 'reported', 'suspect', 'reviewer', 'counterparty', 'dirty_from')`)
+	rows, err := s.pool.Query(ctx, `SELECT table_name, column_name
+		FROM information_schema.columns
+		WHERE table_schema = current_schema()
+		  AND table_name NOT LIKE 'dashboard_%'
+		  AND table_name NOT LIKE 'river_%'
+		  AND table_name <> 'schema_migrations'
+		  AND column_name IN ('player_hash', 'reporter', 'reported', 'suspect', 'reviewer', 'counterparty', 'dirty_from')`)
 	if err != nil {
 		t.Fatal(err)
 	}

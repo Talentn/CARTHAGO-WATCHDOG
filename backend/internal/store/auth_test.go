@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,12 +15,7 @@ type authBackend interface {
 }
 
 func authBackends(t *testing.T) map[string]authBackend {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "auth.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sq.Close() })
-	return map[string]authBackend{"sqlite": sq, "memory": NewMemory()}
+	return map[string]authBackend{"postgres": openTestPostgres(t), "memory": NewMemory()}
 }
 
 var authNow = time.UnixMilli(1_800_000_000_000).UTC()
@@ -337,12 +330,7 @@ func TestAuditLog(t *testing.T) {
 // while the triggers are in place, and an entry changed after removing them is found.
 func TestAuditLogIsAppendOnly(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "audit.db")
-	st, err := OpenSQLite(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := openTestPostgres(t)
 	var ids []int64
 	for _, action := range []string{"login.ok", "user.role", "user.disable", "logout"} {
 		e := &AuditEntry{TenantID: "t1", At: authNow, Actor: "ala", Action: action}
@@ -352,27 +340,33 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 		ids = append(ids, e.ID)
 	}
 	for _, q := range []string{
-		`UPDATE dashboard_audit SET actor = 'someone else' WHERE id = ?`,
-		`DELETE FROM dashboard_audit WHERE id = ?`,
+		`UPDATE dashboard_audit SET actor = 'someone else' WHERE id = $1`,
+		`DELETE FROM dashboard_audit WHERE id = $1`,
 	} {
-		if _, err := st.db.Exec(q, ids[1]); err == nil || !strings.Contains(err.Error(), "append-only") {
+		if _, err := st.pool.Exec(ctx, q, ids[1]); err == nil || !strings.Contains(err.Error(), "append-only") {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	if _, err := st.db.Exec(`DELETE FROM dashboard_audit`); err == nil {
+	if _, err := st.pool.Exec(ctx, `DELETE FROM dashboard_audit`); err == nil {
 		t.Fatal("the whole log was deleted")
 	}
 	if c, _ := st.VerifyAudit(ctx, "t1"); c.Entries != 4 || c.BrokenID != 0 {
 		t.Fatalf("log changed: %+v", c)
 	}
-	// Someone with the database file drops the trigger and rewrites history.
-	if _, err := st.db.Exec(`DROP TRIGGER dashboard_audit_no_update; UPDATE dashboard_audit SET action = 'nothing.happened' WHERE id = ?`, ids[1]); err != nil {
+	// Someone with SQL access drops the trigger and rewrites history.
+	if _, err := st.pool.Exec(ctx, `DROP TRIGGER dashboard_audit_no_update ON dashboard_audit`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE dashboard_audit SET action = 'nothing.happened' WHERE id = $1`, ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := st.VerifyAudit(ctx, "t1"); c.BrokenID != ids[1] || c.Problem != AuditBrokenChain {
 		t.Fatalf("edited entry: verify reports %+v, want %d", c, ids[1])
 	}
-	if _, err := st.db.Exec(`DROP TRIGGER dashboard_audit_no_delete; DELETE FROM dashboard_audit WHERE id = ?`, ids[1]); err != nil {
+	if _, err := st.pool.Exec(ctx, `DROP TRIGGER dashboard_audit_no_delete ON dashboard_audit`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.pool.Exec(ctx, `DELETE FROM dashboard_audit WHERE id = $1`, ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := st.VerifyAudit(ctx, "t1"); c.BrokenID != ids[2] {
@@ -380,17 +374,17 @@ func TestAuditLogIsAppendOnly(t *testing.T) {
 	}
 }
 
-// Two gateways' worth of writers (the gateway and the command line share a database file)
+// Two gateways' worth of writers (the gateway and the command line share a database)
 // never chain two entries onto the same predecessor.
 func TestAuditLogConcurrentWriters(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "audit.db")
-	a, err := OpenSQLite(path)
+	dsn := newTestSchema(t)
+	a, err := OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	b, err := OpenSQLite(path)
+	b, err := OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,43 +414,35 @@ func TestAuditLogConcurrentWriters(t *testing.T) {
 	}
 }
 
-// Migrations from 0020 on are recorded by number, so they apply whatever the position-based
-// version is, apply once, and a database that has one this gateway does not know is refused.
+// Migrations are recorded by number, apply once, and a database that has one this gateway
+// does not know is refused.
 func TestNumberedMigrations(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "n.db")
+	ctx := context.Background()
+	dsn := newTestSchema(t)
 	for i := range 2 {
-		s, err := OpenSQLite(path)
+		s, err := OpenPostgres(ctx, dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {
 			mustUser(t, s, "t1", "ala", RoleAdmin)
 		}
-		if n, _ := s.CountDashUsers(context.Background(), "t1"); n != 1 {
+		if n, _ := s.CountDashUsers(ctx, "t1"); n != 1 {
 			t.Fatalf("open %d: %d users (reopening must neither rerun the migration nor lose data)", i+1, n)
 		}
 		var number int
 		var name string
-		if err := s.db.QueryRow(`SELECT number, name FROM schema_migrations ORDER BY number LIMIT 1`).Scan(&number, &name); err != nil || number != 20 || name != "dashboard_auth" {
+		if err := s.pool.QueryRow(ctx, `SELECT number, name FROM schema_migrations WHERE number = 20`).Scan(&number, &name); err != nil || number != 20 || name != "dashboard_auth" {
 			t.Fatalf("recorded migration: %d %q %v", number, name, err)
+		}
+		if i == 1 {
+			if _, err := s.pool.Exec(ctx, `INSERT INTO schema_migrations (number, name, applied_ms) VALUES (9021, 'from_the_future', 1)`); err != nil {
+				t.Fatal(err)
+			}
 		}
 		s.Close()
 	}
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A later position-based migration (another branch's 0006) does not disturb it.
-	var v int
-	db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v >= 20 {
-		t.Fatalf("user_version %d: the position-based list reached the numbered range", v)
-	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations (number, name, applied_ms) VALUES (9021, 'from_the_future', 1)`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	if s, err := OpenSQLite(path); err == nil {
+	if s, err := OpenPostgres(ctx, dsn); err == nil {
 		s.Close()
 		t.Fatal("opened a database with an unknown numbered migration")
 	} else if !strings.Contains(err.Error(), "9021_from_the_future") || !strings.Contains(err.Error(), "newer than this gateway") {

@@ -7,12 +7,10 @@ import (
 )
 
 // PendingBans returns the bans of every tenant that stand and take effect after now,
-// soonest first, the shadow pool's aside (ListShadowBans has those). A gateway reads
-// them at its start: the timers that would have ended the players' sessions when the
-// bans take effect went with the process that made them.
-func (s *SQLite) PendingBans(ctx context.Context, now time.Time) ([]Ban, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT tenant_id, `+banCols+` FROM bans
-		WHERE NOT shadow AND lifted_ms = 0 AND effective_ms > ?1 AND (expires_ms = 0 OR expires_ms > ?1) ORDER BY effective_ms, id`, ms(now)) // #nosec G202 -- banCols is a constant of this package; the value is bound
+// soonest first, the shadow pool's aside (ListShadowBans has those).
+func (s *Postgres) PendingBans(ctx context.Context, now time.Time) ([]Ban, error) {
+	rows, err := s.pool.Query(ctx, `SELECT tenant_id, `+banCols+` FROM bans
+		WHERE NOT shadow AND lifted_ms = 0 AND effective_ms > $1 AND (expires_ms = 0 OR expires_ms > $1) ORDER BY effective_ms, id`, ms(now)) // #nosec G202 -- banCols is a constant of this package; the value is bound
 	if err != nil {
 		return nil, err
 	}

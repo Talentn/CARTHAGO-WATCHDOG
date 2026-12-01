@@ -3,18 +3,13 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestDriverLists(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
-	for name, st := range map[string]DriverStore{"sqlite": sq, "memory": NewMemory()} {
+	pg := openTestPostgres(t)
+	for name, st := range map[string]DriverStore{"postgres": pg, "memory": NewMemory()} {
 		ctx := context.Background()
 		at := time.UnixMilli(1_790_000_000_000).UTC()
 		if _, err := st.LatestDriverList(ctx, "t1", "p1"); !errors.Is(err, ErrNotFound) {

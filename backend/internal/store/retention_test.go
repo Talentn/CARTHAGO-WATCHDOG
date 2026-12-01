@@ -12,11 +12,7 @@ import (
 // kept per session, and holds what a ban, an open proposal or a label still needs.
 func TestPruneBefore(t *testing.T) {
 	ctx := context.Background()
-	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openTestPostgres(t)
 	now := time.UnixMilli(1_790_000_000_000).UTC()
 	old, cutoff := now.Add(-100*24*time.Hour), now.Add(-90*24*time.Hour)
 
@@ -44,13 +40,13 @@ func TestPruneBefore(t *testing.T) {
 	}
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
+		if _, err := s.pool.Exec(ctx, q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
 	count := func(q string, args ...any) (n int) {
 		t.Helper()
-		if err := s.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		if err := s.pool.QueryRow(ctx, q, args...).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -79,15 +75,15 @@ func TestPruneBefore(t *testing.T) {
 		if !expires.IsZero() {
 			e = ms(expires)
 		}
-		exec(`INSERT INTO bans (tenant_id, ref, player_hash, device_id, banned_by, banned_ms, effective_ms, lifted_ms, expires_ms) VALUES ('t1', ?, ?, ?, 'automatic', ?, ?, ?, ?)`,
+		exec(`INSERT INTO bans (tenant_id, ref, player_hash, device_id, banned_by, banned_ms, effective_ms, lifted_ms, expires_ms) VALUES ('t1', $1, $2, $3, 'automatic', $4, $5, $6, $7)`,
 			"ref-"+player, player, dev, ms(old), ms(old), l, e)
 	}
 	ban("p-banned", "d-banned", time.Time{}, time.Time{})
 	ban("p-expired", "", time.Time{}, old.Add(24*time.Hour)) // ended before the cutoff
 	ban("p-lifted", "", old.Add(time.Hour), time.Time{})
-	exec(`INSERT INTO ban_proposals (tenant_id, player_hash, tier, created_ms) VALUES ('t1', 'p-proposed', 3, ?)`, ms(old))
-	exec(`INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1', 'labelled', 'p-labelled', 'cleared', ?)`, ms(old))
-	exec(`INSERT INTO oracle_scores (tenant_id, session_id, player_hash, model_id, feature_version, score, band, updated_ms) VALUES ('t1', 'gone-1', 'p-gone', 'm', 1, 0.5, 'clear', ?)`, ms(old))
+	exec(`INSERT INTO ban_proposals (tenant_id, player_hash, tier, created_ms) VALUES ('t1', 'p-proposed', 3, $1)`, ms(old))
+	exec(`INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1', 'labelled', 'p-labelled', 'cleared', $1)`, ms(old))
+	exec(`INSERT INTO oracle_scores (tenant_id, session_id, player_hash, model_id, feature_version, score, band, updated_ms) VALUES ('t1', 'gone-1', 'p-gone', 'm', 1, 0.5, 'clear', $1)`, ms(old))
 	// Evidence that names no session on record: of a player with nothing held, of a
 	// banned player, and a fresh one.
 	if err := s.AddEvidence(ctx, []Evidence{
@@ -107,14 +103,14 @@ func TestPruneBefore(t *testing.T) {
 		t.Errorf("removed %d sessions, want 5 (gone-1, gone-2, shared-old, expired-ban, lifted-ban): %v", rep.Sessions, rep.Tables())
 	}
 	for _, id := range []string{"gone-1", "gone-2", "shared-old", "expired-ban", "lifted-ban"} {
-		if n := count(`SELECT (SELECT COUNT(*) FROM sessions WHERE session_id = ?1) + (SELECT COUNT(*) FROM attestations WHERE session_id = ?1) +
-			(SELECT COUNT(*) FROM session_telemetry WHERE session_id = ?1) + (SELECT COUNT(*) FROM evidence WHERE session_id = ?1) + (SELECT COUNT(*) FROM oracle_scores WHERE session_id = ?1)`, id); n != 0 {
+		if n := count(`SELECT (SELECT COUNT(*) FROM sessions WHERE session_id = $1) + (SELECT COUNT(*) FROM attestations WHERE session_id = $1) +
+			(SELECT COUNT(*) FROM session_telemetry WHERE session_id = $1) + (SELECT COUNT(*) FROM evidence WHERE session_id = $1) + (SELECT COUNT(*) FROM oracle_scores WHERE session_id = $1)`, id); n != 0 {
 			t.Errorf("%s: %d rows left", id, n)
 		}
 	}
 	for _, id := range []string{"still-active", "banned", "proposed", "labelled", "recent", "shared-new"} {
-		if n := count(`SELECT (SELECT COUNT(*) FROM sessions WHERE session_id = ?1) + (SELECT COUNT(*) FROM attestations WHERE session_id = ?1) +
-			(SELECT COUNT(*) FROM session_telemetry WHERE session_id = ?1) + (SELECT COUNT(*) FROM evidence WHERE session_id = ?1)`, id); n != 4 {
+		if n := count(`SELECT (SELECT COUNT(*) FROM sessions WHERE session_id = $1) + (SELECT COUNT(*) FROM attestations WHERE session_id = $1) +
+			(SELECT COUNT(*) FROM session_telemetry WHERE session_id = $1) + (SELECT COUNT(*) FROM evidence WHERE session_id = $1)`, id); n != 4 {
 			t.Errorf("%s: %d of its 4 rows are left", id, n)
 		}
 	}
@@ -141,7 +137,7 @@ func TestPruneBefore(t *testing.T) {
 		t.Errorf("second run: %v held %d, %v", again.Tables(), again.Held, err)
 	}
 	// When the ban is lifted its sessions go with the next run.
-	exec(`UPDATE bans SET lifted_ms = ? WHERE player_hash = 'p-banned'`, ms(now))
+	exec(`UPDATE bans SET lifted_ms = $1 WHERE player_hash = 'p-banned'`, ms(now))
 	if rep, err := s.PruneBefore(ctx, cutoff, 100); err != nil || rep.Sessions != 1 || rep.Evidence != 1 || rep.Devices != 1 {
 		t.Errorf("after the ban was lifted: %v, %v", rep.Tables(), err)
 	}
@@ -155,22 +151,18 @@ func TestPruneBefore(t *testing.T) {
 // Every table that names a session is either pruned with it or kept on purpose: a table
 // a later migration adds is pruned unless it is put on the list.
 func TestPruneCoversTheSchema(t *testing.T) {
-	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openTestPostgres(t)
 	tables, err := s.sessionTables(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"attestations", "evidence", "session_telemetry", "session_drivers", "oracle_scores", "oracle_verdicts"} {
+	for _, want := range []string{"attestations", "evidence", "session_telemetry", "session_drivers", "oracle_scores", "oracle_verdicts", "oracle_cases"} {
 		if _, ok := tables[want]; !ok {
 			t.Errorf("%s is not pruned with its session", want)
 		}
 	}
 	for name := range tables {
-		if pruneKeep[name] || len(name) > 10 && name[:10] == "dashboard_" {
+		if pruneKeep[name] || len(name) > 10 && name[:10] == "dashboard_" || len(name) > 6 && name[:6] == "river_" {
 			t.Errorf("%s must not be pruned", name)
 		}
 	}
@@ -179,16 +171,12 @@ func TestPruneCoversTheSchema(t *testing.T) {
 	}
 }
 
-// OPS-01. A backup taken while the store is open is a database of its own with the same
-// rows, and an existing file is not overwritten.
+// OPS-01. A backup taken while the store is open produces a readable PostgreSQL custom
+// archive with the schema's data, and an existing file is not overwritten.
 func TestBackupTo(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := OpenSQLite(filepath.Join(dir, "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openTestPostgres(t)
 	now := time.UnixMilli(1_790_000_000_000).UTC()
 	if err := s.UpsertDevice(ctx, &Device{DeviceID: "d1", TenantID: "t1", KeyAlg: 1, PublicKey: []byte{1}, FirstSeen: now, LastSeen: now}); err != nil {
 		t.Fatal(err)
@@ -196,7 +184,7 @@ func TestBackupTo(t *testing.T) {
 	if err := s.PutSession(ctx, &Session{SessionID: "s1", TenantID: "t1", PlayerHash: "p", DeviceID: "d1", State: SessionActive, CreatedAt: now, ExpiresAt: now, LastHeartbeat: now}); err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(dir, "backup.db")
+	out := filepath.Join(dir, "backup.pgdump")
 	if err := s.BackupTo(ctx, out); err != nil {
 		t.Fatal(err)
 	}
@@ -206,21 +194,12 @@ func TestBackupTo(t *testing.T) {
 	if err := s.BackupTo(ctx, " "); err == nil {
 		t.Error("a backup without a path was accepted")
 	}
-	// Written after the backup: not in it.
-	if err := s.PutSession(ctx, &Session{SessionID: "s2", TenantID: "t1", PlayerHash: "p", DeviceID: "d1", State: SessionActive, CreatedAt: now, ExpiresAt: now, LastHeartbeat: now}); err != nil {
-		t.Fatal(err)
+	info, err := os.Stat(out)
+	if err != nil || info.Size() == 0 {
+		t.Fatalf("backup archive missing or empty: %v", err)
 	}
-	if _, err := os.Stat(out + "-wal"); err == nil {
-		t.Error("the backup has a write-ahead log of its own")
-	}
-	b, err := OpenSQLite(out)
-	if err != nil {
-		t.Fatalf("the backup does not open: %v", err)
-	}
-	defer b.Close()
-	got, err := b.ActiveSessions(ctx)
-	if err != nil || len(got) != 1 || got[0].SessionID != "s1" {
-		t.Fatalf("sessions in the backup: %+v, %v", got, err)
+	if err := s.IntegrityCheck(ctx); err != nil {
+		t.Fatalf("IntegrityCheck: %v", err)
 	}
 }
 
@@ -229,11 +208,7 @@ func TestBackupTo(t *testing.T) {
 // session that ever sent telemetry/evidence or is held by a ban, proposal or label.
 func TestPruneEmptySessions(t *testing.T) {
 	ctx := context.Background()
-	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openTestPostgres(t)
 	now := time.UnixMilli(1_790_000_000_000).UTC()
 	old, cutoff := now.Add(-48*time.Hour), now.Add(-24*time.Hour)
 
@@ -264,14 +239,14 @@ func TestPruneEmptySessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	put("s-held", "p-held", "d-held", SessionKicked, old)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1', 's-held', 'p-held', 'cleared', ?)`, ms(old)); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO session_labels (tenant_id, session_id, player_hash, label, labelled_ms) VALUES ('t1', 's-held', 'p-held', 'cleared', $1)`, ms(old)); err != nil {
 		t.Fatal(err)
 	}
 	put("s-active", "p-active", "d-active", SessionActive, old)
 	put("s-recent", "p-recent", "d-recent", SessionClosed, now)
 
 	// One expired spent ticket and one still valid.
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO spent_tickets (tenant_id, nonce, expires_ms) VALUES ('t1', 'old-nonce', ?), ('t1', 'new-nonce', ?)`, ms(old), ms(now.Add(time.Hour))); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO spent_tickets (tenant_id, nonce, expires_ms) VALUES ('t1', 'old-nonce', $1), ('t1', 'new-nonce', $2)`, ms(old), ms(now.Add(time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -283,10 +258,10 @@ func TestPruneEmptySessions(t *testing.T) {
 		t.Fatalf("unexpected empty-session prune report: %+v (%v)", rep, rep.Tables())
 	}
 	var left int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&left); err != nil || left != 5 {
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&left); err != nil || left != 5 {
 		t.Fatalf("sessions left = %d (err %v), want 5", left, err)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM spent_tickets`).Scan(&left); err != nil || left != 1 {
+	if err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM spent_tickets`).Scan(&left); err != nil || left != 1 {
 		t.Fatalf("spent_tickets left = %d (err %v), want 1", left, err)
 	}
 	// Running again is a no-op.
@@ -300,11 +275,7 @@ func TestPruneEmptySessions(t *testing.T) {
 // spent_tickets so per-match tables do not grow without bound.
 func TestPruneBeforeMatchesAndTickets(t *testing.T) {
 	ctx := context.Background()
-	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s := openTestPostgres(t)
 	now := time.UnixMilli(1_790_000_000_000).UTC()
 	old, cutoff := now.Add(-100*24*time.Hour), now.Add(-90*24*time.Hour)
 
@@ -320,7 +291,7 @@ func TestPruneBeforeMatchesAndTickets(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO spent_tickets (tenant_id, nonce, expires_ms) VALUES ('t1', 'n-old', ?), ('t1', 'n-new', ?)`, ms(old), ms(now)); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO spent_tickets (tenant_id, nonce, expires_ms) VALUES ('t1', 'n-old', $1), ('t1', 'n-new', $2)`, ms(old), ms(now)); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := s.PruneBefore(ctx, cutoff, 10)

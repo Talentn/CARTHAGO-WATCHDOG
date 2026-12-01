@@ -2,15 +2,10 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"carthago/backend/migrations"
 )
 
 func exercise(t *testing.T, s Store) {
@@ -55,73 +50,42 @@ func exercise(t *testing.T, s Store) {
 
 func TestMemory(t *testing.T) { exercise(t, NewMemory()) }
 
-func TestSQLite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "gw.db")
-	s, err := OpenSQLite(path)
+func TestPostgres(t *testing.T) {
+	ctx := context.Background()
+	dsn := newTestSchema(t)
+	s, err := OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	exercise(t, s)
 	s.Close()
-	s, err = OpenSQLite(path)
+	s, err = OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.GetDevice(context.Background(), "dev1"); err != nil {
+	if _, err := s.GetDevice(ctx, "dev1"); err != nil {
 		t.Fatalf("not persisted: %v", err)
-	}
-}
-
-// A database created by the Phase 0 gateway (schema 0001, user_version 0) upgrades in place.
-func TestSQLiteMigratesPhase0Database(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(migrations.SQLiteInit); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO devices (device_id, tenant_id, key_alg, public_key, ak_public, ek_public_sha256, ek_cert_matches, bound_via, first_seen_ms, last_seen_ms)
-		VALUES ('old', 't', 2, x'04', x'0909', 'abc', 1, 'ek-certify', 1, 2)`); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	for range 2 {
-		s, err := OpenSQLite(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		d, err := s.GetDevice(context.Background(), "old")
-		if err != nil || d.EKChain != "" || d.EKPublicSHA256 != "abc" || string(d.AKPublic) != "\x09\x09" {
-			t.Fatalf("migrated device %+v %v", d, err)
-		}
-		s.Close()
 	}
 }
 
 // A database from a newer gateway is refused rather than opened and written with an older
 // idea of the schema.
-func TestSQLiteRefusesNewerSchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "newer.db")
-	s, err := OpenSQLite(path)
+func TestPostgresRefusesNewerSchema(t *testing.T) {
+	ctx := context.Background()
+	dsn := newTestSchema(t)
+	s, err := OpenPostgres(ctx, dsn)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO schema_migrations (number, name, applied_ms) VALUES (9999, 'future_feature', 1)`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
-	db, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, len(migrations.SQLite)+1)); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	if s, err := OpenSQLite(path); err == nil {
+	if s, err := OpenPostgres(ctx, dsn); err == nil {
 		s.Close()
-		t.Fatal("opened a database with a newer schema version")
-	} else if !strings.Contains(err.Error(), "newer than this gateway") {
+		t.Fatal("opened a database with a newer schema migration")
+	} else if !strings.Contains(err.Error(), "9999_future_feature") || !strings.Contains(err.Error(), "newer than this gateway") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

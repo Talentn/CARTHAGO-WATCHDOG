@@ -3,18 +3,13 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestOracleStores(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "o.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
-	for name, st := range map[string]OracleStore{"sqlite": sq, "memory": NewMemory()} {
+	pg := openTestPostgres(t)
+	for name, st := range map[string]OracleStore{"postgres": pg, "memory": NewMemory()} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			at := time.UnixMilli(1_700_000_000_000).UTC()
@@ -134,13 +129,14 @@ func TestOracleStores(t *testing.T) {
 // The analyst's queue: a case waits until it is due, a failed case keeps its place and
 // its next time when the session is queued again, and a finished one starts over.
 func TestOracleCaseQueue(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "q.db")
-	sq, err := OpenSQLite(path)
+	ctx := context.Background()
+	dsn := newTestSchema(t)
+	pg, err := OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { sq.Close() }()
-	for name, st := range map[string]OracleStore{"sqlite": sq, "memory": NewMemory()} {
+	defer func() { pg.Close() }()
+	for name, st := range map[string]OracleStore{"postgres": pg, "memory": NewMemory()} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			at := time.UnixMilli(1_700_000_000_000).UTC()
@@ -205,18 +201,17 @@ func TestOracleCaseQueue(t *testing.T) {
 	}
 
 	// The queue is in the database: it is there after the store is closed and opened.
-	ctx := context.Background()
-	if err := sq.Close(); err != nil {
+	if err := pg.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if sq, err = OpenSQLite(path); err != nil {
+	if pg, err = OpenPostgres(ctx, dsn); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := sq.GetOracleCase(ctx, "t1", "s1"); err != nil || c.State != OracleCaseWaiting {
+	if c, err := pg.GetOracleCase(ctx, "t1", "s1"); err != nil || c.State != OracleCaseWaiting {
 		t.Fatalf("after reopening: %+v %v", c, err)
 	}
 	// A case goes with its session when the session is pruned.
-	tables, err := sq.sessionTables(ctx)
+	tables, err := pg.sessionTables(ctx)
 	if err != nil || !tables["oracle_cases"] {
 		t.Fatalf("oracle_cases is not pruned with its session: %v %v", tables, err)
 	}

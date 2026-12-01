@@ -3,19 +3,14 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestKnownCheats(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
-	for name, st := range map[string]CheatStore{"sqlite": sq, "memory": NewMemory()} {
+	pg := openTestPostgres(t)
+	for name, st := range map[string]CheatStore{"postgres": pg, "memory": NewMemory()} {
 		ctx := context.Background()
 		h1, h2 := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
 		c := &KnownCheat{TenantID: "t1", SHA256: h1, Name: "Wall", Note: "from a report", AddedBy: "ada", AddedAt: time.UnixMilli(1_700_000_000_000).UTC()}
@@ -61,17 +56,13 @@ func TestKnownCheats(t *testing.T) {
 // Who loaded which file comes out of the stored module evidence the same way from both
 // stores, and the proposal threshold, dismissals and ban labels are kept per studio.
 func TestModuleSightingsAndProposalSettings(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
+	pg := openTestPostgres(t)
 	type both interface {
 		CheatStore
 		OracleStore
 		AddEvidence(ctx context.Context, evs []Evidence) error
 	}
-	for name, st := range map[string]both{"sqlite": sq, "memory": NewMemory()} {
+	for name, st := range map[string]both{"postgres": pg, "memory": NewMemory()} {
 		ctx := context.Background()
 		h1, h2 := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
 		at := time.UnixMilli(1_700_000_000_000).UTC()

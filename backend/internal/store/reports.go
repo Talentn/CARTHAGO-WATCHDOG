@@ -71,6 +71,6 @@ type ReportStore interface {
 }
 
 var (
-	_ ReportStore = (*SQLite)(nil)
+	_ ReportStore = (*Postgres)(nil)
 	_ ReportStore = (*Memory)(nil)
 )

@@ -77,6 +77,6 @@ type GameplayStore interface {
 }
 
 var (
-	_ GameplayStore = (*SQLite)(nil)
+	_ GameplayStore = (*Postgres)(nil)
 	_ GameplayStore = (*Memory)(nil)
 )

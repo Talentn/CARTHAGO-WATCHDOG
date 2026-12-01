@@ -46,6 +46,6 @@ type ReplayStore interface {
 }
 
 var (
-	_ ReplayStore = (*SQLite)(nil)
+	_ ReplayStore = (*Postgres)(nil)
 	_ ReplayStore = (*Memory)(nil)
 )

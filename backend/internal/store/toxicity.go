@@ -45,6 +45,6 @@ type ToxicityStore interface {
 }
 
 var (
-	_ ToxicityStore = (*SQLite)(nil)
+	_ ToxicityStore = (*Postgres)(nil)
 	_ ToxicityStore = (*Memory)(nil)
 )

@@ -240,11 +240,7 @@ type AuthStore interface {
 	// PruneDashSessions removes sessions that expired by now, and those not seen since
 	// idleBefore (the zero time keeps idle ones).
 	PruneDashSessions(ctx context.Context, now, idleBefore time.Time) error
-	// PutLoginLimit stores (or replaces) one sign-in limit, DeleteLoginLimit removes one,
-	// and LoginLimits returns those that have not expired by now, removing the rest.
-	PutLoginLimit(ctx context.Context, l LoginLimit) error
-	DeleteLoginLimit(ctx context.Context, kind, key string) error
-	LoginLimits(ctx context.Context, now time.Time) ([]LoginLimit, error)
+	LoginLimitStore
 	// ConfirmDashSession records that the session proved its password again at that time.
 	ConfirmDashSession(ctx context.Context, idHash string, at time.Time) error
 	// SetDashChallenge stores the session's pending passkey challenge, replacing any other.
@@ -328,6 +324,17 @@ type LoginLimit struct {
 	Expires     time.Time
 }
 
+// LoginLimitStore keeps dashboard sign-in rate limits and lockouts across restarts.
+// Extracted as a narrow interface so hot-state stores (such as Valkey) can back sign-in
+// throttling without replacing the relational AuthStore.
+type LoginLimitStore interface {
+	// PutLoginLimit stores (or replaces) one sign-in limit, DeleteLoginLimit removes one,
+	// and LoginLimits returns those that have not expired by now, removing the rest.
+	PutLoginLimit(ctx context.Context, l LoginLimit) error
+	DeleteLoginLimit(ctx context.Context, kind, key string) error
+	LoginLimits(ctx context.Context, now time.Time) ([]LoginLimit, error)
+}
+
 // Fits reports whether e is the entry that follows the one whose hash is prev: its link
 // names prev and its own hash covers its fields.
 func (e *AuditEntry) Fits(prev string) bool {
@@ -409,6 +416,6 @@ func matchesAction(action string, prefixes []string) bool {
 }
 
 var (
-	_ AuthStore = (*SQLite)(nil)
+	_ AuthStore = (*Postgres)(nil)
 	_ AuthStore = (*Memory)(nil)
 )

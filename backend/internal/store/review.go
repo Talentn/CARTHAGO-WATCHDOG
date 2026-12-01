@@ -2,32 +2,25 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
-	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Community review (internal/review): players watch the anonymised replay of a
 // suspicious match and give a verdict. What is kept here is advice for the studio's
 // reviewers; nothing reads it to ban, to pool or to teach the Oracle.
 
-// ReviewSettings is a studio's switch and thresholds. A studio without a row has the
-// defaults, with the feature off.
 type ReviewSettings struct {
-	Enabled bool
-	// Quorum is how many verdicts close a case.
-	Quorum int
-	// Agreement is the weighted share of the verdicts the leading answer needs for the
-	// case to close as decided; below it the case closes as undecided.
-	Agreement float64
-	// ReportWeight is the summed weight of the reporters of one player in one match from
-	// which the reports make a case.
+	Enabled      bool
+	Quorum       int
+	Agreement    float64
 	ReportWeight float64
 }
 
-// DefaultReviewSettings is what a studio has until it sets its own.
 func DefaultReviewSettings() ReviewSettings {
 	return ReviewSettings{Quorum: 5, Agreement: 0.7, ReportWeight: 1.0}
 }
@@ -49,32 +42,25 @@ const (
 	ReviewWrong   = "wrong"
 )
 
-// ReviewCase is one suspect in one recorded match, put before reviewers.
 type ReviewCase struct {
-	ID       int64
-	TenantID string
-	MatchID  string
-	Suspect  string
-	Source   string
-	// Calibration: the answer is known (Expected) and the case never closes; it is mixed
-	// in to score reviewers.
+	ID          int64
+	TenantID    string
+	MatchID     string
+	Suspect     string
+	Source      string
 	Calibration bool
 	Expected    string
 	State       string
-	// Verdict is what the reviewers agreed on (cheating, toxic, insufficient), Kind the
-	// kind of cheating most of them named, Agreement the weighted share behind Verdict.
-	Verdict   string
-	Kind      string
-	Agreement float64
-	CreatedAt time.Time
-	ClosedAt  time.Time
-	// Decision is what the studio made of a decided case.
-	Decision  string
-	DecidedBy string
-	DecidedAt time.Time
+	Verdict     string
+	Kind        string
+	Agreement   float64
+	CreatedAt   time.Time
+	ClosedAt    time.Time
+	Decision    string
+	DecidedBy   string
+	DecidedAt   time.Time
 }
 
-// ReviewAssignment is a case handed to one reviewer, with the verdict once given.
 type ReviewAssignment struct {
 	ID          int64
 	TenantID    string
@@ -87,12 +73,9 @@ type ReviewAssignment struct {
 	Verdict     string
 	Weight      float64
 	VotedAt     time.Time
-	// Outcome is correct or wrong once the answer is known; empty until then.
-	Outcome string
+	Outcome     string
 }
 
-// ReviewBadge is a badge a reviewer earned. DeliveredAt is set once the studio's game
-// server acknowledged it.
 type ReviewBadge struct {
 	Reviewer    string
 	Badge       string
@@ -101,8 +84,7 @@ type ReviewBadge struct {
 }
 
 type ReviewCaseFilter struct {
-	State string
-	// Calibration: 0 for all cases, 1 for calibration cases only, -1 for the others.
+	State       string
 	Calibration int
 	Limit       int
 }
@@ -113,42 +95,26 @@ type ReviewAssignmentFilter struct {
 	Limit    int
 }
 
-// ReviewStore keeps community review. Reads are tenant-scoped.
 type ReviewStore interface {
 	ReviewSettings(ctx context.Context, tenant string) (ReviewSettings, error)
 	PutReviewSettings(ctx context.Context, tenant string, s ReviewSettings, at time.Time) error
-	// AddReviewCase stores a case unless the studio already has one for that match and
-	// suspect; it reports whether it was added and sets c.ID either way.
 	AddReviewCase(ctx context.Context, c *ReviewCase) (bool, error)
 	GetReviewCase(ctx context.Context, tenant string, id int64) (*ReviewCase, error)
-	// ListReviewCases returns cases, oldest first.
 	ListReviewCases(ctx context.Context, tenant string, f ReviewCaseFilter) ([]ReviewCase, error)
-	// UpdateReviewCase writes a case's state, verdict and decision.
 	UpdateReviewCase(ctx context.Context, c *ReviewCase) error
-	// AddReviewAssignment hands a case to a reviewer; ErrConflict when that reviewer
-	// already has it.
 	AddReviewAssignment(ctx context.Context, a *ReviewAssignment) error
 	GetReviewAssignment(ctx context.Context, tenant string, id int64) (*ReviewAssignment, error)
-	// ListReviewAssignments returns assignments, oldest first.
 	ListReviewAssignments(ctx context.Context, tenant string, f ReviewAssignmentFilter) ([]ReviewAssignment, error)
-	// ExtendReviewAssignment moves the expiry of an assignment without a verdict.
 	ExtendReviewAssignment(ctx context.Context, tenant string, id int64, expires time.Time) error
-	// CastReviewVerdict records the verdict of an assignment that has none yet; false
-	// when it already had one.
 	CastReviewVerdict(ctx context.Context, tenant string, id int64, verdict string, weight float64, outcome string, at time.Time) (bool, error)
-	// SetReviewOutcome marks a given verdict correct, wrong or (empty) not scored.
 	SetReviewOutcome(ctx context.Context, tenant string, id int64, outcome string) error
-	// AddReviewBadge records a badge once; false when the reviewer already had it.
 	AddReviewBadge(ctx context.Context, tenant, reviewer, badge string, at time.Time) (bool, error)
-	// ListReviewBadges returns badges, oldest first: of one reviewer, or of all with
-	// reviewer empty; undelivered only with onlyNew.
 	ListReviewBadges(ctx context.Context, tenant, reviewer string, onlyNew bool, limit int) ([]ReviewBadge, error)
-	// AckReviewBadges marks a reviewer's badges delivered and returns how many were new.
 	AckReviewBadges(ctx context.Context, tenant, reviewer string, badges []string, at time.Time) (int, error)
 }
 
 var (
-	_ ReviewStore = (*SQLite)(nil)
+	_ ReviewStore = (*Postgres)(nil)
 	_ ReviewStore = (*Memory)(nil)
 )
 
@@ -159,38 +125,37 @@ func timeOrZero(v int64) time.Time {
 	return fromMS(v)
 }
 
-func (s *SQLite) ReviewSettings(ctx context.Context, tenant string) (ReviewSettings, error) {
+func (s *Postgres) ReviewSettings(ctx context.Context, tenant string) (ReviewSettings, error) {
 	out := DefaultReviewSettings()
-	err := s.db.QueryRowContext(ctx, `SELECT enabled, quorum, agreement, report_weight FROM review_settings WHERE tenant_id = ?`, tenant).
+	err := s.pool.QueryRow(ctx, `SELECT enabled, quorum, agreement, report_weight FROM review_settings WHERE tenant_id = $1`, tenant).
 		Scan(&out.Enabled, &out.Quorum, &out.Agreement, &out.ReportWeight)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
 	return out, err
 }
 
-func (s *SQLite) PutReviewSettings(ctx context.Context, tenant string, v ReviewSettings, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO review_settings (tenant_id, enabled, quorum, agreement, report_weight, updated_ms) VALUES (?, ?, ?, ?, ?, ?)
+func (s *Postgres) PutReviewSettings(ctx context.Context, tenant string, v ReviewSettings, at time.Time) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO review_settings (tenant_id, enabled, quorum, agreement, report_weight, updated_ms) VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (tenant_id) DO UPDATE SET enabled = excluded.enabled, quorum = excluded.quorum, agreement = excluded.agreement,
 			report_weight = excluded.report_weight, updated_ms = excluded.updated_ms`, tenant, v.Enabled, v.Quorum, v.Agreement, v.ReportWeight, ms(at))
 	return err
 }
 
-func (s *SQLite) AddReviewCase(ctx context.Context, c *ReviewCase) (bool, error) {
+func (s *Postgres) AddReviewCase(ctx context.Context, c *ReviewCase) (bool, error) {
 	if c.State == "" {
 		c.State = ReviewOpen
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO review_cases (tenant_id, match_id, suspect, source, calibration, expected, state, created_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, match_id, suspect) DO NOTHING`,
-		c.TenantID, c.MatchID, c.Suspect, c.Source, c.Calibration, c.Expected, c.State, ms(c.CreatedAt))
-	if err != nil {
-		return false, err
-	}
-	if n, _ := res.RowsAffected(); n == 1 {
-		c.ID, _ = res.LastInsertId()
+	err := s.pool.QueryRow(ctx, `INSERT INTO review_cases (tenant_id, match_id, suspect, source, calibration, expected, state, created_ms)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (tenant_id, match_id, suspect) DO NOTHING RETURNING id`,
+		c.TenantID, c.MatchID, c.Suspect, c.Source, c.Calibration, c.Expected, c.State, ms(c.CreatedAt)).Scan(&c.ID)
+	if err == nil {
 		return true, nil
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM review_cases WHERE tenant_id = ? AND match_id = ? AND suspect = ?`, c.TenantID, c.MatchID, c.Suspect).Scan(&c.ID)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	err = s.pool.QueryRow(ctx, `SELECT id FROM review_cases WHERE tenant_id = $1 AND match_id = $2 AND suspect = $3`, c.TenantID, c.MatchID, c.Suspect).Scan(&c.ID)
 	return false, err
 }
 
@@ -204,9 +169,9 @@ func scanReviewCase(row interface{ Scan(...any) error }, tenant string) (ReviewC
 	return c, err
 }
 
-func (s *SQLite) GetReviewCase(ctx context.Context, tenant string, id int64) (*ReviewCase, error) {
-	c, err := scanReviewCase(s.db.QueryRowContext(ctx, `SELECT `+reviewCaseColumns+` FROM review_cases WHERE tenant_id = ? AND id = ?`, tenant, id), tenant)
-	if errors.Is(err, sql.ErrNoRows) {
+func (s *Postgres) GetReviewCase(ctx context.Context, tenant string, id int64) (*ReviewCase, error) {
+	c, err := scanReviewCase(s.pool.QueryRow(ctx, `SELECT `+reviewCaseColumns+` FROM review_cases WHERE tenant_id = $1 AND id = $2`, tenant, id), tenant)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -215,15 +180,18 @@ func (s *SQLite) GetReviewCase(ctx context.Context, tenant string, id int64) (*R
 	return &c, nil
 }
 
-func (s *SQLite) ListReviewCases(ctx context.Context, tenant string, f ReviewCaseFilter) ([]ReviewCase, error) {
-	q, args := `SELECT `+reviewCaseColumns+` FROM review_cases WHERE tenant_id = ?`, []any{tenant}
+func (s *Postgres) ListReviewCases(ctx context.Context, tenant string, f ReviewCaseFilter) ([]ReviewCase, error) {
+	q, args := `SELECT `+reviewCaseColumns+` FROM review_cases WHERE tenant_id = $1`, []any{tenant}
 	if f.State != "" {
-		q, args = q+` AND state = ?`, append(args, f.State)
+		args = append(args, f.State)
+		q += fmt.Sprintf(` AND state = $%d`, len(args))
 	}
 	if f.Calibration != 0 {
-		q, args = q+` AND calibration = ?`, append(args, f.Calibration > 0)
+		args = append(args, f.Calibration > 0)
+		q += fmt.Sprintf(` AND calibration = $%d`, len(args))
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_ms, id LIMIT ?`, append(args, limitOr(f.Limit, 500))...)
+	args = append(args, limitOr(f.Limit, 500))
+	rows, err := s.pool.Query(ctx, q+fmt.Sprintf(` ORDER BY created_ms, id LIMIT $%d`, len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -239,30 +207,26 @@ func (s *SQLite) ListReviewCases(ctx context.Context, tenant string, f ReviewCas
 	return out, rows.Err()
 }
 
-func (s *SQLite) UpdateReviewCase(ctx context.Context, c *ReviewCase) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE review_cases SET state = ?, verdict = ?, kind = ?, agreement = ?, closed_ms = ?, decision = ?, decided_by = ?, decided_ms = ?
-		WHERE tenant_id = ? AND id = ?`, c.State, c.Verdict, c.Kind, c.Agreement, msOrZero(c.ClosedAt), c.Decision, c.DecidedBy, msOrZero(c.DecidedAt), c.TenantID, c.ID)
+func (s *Postgres) UpdateReviewCase(ctx context.Context, c *ReviewCase) error {
+	res, err := s.pool.Exec(ctx, `UPDATE review_cases SET state = $1, verdict = $2, kind = $3, agreement = $4, closed_ms = $5, decision = $6, decided_by = $7, decided_ms = $8
+		WHERE tenant_id = $9 AND id = $10`, c.State, c.Verdict, c.Kind, c.Agreement, msOrZero(c.ClosedAt), c.Decision, c.DecidedBy, msOrZero(c.DecidedAt), c.TenantID, c.ID)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if res.RowsAffected() == 0 {
 		return ErrNotFound
 	}
 	return nil
 }
 
-func (s *SQLite) AddReviewAssignment(ctx context.Context, a *ReviewAssignment) error {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO review_assignments (tenant_id, case_id, reviewer, suspect, calibration, assigned_ms, expires_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, case_id, reviewer) DO NOTHING`,
-		a.TenantID, a.CaseID, a.Reviewer, a.Suspect, a.Calibration, ms(a.AssignedAt), ms(a.ExpiresAt))
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
+func (s *Postgres) AddReviewAssignment(ctx context.Context, a *ReviewAssignment) error {
+	err := s.pool.QueryRow(ctx, `INSERT INTO review_assignments (tenant_id, case_id, reviewer, suspect, calibration, assigned_ms, expires_ms)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (tenant_id, case_id, reviewer) DO NOTHING RETURNING id`,
+		a.TenantID, a.CaseID, a.Reviewer, a.Suspect, a.Calibration, ms(a.AssignedAt), ms(a.ExpiresAt)).Scan(&a.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrConflict
 	}
-	a.ID, _ = res.LastInsertId()
-	return nil
+	return err
 }
 
 const reviewAssignmentColumns = `id, case_id, reviewer, suspect, calibration, assigned_ms, expires_ms, verdict, weight, voted_ms, outcome`
@@ -275,9 +239,9 @@ func scanReviewAssignment(row interface{ Scan(...any) error }, tenant string) (R
 	return a, err
 }
 
-func (s *SQLite) GetReviewAssignment(ctx context.Context, tenant string, id int64) (*ReviewAssignment, error) {
-	a, err := scanReviewAssignment(s.db.QueryRowContext(ctx, `SELECT `+reviewAssignmentColumns+` FROM review_assignments WHERE tenant_id = ? AND id = ?`, tenant, id), tenant)
-	if errors.Is(err, sql.ErrNoRows) {
+func (s *Postgres) GetReviewAssignment(ctx context.Context, tenant string, id int64) (*ReviewAssignment, error) {
+	a, err := scanReviewAssignment(s.pool.QueryRow(ctx, `SELECT `+reviewAssignmentColumns+` FROM review_assignments WHERE tenant_id = $1 AND id = $2`, tenant, id), tenant)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -286,15 +250,18 @@ func (s *SQLite) GetReviewAssignment(ctx context.Context, tenant string, id int6
 	return &a, nil
 }
 
-func (s *SQLite) ListReviewAssignments(ctx context.Context, tenant string, f ReviewAssignmentFilter) ([]ReviewAssignment, error) {
-	q, args := `SELECT `+reviewAssignmentColumns+` FROM review_assignments WHERE tenant_id = ?`, []any{tenant}
+func (s *Postgres) ListReviewAssignments(ctx context.Context, tenant string, f ReviewAssignmentFilter) ([]ReviewAssignment, error) {
+	q, args := `SELECT `+reviewAssignmentColumns+` FROM review_assignments WHERE tenant_id = $1`, []any{tenant}
 	if f.CaseID != 0 {
-		q, args = q+` AND case_id = ?`, append(args, f.CaseID)
+		args = append(args, f.CaseID)
+		q += fmt.Sprintf(` AND case_id = $%d`, len(args))
 	}
 	if f.Reviewer != "" {
-		q, args = q+` AND reviewer = ?`, append(args, f.Reviewer)
+		args = append(args, f.Reviewer)
+		q += fmt.Sprintf(` AND reviewer = $%d`, len(args))
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY assigned_ms, id LIMIT ?`, append(args, limitOr(f.Limit, 5000))...)
+	args = append(args, limitOr(f.Limit, 5000))
+	rows, err := s.pool.Query(ctx, q+fmt.Sprintf(` ORDER BY assigned_ms, id LIMIT $%d`, len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -310,45 +277,45 @@ func (s *SQLite) ListReviewAssignments(ctx context.Context, tenant string, f Rev
 	return out, rows.Err()
 }
 
-func (s *SQLite) ExtendReviewAssignment(ctx context.Context, tenant string, id int64, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE review_assignments SET expires_ms = ? WHERE tenant_id = ? AND id = ? AND verdict = ''`, ms(expires), tenant, id)
+func (s *Postgres) ExtendReviewAssignment(ctx context.Context, tenant string, id int64, expires time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE review_assignments SET expires_ms = $1 WHERE tenant_id = $2 AND id = $3 AND verdict = ''`, ms(expires), tenant, id)
 	return err
 }
 
-func (s *SQLite) CastReviewVerdict(ctx context.Context, tenant string, id int64, verdict string, weight float64, outcome string, at time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE review_assignments SET verdict = ?, weight = ?, outcome = ?, voted_ms = ? WHERE tenant_id = ? AND id = ? AND verdict = ''`,
+func (s *Postgres) CastReviewVerdict(ctx context.Context, tenant string, id int64, verdict string, weight float64, outcome string, at time.Time) (bool, error) {
+	res, err := s.pool.Exec(ctx, `UPDATE review_assignments SET verdict = $1, weight = $2, outcome = $3, voted_ms = $4 WHERE tenant_id = $5 AND id = $6 AND verdict = ''`,
 		verdict, weight, outcome, ms(at), tenant, id)
 	if err != nil {
 		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	return res.RowsAffected() == 1, nil
 }
 
-func (s *SQLite) SetReviewOutcome(ctx context.Context, tenant string, id int64, outcome string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE review_assignments SET outcome = ? WHERE tenant_id = ? AND id = ? AND verdict <> ''`, outcome, tenant, id)
+func (s *Postgres) SetReviewOutcome(ctx context.Context, tenant string, id int64, outcome string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE review_assignments SET outcome = $1 WHERE tenant_id = $2 AND id = $3 AND verdict <> ''`, outcome, tenant, id)
 	return err
 }
 
-func (s *SQLite) AddReviewBadge(ctx context.Context, tenant, reviewer, badge string, at time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO review_badges (tenant_id, reviewer, badge, earned_ms) VALUES (?, ?, ?, ?)
+func (s *Postgres) AddReviewBadge(ctx context.Context, tenant, reviewer, badge string, at time.Time) (bool, error) {
+	res, err := s.pool.Exec(ctx, `INSERT INTO review_badges (tenant_id, reviewer, badge, earned_ms) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (tenant_id, reviewer, badge) DO NOTHING`, tenant, reviewer, badge, ms(at))
 	if err != nil {
 		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	return res.RowsAffected() == 1, nil
 }
 
-func (s *SQLite) ListReviewBadges(ctx context.Context, tenant, reviewer string, onlyNew bool, limit int) ([]ReviewBadge, error) {
-	q, args := `SELECT reviewer, badge, earned_ms, delivered_ms FROM review_badges WHERE tenant_id = ?`, []any{tenant}
+func (s *Postgres) ListReviewBadges(ctx context.Context, tenant, reviewer string, onlyNew bool, limit int) ([]ReviewBadge, error) {
+	q, args := `SELECT reviewer, badge, earned_ms, delivered_ms FROM review_badges WHERE tenant_id = $1`, []any{tenant}
 	if reviewer != "" {
-		q, args = q+` AND reviewer = ?`, append(args, reviewer)
+		args = append(args, reviewer)
+		q += fmt.Sprintf(` AND reviewer = $%d`, len(args))
 	}
 	if onlyNew {
 		q += ` AND delivered_ms = 0`
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY earned_ms, reviewer, badge LIMIT ?`, append(args, limitOr(limit, 500))...)
+	args = append(args, limitOr(limit, 500))
+	rows, err := s.pool.Query(ctx, q+fmt.Sprintf(` ORDER BY earned_ms, reviewer, badge LIMIT $%d`, len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -366,22 +333,16 @@ func (s *SQLite) ListReviewBadges(ctx context.Context, tenant, reviewer string, 
 	return out, rows.Err()
 }
 
-func (s *SQLite) AckReviewBadges(ctx context.Context, tenant, reviewer string, badges []string, at time.Time) (int, error) {
+func (s *Postgres) AckReviewBadges(ctx context.Context, tenant, reviewer string, badges []string, at time.Time) (int, error) {
 	if len(badges) == 0 {
 		return 0, nil
 	}
-	args := []any{ms(at), tenant, reviewer}
-	for _, b := range badges {
-		args = append(args, b)
-	}
-	// #nosec G202 -- only a run of placeholders, one per badge, is joined in; every value is bound
-	res, err := s.db.ExecContext(ctx, `UPDATE review_badges SET delivered_ms = ? WHERE tenant_id = ? AND reviewer = ? AND delivered_ms = 0
-		AND badge IN (?`+strings.Repeat(`, ?`, len(badges)-1)+`)`, args...)
+	res, err := s.pool.Exec(ctx, `UPDATE review_badges SET delivered_ms = $1 WHERE tenant_id = $2 AND reviewer = $3 AND delivered_ms = 0 AND badge = ANY($4)`,
+		ms(at), tenant, reviewer, badges)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return int(res.RowsAffected()), nil
 }
 
 type memReview struct {

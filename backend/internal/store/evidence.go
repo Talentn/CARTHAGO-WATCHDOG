@@ -237,6 +237,6 @@ func sortPlayers(rows []PlayerRow) {
 }
 
 var (
-	_ EvidenceStore = (*SQLite)(nil)
+	_ EvidenceStore = (*Postgres)(nil)
 	_ EvidenceStore = (*Memory)(nil)
 )

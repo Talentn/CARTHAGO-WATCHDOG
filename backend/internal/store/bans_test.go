@@ -3,18 +3,13 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestBans(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
-	for name, st := range map[string]BanStore{"sqlite": sq, "memory": NewMemory()} {
+	pg := openTestPostgres(t)
+	for name, st := range map[string]BanStore{"postgres": pg, "memory": NewMemory()} {
 		ctx := context.Background()
 		t0 := time.UnixMilli(1_700_000_000_000).UTC()
 		if _, err := st.StandingBan(ctx, "t1", "p1", "d1", t0); !errors.Is(err, ErrNotFound) {
@@ -89,12 +84,8 @@ func TestBans(t *testing.T) {
 }
 
 func TestShadowBans(t *testing.T) {
-	sq, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sq.Close()
-	for name, st := range map[string]BanStore{"sqlite": sq, "memory": NewMemory()} {
+	pg := openTestPostgres(t)
+	for name, st := range map[string]BanStore{"postgres": pg, "memory": NewMemory()} {
 		ctx := context.Background()
 		t0 := time.UnixMilli(1_700_000_000_000).UTC()
 		end := t0.Add(48 * time.Hour)

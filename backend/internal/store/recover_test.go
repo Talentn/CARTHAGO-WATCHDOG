@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -63,28 +62,27 @@ func activeSessions(t *testing.T, s interface {
 
 func TestActiveSessionsMemory(t *testing.T) { activeSessions(t, NewMemory()) }
 
-func TestActiveSessionsSQLite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "gateway.db")
-	s, err := OpenSQLite(path)
+func TestActiveSessionsPostgres(t *testing.T) {
+	ctx := context.Background()
+	dsn := newTestSchema(t)
+	s, err := OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	activeSessions(t, s)
-	// The same answer from a new process on the same file.
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = OpenSQLite(path)
+	s, err = OpenPostgres(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got, err := s.ActiveSessions(context.Background()); err != nil || len(got) != 1 || got[0].SessionID != "young" {
+	if got, err := s.ActiveSessions(ctx); err != nil || len(got) != 1 || got[0].SessionID != "young" {
 		t.Fatalf("after a reopen: %+v %v", got, err)
 	}
-	// A closed database is not ready.
 	s.Close()
-	if err := s.Ping(context.Background()); err == nil {
+	if err := s.Ping(ctx); err == nil {
 		t.Fatal("Ping of a closed database succeeded")
 	}
 }
@@ -127,11 +125,7 @@ func pendingBans(t *testing.T, s interface {
 
 func TestPendingBansMemory(t *testing.T) { pendingBans(t, NewMemory()) }
 
-func TestPendingBansSQLite(t *testing.T) {
-	s, err := OpenSQLite(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+func TestPendingBansPostgres(t *testing.T) {
+	s := openTestPostgres(t)
 	pendingBans(t, s)
 }

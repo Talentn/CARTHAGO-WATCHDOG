@@ -227,6 +227,6 @@ func clampShadowPeriod(d time.Duration) time.Duration {
 }
 
 var (
-	_ BanStore = (*SQLite)(nil)
+	_ BanStore = (*Postgres)(nil)
 	_ BanStore = (*Memory)(nil)
 )
