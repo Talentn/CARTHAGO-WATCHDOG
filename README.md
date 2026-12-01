@@ -70,7 +70,7 @@ players ranked by risk, and the latest detections with the finding behind each o
 │  /v1/ingest   gameplay batches (idempotent on batch_seq)                         │
 │        │                                                                         │
 │        ▼                                                                         │
-│  pipeline (bounded queue) ──▶ analyzer rules ──▶ evidence store (SQLite)         │
+│  pipeline (bounded queue) ──▶ analyzer rules ──▶ PostgreSQL + River jobs         │
 │                                                         │                        │
 │  dashboard listener (per-tenant login) ◀────────────────┘                        │
 └──────────────────────────────────────────────────────────────────────────────────┘
@@ -115,7 +115,8 @@ players by verifying their token offline and removes them when the gateway sends
 | `backend/internal/pipeline` | Bounded queue from gateway to analyzer and evidence store |
 | `backend/internal/oracle` | Carthago Oracle: behaviour model, bundle, scoring engine; `analyst` (case file, verdict checks, providers), `runtime` (local model life cycle), `train` (synthetic trainer), `tune` (label export) |
 | `backend/cmd/carthago-oracle` | Oracle tool: `train`, `eval`, `curve`, `bench`, `export`, `info`, `set` |
-| `backend/internal/store` | Store interface; SQLite (pure Go, no cgo) and in-memory |
+| `backend/internal/store` | Store interface; PostgreSQL (`pgx/v5` + `pgxpool`) and in-memory |
+| `backend/internal/jobs` | Durable transactional background jobs on PostgreSQL via River (`river` + `riverpgxv5`): Oracle reviews/retries, delayed/shadow ban enforcement, ban webhooks, and periodic retention/hygiene pruning |
 | `backend/internal/dashboard` | Studio dashboard (server-rendered; one script, for the match replay) |
 | `backend/internal/toxicity` | Behaviour rules on game-server events, advisory only (`docs/toxicity.md`) |
 | `backend/internal/reports` | Player reports from the game server: validation, limits, reporter weight (`docs/player-reports.md`) |
@@ -138,7 +139,7 @@ players by verifying their token offline and removes them when the gateway sends
 
 ### Prerequisites
 
-- **Go 1.27+** and **Rust stable**.
+- **Go 1.27+**, **Rust stable**, and **PostgreSQL 16+** (a local `docker-compose.yml` is included for development and tests).
 - **Windows** client builds: MSVC toolchain, CMake for the C++ sample, and a TPM 2.0 for
   attested trust levels (the SDK falls back to a software key without one).
 - **Linux** works for the backend, the game-server SDK, the SDK's session and reconnect code
@@ -147,6 +148,8 @@ players by verifying their token offline and removes them when the gateway sends
 ### Build and test
 
 ```bash
+docker compose up -d                                # starts local PostgreSQL 16 on 127.0.0.1:5432
+export CARTHAGO_DATABASE_URL="postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable"
 cd backend && go test ./... && go build -o bin/carthago-gateway ./cmd/carthago-gateway
 cd client  && cargo build --workspace          # on Windows: the full workspace
 cd client  && cargo test --workspace --exclude sched-spike --exclude carthago-attest \
@@ -157,8 +160,10 @@ cd client  && cargo clippy --workspace --all-targets --target x86_64-pc-windows-
 ### Run the gateway and the dashboard
 
 ```bash
+docker compose up -d
 cd backend
-go run ./cmd/carthago-gateway -data gateway-data
+CARTHAGO_DATABASE_URL="postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable" \
+  go run ./cmd/carthago-gateway -data gateway-data
 #   client and game-server endpoints   ws://127.0.0.1:8750   (/v1/client, /v1/gs, /v1/ingest; loopback only)
 #   dashboard                           http://127.0.0.1:8751
 #   demo login (this PC only)           studio "demo", key "demo-dashboard-key"

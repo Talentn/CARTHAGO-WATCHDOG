@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Load test of the gateway on this machine: builds the gateway and carthago-load, starts a
-# gateway on a fresh SQLite database, signs in simulated clients over the real protocol,
+# gateway on a fresh PostgreSQL schema, signs in simulated clients over the real protocol,
 # holds them, and prints what was measured. With --restart the gateway is stopped with
 # SIGTERM under that load and started again, and every client signs in a second time.
 #
@@ -39,10 +39,25 @@ bin="${CARTHAGO_LOAD_BIN:-$run/bin}"
 mkdir -p "$bin"
 gw_port=18760
 ops_port=18762
+base_dsn="${CARTHAGO_DATABASE_URL:-postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable}"
+pg_schema="carthago_load_$$_$(date +%s)"
 gw_pid=""
-cleanup() { [[ -n "$gw_pid" ]] && kill "$gw_pid" 2>/dev/null || true; }
+cleanup() {
+  [[ -n "$gw_pid" ]] && kill "$gw_pid" 2>/dev/null || true
+  if command -v psql >/dev/null; then
+    psql "$base_dsn" -q -c "DROP SCHEMA IF EXISTS $pg_schema CASCADE" >/dev/null 2>&1 || true
+  fi
+}
 trap cleanup EXIT
 fail() { printf 'FAIL: %s\n' "$*"; echo "logs in $run"; exit 1; }
+
+if command -v psql >/dev/null; then
+  psql "$base_dsn" -q -v ON_ERROR_STOP=1 -c "CREATE SCHEMA $pg_schema" || fail "cannot create PostgreSQL schema $pg_schema (is PostgreSQL running?)"
+  sep='?'; [[ "$base_dsn" == *\?* ]] && sep='&'
+  export CARTHAGO_DATABASE_URL="${base_dsn}${sep}search_path=${pg_schema}"
+else
+  export CARTHAGO_DATABASE_URL="$base_dsn"
+fi
 
 if [[ $build == 1 || ! -x "$bin/carthago-gateway" || ! -x "$bin/carthago-load" ]]; then
   (cd "$root/backend" && go build -o "$bin/carthago-gateway" ./cmd/carthago-gateway && go build -o "$bin/carthago-load" ./cmd/carthago-load)
@@ -64,7 +79,7 @@ start_gateway() {
 }
 
 echo "machine: $(nproc) CPUs, $(awk '/MemTotal/ {printf "%.1f GiB", $2/1024/1024}' /proc/meminfo 2>/dev/null || echo '? GiB') memory, $(uname -sr), $(cd "$root/backend" && go version | awk '{print $3}')"
-echo "gateway: SQLite in $run/data, heartbeats every $hb_interval, deadline $hb_timeout"
+echo "gateway: PostgreSQL (schema $pg_schema), keys in $run/data, heartbeats every $hb_interval, deadline $hb_timeout"
 start_gateway
 
 args=(-gateway "ws://127.0.0.1:$gw_port" -keys "$run/data/public-keys.json" -sessions "$sessions" -ramp "$ramp" -hold "$hold"
@@ -87,8 +102,10 @@ else
   "$bin/carthago-load" "${args[@]}" || status=$?
 fi
 
-db="$run/data/gateway.db"
-[[ -f "$db" ]] && echo "database after the run: $(du -ch "$db" "$db-wal" 2>/dev/null | tail -1 | awk '{print $1}') (gateway.db and its write-ahead log)"
+if command -v psql >/dev/null; then
+  pg_sz="$(psql "$CARTHAGO_DATABASE_URL" -Atc "SELECT pg_size_pretty(COALESCE(SUM(pg_total_relation_size(c.oid)),0)) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='$pg_schema'" 2>/dev/null || true)"
+  [[ -n "$pg_sz" ]] && echo "database after the run: $pg_sz (PostgreSQL schema $pg_schema)"
+fi
 warns="$(grep -c 'level=WARN' "$run/gateway.log" || true)"
 errors="$(grep -c 'level=ERROR' "$run/gateway.log" || true)"
 echo "gateway log: $warns warnings, $errors errors ($run/gateway.log)"

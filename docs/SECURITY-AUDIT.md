@@ -1345,3 +1345,21 @@ Commits on top of `f730e66`:
   - Classified under `RuleYaraMatch` in `TrialByDefault` (`TierSuspicious`,
     `Integrity: false`): zero risk, no notice, no auto-kick, and no standalone automatic
     ban by default or after promotion.
+- PostgreSQL + River migration (sole durable database & transactional job queue):
+  - Replaced SQLite completely with PostgreSQL (`github.com/jackc/pgx/v5` + `pgxpool`),
+    migrated all 26 schema migrations to `backend/migrations/postgres/` with advisory-lock
+    serialization and PL/pgSQL append-only audit triggers, and removed all SQLite drivers
+    from `go.mod`/`go.sum`.
+  - Added River (`github.com/riverqueue/river` + `riverpgxv5`) with `rivermigrate` inside
+    `store.OpenPostgres` and transactional `InsertTx` job outbox for Oracle case analysis
+    and retries (`OracleReviewArgs`), delayed and shadow-pool ban enforcement
+    (`BanEnforceArgs`), optional `-ban-webhook-url` notifications (`BanWebhookArgs`), and
+    periodic shadow sweep, retention pruning, and empty-session/expired-ticket hygiene.
+  - Added `CARTHAGO_DATABASE_URL` / `-database-url-file` (0600 enforced) / `-database-url`
+    (with off-loopback argv password warning) matching `OPS-05`; kept `OPS-03` atomic
+    `ExportPlayer`/`ErasePlayer` and schema-coverage tests across all tables; extracted
+    clean hot-state interfaces (`store.TicketStore`, `store.LoginLimitStore`,
+    `gateway.HandshakeLimiter`, `gateway.KickDispatcher`, `bans.HourlyCapCounter`,
+    `bans.StandingBanLookup`) ready for a future shared cache/pubsub backend.
+  - Note: database replication/standby is now delegated to PostgreSQL, while multi-node
+    gateway clustering (shared hot-state/pubsub) remains open for a subsequent phase.

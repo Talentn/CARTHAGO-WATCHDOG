@@ -35,7 +35,7 @@ players are judged by this system.
 | 5 | Closed in code (`carthago-gateway player export` and atomic `carthago-gateway player erase`, preserving bans, ban appeals, and the sealed audit chain). | OPS-03 | Legal review of section 2.12 (confirming retention of ban records and immutable audit entries against erasure requests) |
 | 6 | Closed (`-tenant-keys FILE` with 0600 check, `CARTHAGO_TENANT_KEYS`, multi-key overlap per studio; `-tenant` warns off loopback). | OPS-05 | Use `-tenant-keys` or `CARTHAGO_TENANT_KEYS` in production |
 | 7 | The released binaries are not signed and there is no release pipeline. Microsoft's signing service does not accept an individual in Tunisia. | CI-05, section 2.13 | A code-signing certificate from an authority that does, and a release job |
-| 8 | One gateway process on one SQLite file serves every studio. There is no second node and no failover; a restart makes every client sign in again, and a game that has not switched reconnect on loses the session. | BE-14, section 2.5 | Accept it for a pilot with a stated size, or build replication |
+| 8 | PostgreSQL (`pgx/v5`) + River now replace SQLite as the durable store and background-job queue, with hot-state interfaces prepared for a shared cache/pubsub layer; however, multi-node gateway clustering (shared hot-state store and cross-node kick broadcast) is not implemented yet, so a single gateway process still owns live connections and a restart makes clients reconnect. | BE-14, section 2.5 | Accept single-node gateway for a pilot, or wire a shared hot-state/pubsub backend (e.g. Valkey) for multi-node gateways |
 
 Not blockers for a flag-only pilot, but open: everything marked open in the index of the
 audit. The ones an operator will meet first are in section 4.6.
@@ -126,32 +126,40 @@ have not yet been rehearsed.
 
 ### 2.4 Database backups
 
-Exists: `carthago-gateway backup -data DIR -out NEWDIR` copies the database through
-SQLite as one consistent file while the gateway runs, copies every other file of the data
-directory, and opens and checks the copy (`operations.md`).
+Exists: `carthago-gateway backup -data DIR -out NEWDIR` (with `CARTHAGO_DATABASE_URL` or
+`-database-url-file`) verifies PostgreSQL connectivity/schema integrity, writes a
+consistent PostgreSQL custom-format dump (`carthago.pgdump`) via `pg_dump` while the
+gateway runs, and copies every key and bundle file from `-data` (`operations.md`).
 
-To do: schedule it at least daily and before every upgrade; move the result off the host;
-encrypt it; delete old ones on a schedule that matches retention (a backup keeps what
+To do: schedule it at least daily and before every upgrade (or configure PostgreSQL base
+backups + WAL archiving for point-in-time recovery); move backups off the host; encrypt
+them; expire old backups on a schedule that matches retention (a backup keeps what
 retention removed).
 
-Missing: no incremental backup, no point-in-time recovery, no built-in schedule or
-upload. Everything written after the last backup is lost in a restore, bans included.
+Missing: no built-in backup schedule or upload, and WAL/PITR setup is left to the
+operator's PostgreSQL deployment. Everything written after the last dump is lost in a
+restore unless WAL archiving is configured, bans included.
 
 ### 2.5 Recovery procedures
 
 Exists:
 
+- **Database & durable jobs.** PostgreSQL (`pgx/v5` + `pgxpool`) holds all durable state
+  and River (`river` + `riverpgxv5`) manages transactional background jobs (Oracle analyst
+  reviews/retries, delayed/shadow ban enforcement, optional ban webhooks, periodic
+  retention and hygiene pruning) in the same database so state transitions and job
+  enqueues commit atomically and survive restarts.
 - **Restart or crash.** Sessions that were open are read back at start and given
-  `-restart-grace` to sign in again; bans that were waiting are armed again. A killed
-  process recovers the same way. Tested with the gateway binary under live sessions
-  (`TestGatewayRestartsUnderLiveSessions`, `TestGatewayRecoversAfterAKill`) and measured
-  (section 4.5).
-- **Restore.** Stop, put the backup in the data directory's place, run
-  `carthago-gateway dashboard-audit verify -tenant ID -data DIR`, start. Tried on one
-  machine with a gateway, a backup, two more sign-ins and a restore: with the audit
-  journal kept outside the data directory the check names the first entry the restore
-  lost; with the default journal, inside the data directory, the entries are gone from
-  both and the check passes. After a restore, begin a new journal (`operations.md`,
+  `-restart-grace` to sign in again; bans that were waiting are armed again and River
+  resumes pending jobs. A killed process recovers the same way. Tested with the gateway
+  binary under live sessions (`TestGatewayRestartsUnderLiveSessions`,
+  `TestGatewayRecoversAfterAKill`) and River restart tests
+  (`TestOracleReviewTransactionalAndRestartSurvival`).
+- **Restore.** Stop, restore `carthago.pgdump` via `pg_restore` and restore key files into
+  `-data`, run `carthago-gateway dashboard-audit verify -tenant ID -data DIR`, start. With
+  the audit journal kept outside the data directory the check names the first entry the
+  restore lost; with the default journal, inside the data directory, the entries are gone
+  from both and the check passes. After a restore, begin a new journal (`operations.md`,
   DASH-14).
 - **Clients.** The SDK reconnects when the game asks for it (`reconnect_max_attempts`);
   the default is the old behaviour, one session and no retry.

@@ -327,7 +327,7 @@ and the recording over HTTP and posts the verdicts. No person watched anything.
   it closed are told the review is closed and their time is lost.
 - A case is made only from a recorded match. Sessions flagged on client evidence alone
   have nothing to watch and never become cases.
-- Votes arriving at the same moment were not tested against SQLite under load.
+- Votes arriving at the same moment have not yet been stress-tested under high concurrency.
 - The rate limits (6 an hour, 20 a day), the weight below which a reviewer is not
   eligible (0.25 after 3 scored verdicts), the calibration share (one in four) and the
   levels are fixed in the code, not settings.

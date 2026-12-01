@@ -5,8 +5,22 @@ what it measures, how it stops and starts again, how its data is backed up and h
 it is kept. The measurements behind the capacity figures are in
 [`load-testing.md`](load-testing.md).
 
-The store is SQLite: one file, `gateway.db`, in the data directory (`-data`), next to the
-gateway's keys. One gateway process owns a data directory.
+The store is PostgreSQL (`pgx/v5` + `pgxpool`), with durable background jobs managed by
+River (`river` + `riverpgxv5`) in the same database. The data directory (`-data`) holds the
+gateway's private keys, `public-keys.json`, optional Oracle bundle, and default audit
+journal. Configure the database connection via `CARTHAGO_DATABASE_URL` or
+`-database-url-file FILE` (mode `0600` enforced on Unix) so credentials stay off the host's
+process list (`-database-url` is accepted for local demos and warns off loopback when it
+embeds a password). On loopback listeners without a configured URL, the gateway defaults to
+the local development PostgreSQL instance from `docker-compose.yml`
+(`postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable`); off loopback, an
+explicit URL is required.
+
+On startup, `store.OpenPostgres` applies Carthago's numbered SQL migrations under a
+PostgreSQL advisory lock and runs River's schema migrations (`rivermigrate`) in the same
+schema. Durable jobs (Oracle analyst reviews and retries, delayed and shadow-pool ban
+enforcement, optional `-ban-webhook-url` notifications, and periodic retention and hygiene
+pruning) are inserted transactionally via River `InsertTx` and survive gateway restarts.
 
 ## Server keys
 
@@ -267,18 +281,19 @@ Rehearsals: automated end-to-end tests cover all three phases and `-phase force`
 ## Backup and restore
 
 ```
-carthago-gateway backup -data /var/lib/carthago -out /backups/carthago-2026-11-27
+CARTHAGO_DATABASE_URL="postgres://..." \
+  carthago-gateway backup -data /var/lib/carthago -out /backups/carthago-2026-11-27
 ```
 
-The command works while the gateway runs. It copies the database through SQLite as one
-consistent file (a plain file copy of a database in use can be torn), copies every other
-file of the data directory with its permissions, and opens and checks the copy before it
-reports success. The target directory must not exist; it is created readable by its owner
-only.
+The command works while the gateway runs. It checks PostgreSQL connectivity and schema
+integrity, writes a consistent PostgreSQL custom-format dump (`carthago.pgdump`) via
+`pg_dump`, and copies every key and bundle file from `-data` with its permissions. The
+target directory must not exist; it is created readable by its owner only (`0700`).
 
 A backup holds the gateway's private keys (`identity.key`, `token.key`, `review.key`, the
-dashboard's keys): whoever reads it can issue sessions and notices in the gateway's name.
-Store it encrypted and with the same access as the keys themselves.
+dashboard's keys) alongside the database dump: whoever reads it can issue sessions and
+notices in the gateway's name. Store it encrypted and with the same access as the keys
+themselves.
 
 The audit journal (`audit-journal/` in the data directory, unless `-dashboard-audit-journal`
 puts it elsewhere) is copied with the rest when it is inside the data directory. A journal
@@ -286,8 +301,7 @@ kept elsewhere is not part of the backup, which is the point of keeping it elsew
 it up where it lives.
 
 What `carthago-gateway dashboard-audit verify -tenant ID -data DIR` says after a restore
-depends on where the journal is. This was tried with a gateway, a backup, two more
-sign-ins and a restore:
+depends on where the journal is:
 
 - **Journal inside the data directory** (the default). The backup holds the journal as it
   was, so the restored log and journal agree and the check passes. The entries written
@@ -301,19 +315,21 @@ sign-ins and a restore:
   from then on the check fails with "differs from its copy in the audit journal" and
   cannot tell the restore from tampering (DASH-14).
 
-To restore: stop the gateway, put the backup directory in the data directory's place (or
-start with `-data` pointing at it), start the gateway. Sessions that were live at the
+To restore: stop the gateway, restore `carthago.pgdump` into a clean target database with
+`pg_restore --clean --if-exists --no-owner -d "$CARTHAGO_DATABASE_URL" <backup>/carthago.pgdump`,
+restore the key files into `-data`, and start the gateway. Sessions that were live at the
 time of the backup are treated like sessions after a restart. Everything written after
-the backup is gone, including bans: take backups at least daily, and before every
-upgrade (a newer gateway migrates the database forward; there is no way back except a
-backup).
+the backup is gone unless PostgreSQL WAL archiving / PITR is also enabled: take backups at
+least daily, and before every upgrade (a newer gateway migrates the database forward; there
+is no automatic down migration).
 
-Try a restore before it is needed: `carthago-gateway bans list -data <backup> -tenant <id>`
-opens the copy without a gateway.
+Try a restore before it is needed: `pg_restore -l <backup>/carthago.pgdump` inspects the
+dump archive, and restoring into a scratch database lets you verify with
+`carthago-gateway bans list -tenant <id>`.
 
 ## Retention
 
-SQLite tables fall into three groups for growth and pruning:
+PostgreSQL tables fall into three groups for growth and pruning:
 
 | Data | Default (no flags) | With `-retention-days N` (≥ 90) |
 |---|---|---|
@@ -352,12 +368,14 @@ periods and are pruned as before.
 days; removing it sooner would change what the ban policy sees.
 
 ```
-carthago-gateway prune -data /var/lib/carthago -older-than-days 180 -dry-run
-carthago-gateway prune -data /var/lib/carthago -older-than-days 180
+CARTHAGO_DATABASE_URL="postgres://..." carthago-gateway prune -older-than-days 180 -dry-run
+CARTHAGO_DATABASE_URL="postgres://..." carthago-gateway prune -older-than-days 180
 ```
 
-do one run by hand; `-dry-run` only counts. Deleted rows free pages inside the file; the
-file does not shrink by itself. A backup is written without the free pages.
+do one run by hand; `-dry-run` only counts. Under normal operation with `-retention-days N`,
+River schedules the same hourly retention pruning job (and the hourly empty-session/expired-ticket
+hygiene job for `-prune-empty-after`) inside PostgreSQL. PostgreSQL autovacuum reclaims
+dead tuples from pruned rows; operators should monitor table bloat and autovacuum lag.
 
 Pruning works in transactions of 200 sessions, so heartbeats are not held up behind it.
 
@@ -368,13 +386,13 @@ other player or studio:
 
 ```
 # Export everything stored for one player as JSON (stdout, or -out FILE mode 0600)
-carthago-gateway player export -data /var/lib/carthago -tenant <studio> -player <player_hash> -out player.json
+CARTHAGO_DATABASE_URL="postgres://..." carthago-gateway player export -tenant <studio> -player <player_hash> -out player.json
 
 # Preview what erasure would delete, scrub, and keep (no writes)
-carthago-gateway player erase -data /var/lib/carthago -tenant <studio> -player <player_hash> -dry-run
+CARTHAGO_DATABASE_URL="postgres://..." carthago-gateway player erase -tenant <studio> -player <player_hash> -dry-run
 
 # Erase the player's data in one atomic transaction
-carthago-gateway player erase -data /var/lib/carthago -tenant <studio> -player <player_hash> -yes
+CARTHAGO_DATABASE_URL="postgres://..." carthago-gateway player erase -tenant <studio> -player <player_hash> -yes
 ```
 
 `player erase` refuses if the player currently has an active session unless `-include-active`
@@ -406,7 +424,7 @@ What `player erase` preserves on purpose (and reports in its output):
   rewriting or deleting rows would break tamper-evidence (`dashboard-audit verify`
   continues to pass after erasure).
 
-Note that SQLite pages freed by erasure stay in the file until the next `backup`
-(`VACUUM INTO`), and existing backups keep historical snapshots until they age out. See
-[`PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md) section 2.12 for the legal review
-items studios must sign off on before production.
+Note that dead tuples left in PostgreSQL heap pages after erasure are reclaimed by
+PostgreSQL autovacuum (or `VACUUM FULL`), and existing dumps or WAL archives keep
+historical snapshots until they age out. See [`PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md)
+section 2.12 for the legal review items studios must sign off on before production.

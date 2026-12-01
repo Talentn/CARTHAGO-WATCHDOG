@@ -179,20 +179,13 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -b "$jar" -H 'Sec-Fetch-Site: same
 [[ "$code" == 303 ]] || fail "the label was refused ($code)"
 grep -qF 'class="mark lbl-cleared">Cleared' <<<"$(page)" || fail "the label is not shown"
 [[ "$(grep -c '^ALERT' "$run/game.log")" == 1 && "$(grep -c 'msg="enforcement notice"' "$log")" == 1 ]] || fail "the opinion or the label raised an alert"
-if command -v python3 >/dev/null; then
-  audit=$(python3 - "$scratch/gateway-data/gateway.db" "$sid" <<'PY'
-import sqlite3, sys
-c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
-for row in c.execute("SELECT actor, action, target, detail FROM dashboard_audit WHERE action LIKE 'label.%'"):
-    print("|".join(row))
-print("schema", c.execute("PRAGMA user_version").fetchone()[0], ",".join(str(r[0]) for r in c.execute("SELECT number FROM schema_migrations ORDER BY number")))
-PY
-)
+if command -v psql >/dev/null; then
+  pg_dsn="${CARTHAGO_DATABASE_URL:-postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable}"
+  audit=$(psql "$pg_dsn" -Atc "SELECT actor || '|' || action || '|' || target || '|' || detail FROM dashboard_audit WHERE action LIKE 'label.%'")
   grep -qxF "demo|label.set|session $sid|cleared; player cs16-local-player; demo login, name given: check" <<<"$audit" || { echo "$audit"; fail "the label is not in the audit log as the demo login's"; }
-  grep -qxF "schema 5 20,21" <<<"$audit" || { echo "$audit"; fail "unexpected schema state of the script's database"; }
-  echo "ok   label stored, shown and audited as the demo login's; the database is at 0005 with 0020 and 0021"
+  echo "ok   label stored, shown and audited as the demo login's in PostgreSQL"
 else
-  echo "ok   label stored and shown (python3 not installed: the audit entry was not read)"
+  echo "ok   label stored and shown (psql not installed: the audit entry was not read)"
 fi
 
 echo >&3

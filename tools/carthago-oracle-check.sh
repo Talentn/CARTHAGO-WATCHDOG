@@ -38,11 +38,26 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
+base_dsn="${CARTHAGO_DATABASE_URL:-postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable}"
+pg_schema="carthago_oracle_$$_$(date +%s)"
 pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; }
+cleanup() {
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  if command -v psql >/dev/null; then
+    psql "$base_dsn" -q -c "DROP SCHEMA IF EXISTS $pg_schema CASCADE" >/dev/null 2>&1 || true
+  fi
+}
 trap cleanup EXIT
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*"; echo "logs in $run"; exit 1; }
+
+if command -v psql >/dev/null; then
+  psql "$base_dsn" -q -v ON_ERROR_STOP=1 -c "CREATE SCHEMA $pg_schema" || fail "cannot create PostgreSQL schema $pg_schema (is PostgreSQL running?)"
+  sep='?'; [[ "$base_dsn" == *\?* ]] && sep='&'
+  export CARTHAGO_DATABASE_URL="${base_dsn}${sep}search_path=${pg_schema}"
+else
+  export CARTHAGO_DATABASE_URL="$base_dsn"
+fi
 
 step "build gateway, carthago-sim, carthago-oracle, gs-stub"
 (cd "$root/backend" && go build -o "$bin/carthago-gateway" ./cmd/carthago-gateway && go build -o "$bin/carthago-sim" ./cmd/carthago-sim \

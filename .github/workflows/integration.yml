@@ -68,6 +68,23 @@ jobs:
     name: database migrations
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: carthago
+          POSTGRES_PASSWORD: carthago
+          POSTGRES_DB: carthago
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U carthago -d carthago"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      CARTHAGO_DATABASE_URL: postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable
+      CARTHAGO_TEST_DATABASE_URL: postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,17 +93,33 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: SQLite migrations and upgrades from older databases
+      - name: PostgreSQL and River migrations
         working-directory: backend
         run: >-
           ../.github/scripts/go-named-tests.sh ./internal/store/
-          TestSQLiteMigratesPhase0Database TestNumberedMigrations TestUpgradeFromEachBranch
-          TestPositionBasedListIsClosed TestUnknownPositionIsStillRefused
+          TestPostgresAndRiverMigrations TestNumberedMigrations TestMigrationStepIsSkippedWhenAlreadyApplied
 
   restart:
     name: state across a gateway restart
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: carthago
+          POSTGRES_PASSWORD: carthago
+          POSTGRES_DB: carthago
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U carthago -d carthago"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      CARTHAGO_DATABASE_URL: postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable
+      CARTHAGO_TEST_DATABASE_URL: postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,9 +128,16 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Evidence survives a reopened database
+      - name: Install PostgreSQL client tools (pg_dump/pg_restore)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client
+      - name: Evidence survives a reopened PostgreSQL store
         working-directory: backend
-        run: ../.github/scripts/go-named-tests.sh ./internal/store/ TestSQLiteReopenKeepsData
+        run: ../.github/scripts/go-named-tests.sh ./internal/store/ TestPostgresReopenKeepsData
+      - name: River background jobs survive a restart
+        working-directory: backend
+        run: ../.github/scripts/go-named-tests.sh ./internal/jobs/ TestOracleReviewTransactionalAndRestartSurvival
       - name: Shadow pool ends after a restart
         working-directory: backend
         run: ../.github/scripts/go-named-tests.sh ./internal/bans/ TestShadowPoolEndsAfterARestart
@@ -106,7 +146,7 @@ jobs:
         run: ../.github/scripts/go-named-tests.sh ./internal/gateway/ TestDevCertPersistsAndPinIsSPKIHash
       - name: Dashboard accounts and sessions survive a restart
         working-directory: backend
-        run: ../.github/scripts/go-named-tests.sh ./internal/dashboard/ TestAccountsOnSQLite
+        run: ../.github/scripts/go-named-tests.sh ./internal/dashboard/ TestAccountsOnPostgres
       - name: Live sessions are recovered and given a deadline
         working-directory: backend
         run: >-
@@ -126,6 +166,22 @@ jobs:
     name: load smoke with a restart under load
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: carthago
+          POSTGRES_PASSWORD: carthago
+          POSTGRES_DB: carthago
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U carthago -d carthago"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      CARTHAGO_DATABASE_URL: postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,6 +190,10 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+      - name: Install PostgreSQL client tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client
       # A check that the path works under some load, not a measurement: a shared runner's
       # numbers say nothing about a gateway's capacity (docs/load-testing.md).
       - name: tools/carthago-load.sh, 500 sessions, restarted once
@@ -146,6 +206,22 @@ jobs:
     name: gateway, simulated clients and game-server SDK (${{ matrix.check }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: carthago
+          POSTGRES_PASSWORD: carthago
+          POSTGRES_DB: carthago
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U carthago -d carthago"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      CARTHAGO_DATABASE_URL: postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable
     strategy:
       fail-fast: false
       matrix:
@@ -166,6 +242,10 @@ jobs:
         with:
           workspaces: client
           key: e2e
+      - name: Install PostgreSQL client tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client
       - name: Install Mono (the C# bindings step of the SDK check)
         if: matrix.check == 'carthago-sdk-check'
         run: |
@@ -221,6 +301,22 @@ jobs:
     name: carthago-demo -exit
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: carthago
+          POSTGRES_PASSWORD: carthago
+          POSTGRES_DB: carthago
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U carthago -d carthago"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      CARTHAGO_DATABASE_URL: postgres://carthago:carthago@127.0.0.1:5432/carthago?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

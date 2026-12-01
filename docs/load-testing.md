@@ -11,8 +11,9 @@ not on this page.
 tools/carthago-load.sh --sessions 5000 --ramp 250 --hold 60s --restart
 ```
 
-1. Builds `carthago-gateway` and `carthago-load`, and starts the gateway on a new SQLite
-   database in a temporary directory, with the operations listener on.
+1. Builds `carthago-gateway` and `carthago-load`, and starts the gateway on an isolated
+   PostgreSQL schema (using `CARTHAGO_DATABASE_URL` or the local `docker-compose.yml`
+   PostgreSQL default), with keys in a temporary directory and the operations listener on.
 2. `carthago-load` signs in `--sessions` simulated clients at `--ramp` sign-ins per
    second. Each one does the real handshake (key agreement, device-key signature,
    session token) over a WebSocket and then sends heartbeats at the interval the gateway
