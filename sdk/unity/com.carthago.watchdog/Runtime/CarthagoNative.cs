@@ -52,6 +52,8 @@ namespace Carthago
 
         // attest_flags bit of a session whose attestation was not renewed in time.
         public const ulong AttestAttestationExpired = 1UL << 14;
+        // attest_flags bit of a session with Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) enabled.
+        public const ulong AttestDmaProtection = 1UL << 15;
 
         // CarthagoGsResult
         public const int GsOk = 0;

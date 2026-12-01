@@ -98,6 +98,7 @@ type Check struct {
 type SecurityState struct {
 	SecureBoot           bool     `json:"secure_boot"`
 	HVCI                 bool     `json:"hvci_memory_integrity"`
+	DMAProtection        bool     `json:"dma_protection"`
 	TestSigning          bool     `json:"test_signing"`
 	KernelDebug          bool     `json:"kernel_debug"`
 	BootDebug            bool     `json:"boot_debug"`
@@ -397,6 +398,7 @@ func securityState(events []goattest.Event) (*SecurityState, error) {
 	s := &SecurityState{
 		SecureBoot:           sb.Enabled,
 		HVCI:                 vbs.HVCIEnforced(),
+		DMAProtection:        vbs.DMAProtectionEnforced(),
 		SecureBootDBEntries:  len(sb.PermittedKeys) + len(sb.PermittedHashes),
 		SecureBootDBXEntries: len(sb.ForbiddenHashes),
 		VBS:                  vbs,
@@ -433,8 +435,21 @@ func securityState(events []goattest.Event) (*SecurityState, error) {
 	return s, nil
 }
 
-// evaluatePolicy applies the example queue policies from plan §5.4 step 5.
+// PolicyOptions configures optional studio policy requirements on top of the baseline
+// Ranked boot policy.
+type PolicyOptions struct {
+	// RequireDMAProtection requires Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) for
+	// Ranked admission. Off by default so existing studios are unaffected.
+	RequireDMAProtection bool
+}
+
+// evaluatePolicy applies the baseline queue policies from plan §5.4 step 5.
 func evaluatePolicy(cryptoOK bool, s *SecurityState) PolicyResult {
+	return EvaluatePolicy(cryptoOK, s, PolicyOptions{})
+}
+
+// EvaluatePolicy applies the Ranked boot policy with studio-configured options.
+func EvaluatePolicy(cryptoOK bool, s *SecurityState, opts PolicyOptions) PolicyResult {
 	r := PolicyResult{Casual: true}
 	fail := func(cond bool, why string) {
 		if cond {
@@ -447,6 +462,7 @@ func evaluatePolicy(cryptoOK bool, s *SecurityState) PolicyResult {
 	} else {
 		fail(!s.SecureBoot, "Secure Boot off")
 		fail(!s.HVCI, "HVCI (Memory Integrity) not enforced")
+		fail(opts.RequireDMAProtection && !s.DMAProtection, "Kernel DMA Protection (IOMMU) not enabled")
 		fail(s.TestSigning, "test-signing on")
 		fail(s.KernelDebug, "kernel debugging on")
 		fail(s.BootDebug, "boot debugging on")

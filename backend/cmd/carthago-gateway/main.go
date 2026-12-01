@@ -138,6 +138,7 @@ func main() {
 	ttl := flag.Duration("token-ttl", 15*time.Minute, "session token lifetime")
 	fetchEK := flag.Bool("fetch-ek", false, "fetch EK certificates from TPM manufacturer services when not in NV, and missing EK chain intermediates via AIA")
 	ekRootsDir := flag.String("ek-roots-dir", "", "directory of extra trusted EK root CA certificates (PEM or DER), e.g. a development swtpm CA")
+	requireDMA := flag.Bool("require-dma-protection", false, "require Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) for trust level 3 (Ranked boot)")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate chain (PEM); with -tls-key serves wss://")
 	tlsKey := flag.String("tls-key", "", "TLS private key (PEM)")
 	tlsDev := flag.Bool("tls-dev-cert", false, "serve wss:// with a self-signed certificate kept in -data (created on first use)")
@@ -427,7 +428,7 @@ func main() {
 		challengeEvery = -1
 	}
 	gwCfg := gateway.Config{
-		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), PlayerTickets: playerTickets, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots,
+		Tenants: serverKeys.primary(), MoreServerKeys: serverKeys.more(), PlayerTickets: playerTickets, HeartbeatInterval: *hbInterval, HeartbeatTimeout: *hbTimeout, TokenTTL: *ttl, FetchEKCerts: *fetchEK, EKRoots: roots, RequireDMAProtection: *requireDMA,
 		Detections: detections, Bans: banning, Appeals: banning, Pool: banning, Drivers: st, Economy: ledger, Reports: reportService(st, *ops.reportsPerHour), Maps: st, Review: review.New(st, review.Config{Key: keys.Review, LinkTTL: *reviewTTL}), ReviewURL: *reviewURL, MaxHandshakes: *maxHandshakes, MaxHandshakesPerIP: *maxHandshakesIP, TestNoticeAfter: *testNotice,
 		ScanChallengeEvery: challengeEvery, SDKBuilds: st,
 		ReattestEvery: reattestEvery, AttestMaxAge: attestAge, Metrics: reg,

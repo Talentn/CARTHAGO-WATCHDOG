@@ -68,6 +68,12 @@ func (v VBSState) HVCIEnforced() bool {
 	return set(v.HypervisorLaunchType) && set(v.VSMLaunchType) && v.HVCIPolicy != nil && *v.HVCIPolicy&1 == 1
 }
 
+// DMAProtectionEnforced reports whether the measured boot configuration in PCR 12
+// recorded VBS IOMMU enforcement (SIPAEVENT_VBS_IOMMU_REQUIRED != 0).
+func (v VBSState) DMAProtectionEnforced() bool {
+	return v.IOMMURequired != nil && *v.IOMMURequired != 0
+}
+
 // ParseVBS walks the verified PCR 12 EV_EVENT_TAG events before the WBCL separator,
 // mirroring the scoping go-attestation applies in ParseWinEvents.
 //

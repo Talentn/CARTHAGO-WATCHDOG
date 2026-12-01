@@ -44,11 +44,22 @@ message TpmEnrollment {
   repeated bytes ek_chain_certs = 9;
 }
 
+enum DmaProtectionStatus {
+  DMA_PROTECTION_STATUS_UNSPECIFIED = 0;
+  // Windows reported Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) disabled.
+  DMA_PROTECTION_STATUS_OFF = 1;
+  // Windows reported Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) enabled.
+  DMA_PROTECTION_STATUS_ON = 2;
+  // Not available on this OS or build (non-Windows or older Windows lacking the query).
+  DMA_PROTECTION_STATUS_UNAVAILABLE = 3;
+}
+
 message EnvReport {
   string os_build = 1;
   bool elevated = 2;
   bool tpm_present = 3;
   string tpm_manufacturer = 4;
+  DmaProtectionStatus dma_protection = 5;
 }
 
 message Hello {

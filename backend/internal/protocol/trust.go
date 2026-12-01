@@ -20,6 +20,10 @@ const (
 	// allowed age. The other bits still say what the handshake verified; the level is
 	// capped at 1 until the key answers.
 	FlagAttestationExpired uint64 = 1 << 14
+	// FlagDMAProtection: Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) enabled, from
+	// TPM-measured PCR 12 VBS IOMMU policy or Windows user-mode SystemDmaGuardPolicyInformation
+	// on a TPM-attested session.
+	FlagDMAProtection uint64 = 1 << 15
 )
 
 // Trust levels (studios gate queues on these).
@@ -37,16 +41,28 @@ const (
 	rankedMask   = attestedMask | FlagSecureBoot | FlagHVCI | FlagTestSigningOff | FlagKernelDebugOff | FlagBootDebugOff | FlagCodeIntegrity
 )
 
-// TrustLevel derives the token trust level from verified attestation flags.
+// TrustLevel derives the token trust level from verified attestation flags using the
+// default Ranked boot policy (which does not require FlagDMAProtection).
 func TrustLevel(flags uint64) uint32 {
+	return TrustLevelWithPolicy(flags, false)
+}
+
+// TrustLevelWithPolicy derives the token trust level from verified attestation flags.
+// When requireDMA is true, trust level 3 (TrustRankedBoot) additionally requires
+// FlagDMAProtection (Kernel DMA Protection / IOMMU); sessions without it cap at level 2.
+func TrustLevelWithPolicy(flags uint64, requireDMA bool) uint32 {
 	if flags&FlagTPMDeviceKey == 0 {
 		return TrustSoftware
 	}
 	if flags&(FlagEKChainInvalid|FlagAttestationExpired) != 0 {
 		return TrustTPMKey
 	}
+	wantRanked := rankedMask
+	if requireDMA {
+		wantRanked |= FlagDMAProtection
+	}
 	switch {
-	case flags&rankedMask == rankedMask:
+	case flags&wantRanked == wantRanked:
 		return TrustRankedBoot
 	case flags&attestedMask == attestedMask:
 		return TrustAttested

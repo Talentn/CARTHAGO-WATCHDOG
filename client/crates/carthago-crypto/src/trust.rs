@@ -18,13 +18,15 @@ pub const EK_CHAIN_INVALID: u64 = 1 << 13;
 /// The device key did not answer the gateway again within the allowed age: the level is
 /// capped at 1 while this is set.
 pub const ATTESTATION_EXPIRED: u64 = 1 << 14;
+/// Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) enabled.
+pub const DMA_PROTECTION: u64 = 1 << 15;
 
 pub const TRUST_SOFTWARE: u32 = 0;
 pub const TRUST_TPM_KEY: u32 = 1;
 pub const TRUST_ATTESTED: u32 = 2;
 pub const TRUST_RANKED_BOOT: u32 = 3;
 
-pub const FLAG_NAMES: [(u64, &str); 15] = [
+pub const FLAG_NAMES: [(u64, &str); 16] = [
     (TPM_DEVICE_KEY, "tpm_device_key"),
     (DEVICE_KEY_CERTIFIED, "device_key_certified"),
     (AK_BOUND_TO_EK, "ak_bound_to_ek"),
@@ -40,6 +42,7 @@ pub const FLAG_NAMES: [(u64, &str); 15] = [
     (EK_CHAIN_UNKNOWN_VENDOR, "ek_chain_unknown_vendor"),
     (EK_CHAIN_INVALID, "ek_chain_invalid"),
     (ATTESTATION_EXPIRED, "attestation_expired"),
+    (DMA_PROTECTION, "dma_protection"),
 ];
 
 pub fn flag_names(flags: u64) -> Vec<&'static str> {
@@ -48,4 +51,18 @@ pub fn flag_names(flags: u64) -> Vec<&'static str> {
         .filter(|(b, _)| flags & b != 0)
         .map(|(_, n)| *n)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dma_protection_flag_bit_and_name() {
+        assert_eq!(DMA_PROTECTION, 1 << 15);
+        assert_eq!(
+            flag_names(TPM_DEVICE_KEY | DMA_PROTECTION),
+            vec!["tpm_device_key", "dma_protection"]
+        );
+    }
 }

@@ -13,6 +13,7 @@
     <dt>Device</dt><dd class="mono wrapall">{{$s.DeviceID}}</dd>
     <dt>Trust level</dt><dd><span class="trust t{{$s.TrustLevel}}">{{trust $s.TrustLevel}}</span> <small class="muted">{{trustDesc $s.TrustLevel}}</small></dd>
     <dt>Attestation</dt><dd>{{with flags $s.AttestFlags}}<span class="tags">{{range .}}<span class="tag">{{.}}</span>{{end}}</span>{{else}}<span class="muted">none</span>{{end}}</dd>
+    <dt>DMA Protection</dt><dd>{{if hasDMA $s.AttestFlags}}<b>enabled</b> <small class="muted">(IOMMU / VT-d / AMD-Vi)</small>{{else}}<span class="muted">not enabled or not reported</span>{{end}}</dd>
     {{with $d.Link}}{{if or .Reattested .Unattested .AttestExpired}}<dt>Renewal</dt><dd>device key answered again {{.Reattested}} time(s){{if .Unattested}} · <span class="bad">{{.Unattested}} request(s) not answered as expected</span>{{end}}{{if .AttestExpired}} · <b class="bad">expired</b>{{end}}</dd>{{end}}{{end}}
     <dt>Started</dt><dd>{{when $s.CreatedAt}}</dd>
     <dt>Last heartbeat</dt><dd>{{when $s.LastHeartbeat}} <small class="muted">({{ago $s.LastHeartbeat}}, {{$s.Heartbeats}} total)</small></dd>

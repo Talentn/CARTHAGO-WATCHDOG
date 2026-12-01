@@ -53,6 +53,9 @@ type Config struct {
 	FetchEKCerts bool
 	// EKRoots are the trusted TPM manufacturer CAs; nil means the embedded bundle.
 	EKRoots *ekroots.Bundle
+	// RequireDMAProtection requires Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) for
+	// trust level 3 (Ranked boot). Off by default so existing studios are unaffected.
+	RequireDMAProtection bool
 
 	// MaxHandshakes and MaxHandshakesPerIP bound client handshakes in progress, in total
 	// and per remote address; further connections get HTTP 503. Raise the per-address

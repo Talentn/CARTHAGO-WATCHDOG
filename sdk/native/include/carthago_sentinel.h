@@ -96,6 +96,8 @@ typedef enum CarthagoActivity { CARTHAGO_MENU = 0, CARTHAGO_LOADING = 1, CARTHAG
 #define CARTHAGO_ATTEST_EK_CHAIN_INVALID (1ull << 13)
 /* The session's attestation was not renewed in time: the gateway lowered it to level 1. */
 #define CARTHAGO_ATTEST_ATTESTATION_EXPIRED (1ull << 14)
+/* Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) enabled. */
+#define CARTHAGO_ATTEST_DMA_PROTECTION (1ull << 15)
 
 typedef void (*CarthagoLogFn)(int32_t level, const char* msg, void* user);
 typedef void (*CarthagoSessionCb)(CarthagoResult result, uint32_t trust_level, uint64_t attest_flags, void* user);

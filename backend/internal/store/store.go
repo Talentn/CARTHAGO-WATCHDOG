@@ -66,6 +66,7 @@ type Attestation struct {
 	QuoteOK       bool
 	SecureBoot    bool
 	HVCI          bool
+	DMAProtection bool
 	TestSigning   bool
 	KernelDebug   bool
 	BootDebug     bool

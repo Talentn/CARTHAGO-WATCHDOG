@@ -416,7 +416,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 	}
 	var boot *attest.BootResult
 	if attestReq != nil {
-		f, b, n := g.verifyAttestation(ctx, dev, pending, prove.Attestation, hello.DeviceKey.PublicKey, protocol.QuoteNonce(th))
+		f, b, n := g.verifyAttestation(ctx, dev, pending, prove.Attestation, hello.GetEnv(), hello.DeviceKey.PublicKey, protocol.QuoteNonce(th))
 		f, n = capUncheckedEK(f, n, ekChecked)
 		flags |= f
 		boot = b
@@ -427,7 +427,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 		return sc, nil, err
 	}
 
-	trust := protocol.TrustLevel(flags)
+	trust := protocol.TrustLevelWithPolicy(flags, g.cfg.RequireDMAProtection)
 	expiry := now.Add(g.cfg.TokenTTL)
 	claims := protocol.Claims{
 		Iss: protocol.TokenIssuer, Tenant: hello.TenantId, PlayerHash: player, DeviceID: deviceID, SessionID: sc.sessionID,
@@ -463,7 +463,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 		a := &store.Attestation{SessionID: rec.SessionID, DeviceID: deviceID, VerifiedAt: now, QuoteOK: boot.QuoteOK, RankedPolicy: boot.Policy.Ranked,
 			Failures: strings.Join(boot.Policy.RankedFailures, "; ")}
 		if s := boot.Security; s != nil {
-			a.SecureBoot, a.HVCI, a.TestSigning, a.KernelDebug, a.BootDebug, a.CodeIntegrity = s.SecureBoot, s.HVCI, s.TestSigning, s.KernelDebug, s.BootDebug, s.CodeIntegrity
+			a.SecureBoot, a.HVCI, a.DMAProtection, a.TestSigning, a.KernelDebug, a.BootDebug, a.CodeIntegrity = s.SecureBoot, s.HVCI, flags&protocol.FlagDMAProtection != 0, s.TestSigning, s.KernelDebug, s.BootDebug, s.CodeIntegrity
 		}
 		if err := g.store.AddAttestation(ctx, a); err != nil {
 			g.log.Warn("persist attestation", "err", err)
@@ -485,7 +485,7 @@ func (g *Gateway) handshake(ctx context.Context, ws *websocket.Conn) (sc *sealed
 
 // verifyAttestation turns TPM evidence into attest_flags. A failure lowers trust; it never
 // fails the handshake (plan §5.4: graceful fallback trust levels).
-func (g *Gateway) verifyAttestation(ctx context.Context, dev *store.Device, pending *attest.Enrollment, ev *pb.TpmEvidence, deviceSEC1 []byte, nonce [32]byte) (uint64, *attest.BootResult, []string) {
+func (g *Gateway) verifyAttestation(ctx context.Context, dev *store.Device, pending *attest.Enrollment, ev *pb.TpmEvidence, env *pb.EnvReport, deviceSEC1 []byte, nonce [32]byte) (uint64, *attest.BootResult, []string) {
 	var notes []string
 	if ev == nil {
 		return 0, nil, []string{"no TPM evidence in Prove"}
@@ -556,6 +556,18 @@ func (g *Gateway) verifyAttestation(ctx context.Context, dev *store.Device, pend
 			set(!s.KernelDebug, protocol.FlagKernelDebugOff)
 			set(!s.BootDebug, protocol.FlagBootDebugOff)
 			set(s.CodeIntegrity == "enabled", protocol.FlagCodeIntegrity)
+			switch {
+			case s.DMAProtection:
+				flags |= protocol.FlagDMAProtection
+			case env != nil && env.DmaProtection == pb.DmaProtectionStatus_DMA_PROTECTION_STATUS_ON:
+				flags |= protocol.FlagDMAProtection
+				notes = append(notes, "Kernel DMA Protection reported by Windows user-mode query (not enforced in PCR 12 VBS policy)")
+			}
+			if g.cfg.RequireDMAProtection {
+				effective := *s
+				effective.DMAProtection = flags&protocol.FlagDMAProtection != 0
+				boot.Policy = attest.EvaluatePolicy(true, &effective, attest.PolicyOptions{RequireDMAProtection: true})
+			}
 		}
 	}
 	notes = append(notes, boot.Policy.RankedFailures...)

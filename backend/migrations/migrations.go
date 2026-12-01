@@ -80,6 +80,9 @@ var pg0053 string
 //go:embed postgres/0070_oracle_case_queue.sql
 var pg0070 string
 
+//go:embed postgres/0071_dma_protection.sql
+var pg0071 string
+
 // Migration is one numbered PostgreSQL schema migration tracked in schema_migrations.
 type Migration struct {
 	Number int
@@ -115,4 +118,5 @@ var Postgres = []Migration{
 	{Number: 52, Name: "dashboard_login_limits", SQL: pg0052},
 	{Number: 53, Name: "player_tickets", SQL: pg0053},
 	{Number: 70, Name: "oracle_case_queue", SQL: pg0070},
+	{Number: 71, Name: "dma_protection", SQL: pg0071},
 }

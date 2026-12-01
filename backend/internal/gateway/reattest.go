@@ -22,9 +22,10 @@ import (
 // Only sessions whose device key says it is a TPM key are asked. A software key is a
 // file and is trust level 0 whatever it signs.
 type reattest struct {
-	every    time.Duration // between requests; not positive: never ask
-	maxAge   time.Duration // how old the last answer may be; not positive: no limit
-	interval time.Duration // the session's heartbeat interval
+	every      time.Duration // between requests; not positive: never ask
+	maxAge     time.Duration // how old the last answer may be; not positive: no limit
+	interval   time.Duration // the session's heartbeat interval
+	requireDMA bool
 
 	active bool
 	pub    any
@@ -51,8 +52,9 @@ const (
 func (g *Gateway) newReattest(sess *sessionCtx, sid []byte, now time.Time) *reattest {
 	return &reattest{
 		every: g.cfg.ReattestEvery, maxAge: g.cfg.AttestMaxAge, interval: g.cfg.HeartbeatInterval,
-		active: sess.claims.AttestFlags&protocol.FlagTPMDeviceKey != 0 && sess.devicePub != nil,
-		pub:    sess.devicePub, sid: sid, attestedAt: now, nextAsk: now.Add(g.cfg.ReattestEvery),
+		requireDMA: g.cfg.RequireDMAProtection,
+		active:     sess.claims.AttestFlags&protocol.FlagTPMDeviceKey != 0 && sess.devicePub != nil,
+		pub:        sess.devicePub, sid: sid, attestedAt: now, nextAsk: now.Add(g.cfg.ReattestEvery),
 		nonce: func() []byte { return randBytes(protocol.NonceLen) },
 	}
 }
@@ -131,5 +133,5 @@ func (r *reattest) apply(c *protocol.Claims) {
 	} else {
 		c.AttestFlags &^= protocol.FlagAttestationExpired
 	}
-	c.TrustLevel = protocol.TrustLevel(c.AttestFlags)
+	c.TrustLevel = protocol.TrustLevelWithPolicy(c.AttestFlags, r.requireDMA)
 }

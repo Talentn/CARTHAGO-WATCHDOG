@@ -160,6 +160,7 @@ func (s *Server) parse() error {
 		"risk":       func(r float64) string { return strconv.FormatFloat(r, 'f', 1, 64) },
 		"score":      func(f float64) string { return strconv.FormatFloat(f*100, 'f', 0, 64) + "%" },
 		"flags":      attestFlags,
+		"hasDMA":     func(f uint64) bool { return f&protocol.FlagDMAProtection != 0 },
 		"mitig":      mitigations,
 		"pretty":     prettyJSON,
 		"path":       url.PathEscape,
@@ -749,7 +750,7 @@ var flagNames = []struct {
 	{protocol.FlagQuoteVerified, "quote verified"}, {protocol.FlagSecureBoot, "Secure Boot"}, {protocol.FlagHVCI, "HVCI"},
 	{protocol.FlagTestSigningOff, "test signing off"}, {protocol.FlagKernelDebugOff, "kernel debug off"}, {protocol.FlagBootDebugOff, "boot debug off"},
 	{protocol.FlagCodeIntegrity, "code integrity"}, {protocol.FlagEKCertMatches, "EK cert matches"}, {protocol.FlagEKChainVerified, "EK chain verified"},
-	{protocol.FlagAttestationExpired, "attestation expired"},
+	{protocol.FlagAttestationExpired, "attestation expired"}, {protocol.FlagDMAProtection, "DMA Protection"},
 }
 
 func attestFlags(f uint64) []string {

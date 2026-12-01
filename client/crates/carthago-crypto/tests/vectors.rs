@@ -79,6 +79,7 @@ fn hello_from(h: &Value) -> pb::Hello {
             elevated: h["env_elevated"].as_bool().unwrap(),
             tpm_present: h["env_tpm_present"].as_bool().unwrap(),
             tpm_manufacturer: s(&h["env_tpm_manufacturer"]),
+            dma_protection: 0,
         }),
         tpm_enrollment: Some(pb::TpmEnrollment {
             ek_public: hx(&h["enroll_ek_public"]),

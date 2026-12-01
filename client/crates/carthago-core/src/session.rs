@@ -153,11 +153,20 @@ pub fn handshake(
     let mut eph = [0u8; 32];
     crate::device::getrandom(&mut eph).map_err(SessionError::Device)?;
     #[cfg(windows)]
-    let elevated = carthago_attest::current_token()
-        .map(|t| t.elevated)
-        .unwrap_or(false);
+    let (elevated, dma_protection) = (
+        carthago_attest::current_token()
+            .map(|t| t.elevated)
+            .unwrap_or(false),
+        match carthago_attest::dma_protection() {
+            carthago_attest::DmaProtection::Enabled => pb::DmaProtectionStatus::On as i32,
+            carthago_attest::DmaProtection::Disabled => pb::DmaProtectionStatus::Off as i32,
+            carthago_attest::DmaProtection::Unavailable => {
+                pb::DmaProtectionStatus::Unavailable as i32
+            }
+        },
+    );
     #[cfg(not(windows))]
-    let elevated = false;
+    let (elevated, dma_protection) = (false, pb::DmaProtectionStatus::Unavailable as i32);
     let hello = pb::Hello {
         protocol_version: carthago_crypto::PROTOCOL_VERSION,
         sdk_version: SDK_VERSION.into(),
@@ -171,6 +180,7 @@ pub fn handshake(
             elevated,
             tpm_present: device.is_tpm(),
             tpm_manufacturer: device.tpm_manufacturer(),
+            dma_protection,
         }),
         tpm_enrollment: device.enrollment(),
         tpm_attestation_available: device.is_tpm(),

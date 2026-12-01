@@ -324,9 +324,9 @@ func (s *Postgres) Ping(ctx context.Context) error {
 }
 
 func (s *Postgres) AddAttestation(ctx context.Context, a *Attestation) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO attestations (session_id, device_id, verified_ms, quote_ok, secure_boot, hvci, test_signing, kernel_debug, boot_debug, code_integrity, ranked_policy, failures)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-		a.SessionID, a.DeviceID, ms(a.VerifiedAt), a.QuoteOK, a.SecureBoot, a.HVCI, a.TestSigning, a.KernelDebug, a.BootDebug, a.CodeIntegrity, a.RankedPolicy, a.Failures)
+	_, err := s.pool.Exec(ctx, `INSERT INTO attestations (session_id, device_id, verified_ms, quote_ok, secure_boot, hvci, dma_protection, test_signing, kernel_debug, boot_debug, code_integrity, ranked_policy, failures)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		a.SessionID, a.DeviceID, ms(a.VerifiedAt), a.QuoteOK, a.SecureBoot, a.HVCI, a.DMAProtection, a.TestSigning, a.KernelDebug, a.BootDebug, a.CodeIntegrity, a.RankedPolicy, a.Failures)
 	return err
 }
 

@@ -156,12 +156,13 @@ leeway on `iat` and `exp`. The TTL is 15 minutes, and the gateway renews the tok
 | 13 `ek_chain_invalid` | the EK certificate does not certify this EK, or a signature, CA constraint or validity period on its chain fails |
 
 | 14 `attestation_expired` | the device key did not answer the gateway again within `-attest-max-age`, or answered with a signature that is not its own; set and cleared during the session |
+| 15 `dma_protection` | Kernel DMA Protection (IOMMU / VT-d / AMD-Vi) enabled on a TPM-attested session (from PCR 12 VBS IOMMU policy or Windows user-mode `SystemDmaGuardPolicyInformation`) |
 
 No bit among 10-13 set means no EK certificate was available.
 
 `trust_level`: 0 software key; 1 TPM key claimed, but attestation is missing or failed, or the EK
 chain is not verified; 2 attested (bits 0-3 plus 10 and 11); 3 attested and the ranked boot policy
-holds (bits 0-11). Bits 13 and 14 cap the level at 1 whatever else is set. A software key is always 0.
+holds (bits 0-11, and bit 15 when `-require-dma-protection` is enabled). Bits 13 and 14 cap the level at 1 whatever else is set. A software key is always 0.
 
 No level says that the player is not cheating. Level 3 says how the PC booted and that a
 TPM-held key answered recently; what each level does and does not establish is listed in
