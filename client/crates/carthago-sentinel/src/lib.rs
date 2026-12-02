@@ -952,7 +952,8 @@ mod tests {
             let mut dev = [0i8; 64];
             let mut dev_len = dev.len();
             let mut got_dev = CARTHAGO_ERR_NOT_READY;
-            for _ in 0..200 {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while std::time::Instant::now() < deadline {
                 dev_len = dev.len();
                 got_dev = carthago_get_device_id(dev.as_mut_ptr(), &mut dev_len);
                 if got_dev != CARTHAGO_ERR_NOT_READY {
