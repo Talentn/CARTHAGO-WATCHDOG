@@ -17,7 +17,6 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,7 +28,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	pb "carthago/backend/gen/carthago/v1"
@@ -416,7 +414,7 @@ func main() {
 		rep.Restart = rs
 		fmt.Printf("restart: SIGTERM to the gateway (pid %d) with %d sessions online\n", *pid, rs.SessionsAtSignal)
 		t0 := time.Now()
-		if err := syscall.Kill(*pid, syscall.SIGTERM); err != nil {
+		if err := terminateProcess(*pid); err != nil {
 			problem("SIGTERM: %v", err)
 		}
 		for r.online() > 0 && time.Since(t0) < 2*time.Minute {
@@ -426,7 +424,7 @@ func main() {
 		if left := r.online(); left > 0 {
 			problem("restart: %d clients were not told the gateway went away", left)
 		}
-		for errors.Is(syscall.Kill(*pid, 0), nil) && time.Since(t0) < 2*time.Minute {
+		for processAlive(*pid) && time.Since(t0) < 2*time.Minute {
 			time.Sleep(10 * time.Millisecond)
 		}
 		rs.GatewayExitedWithin = time.Since(t0).Seconds()

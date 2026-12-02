@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -224,8 +225,10 @@ func TestBundle(t *testing.T) {
 	if th := b.Manifest.Thresholds; th.Band(0.1) != store.OracleBandClear || th.Band(0.2) != store.OracleBandWatch || th.Band(0.6) != store.OracleBandReview {
 		t.Fatal("bands")
 	}
-	if st, _ := os.Stat(filepath.Join(dir, ManifestFile)); st.Mode().Perm()&0o077 != 0 {
-		t.Errorf("manifest is readable by others: %v", st.Mode())
+	if runtime.GOOS != "windows" {
+		if st, _ := os.Stat(filepath.Join(dir, ManifestFile)); st.Mode().Perm()&0o077 != 0 {
+			t.Errorf("manifest is readable by others: %v", st.Mode())
+		}
 	}
 
 	// Anything edited behind the manifest's back is refused.

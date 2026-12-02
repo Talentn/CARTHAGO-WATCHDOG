@@ -98,18 +98,28 @@ foreach ($port in $gatewayPort, $dashboardPort) {
     if (PortOpen $port) { Die "port $port is in use: close the other Carthago gateway (the window of an earlier test) and run this again" }
 }
 
-Step "the studio puts one file on its list of known cheat files"
-$added = Gateway cheats add -data $data -tenant demo -file $marker -name "sample marker (harmless)" -note "carthago-sample.ps1"
-if ($LASTEXITCODE) { $added | ForEach-Object { Note $_ }; Die "could not add the marker library to the list of known cheat files" }
-$added | ForEach-Object { Note $_ }
-Note "The file is $marker. It does nothing; only its SHA-256 is on the list."
+$usePostgres = -not [string]::IsNullOrWhiteSpace($env:CARTHAGO_DATABASE_URL)
+
+if ($usePostgres) {
+    Step "the studio puts one file on its list of known cheat files (PostgreSQL)"
+    $added = Gateway cheats add -data $data -tenant demo -file $marker -name "sample marker (harmless)" -note "carthago-sample.ps1"
+    if ($LASTEXITCODE) { $added | ForEach-Object { Note $_ }; Die "could not add the marker library to the list of known cheat files" }
+    $added | ForEach-Object { Note $_ }
+    Note "The file is $marker. It does nothing; only its SHA-256 is on the list."
+} else {
+    Note "CARTHAGO_DATABASE_URL is not set: starting gateway with -store memory (no PostgreSQL needed); offline CLI steps (cheats add, drivers show, bans list) will use the live dashboard instead."
+}
 
 Step "start the gateway (wss://127.0.0.1:$gatewayPort) and the dashboard ($dashboardUrl)"
 $gwArgs = @("-data", "`"$data`"", "-listen", "127.0.0.1:$gatewayPort", "-dashboard-listen", "127.0.0.1:$dashboardPort",
     "-tls-dev-cert", "-client-notices", "-hb-interval", "2s", "-hb-timeout", "15s",
+    "-player-tickets", "demo=optional",
     # A gateway bans nobody by itself unless its operator says so. This sample says so, on
     # one strong finding, so that the run shows a ban: it is temporary (7 days).
     "-ban-policy=enforce", "-ban-min-tier=strong")
+if (-not $usePostgres) {
+    $gwArgs = @("-store", "memory") + $gwArgs
+}
 $script:gateway = Start-Process $gatewayExe -ArgumentList $gwArgs -RedirectStandardError $gwLog `
     -RedirectStandardOutput (J $run "gateway.out") -NoNewWindow -PassThru
 $keys = J $data "public-keys.json"
@@ -122,6 +132,40 @@ if ($script:gateway.HasExited -or -not (PortOpen $dashboardPort)) {
     Get-Content $gwLog -ErrorAction SilentlyContinue | Select-Object -Last 20
     Die "the gateway did not start (see $gwLog)"
 }
+
+$dashSession = $null
+function DashCsrf($html) {
+    if ($html -match 'name="csrf"\s+value="([^"]+)"') { return $Matches[1] }
+    return $null
+}
+function DashGet($path) {
+    return (Invoke-WebRequest -Uri "$dashboardUrl$path" -WebSession $script:dashSession -UseBasicParsing).Content
+}
+
+if (-not $usePostgres) {
+    Step "the studio puts one file on its list of known cheat files (via live dashboard)"
+    $markerHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $marker).Hash.ToLowerInvariant()
+    try {
+        $loginPage = Invoke-WebRequest -Uri "$dashboardUrl/login" -SessionVariable loginSess -UseBasicParsing
+        $script:dashSession = $loginSess
+        $csrf = DashCsrf $loginPage.Content
+        if (-not $csrf) { Die "could not read CSRF token from $dashboardUrl/login" }
+        Invoke-WebRequest -Uri "$dashboardUrl/login" -Method Post -WebSession $script:dashSession -UseBasicParsing `
+            -Headers @{ Origin = $dashboardUrl } `
+            -Body @{ csrf = $csrf; tenant = "demo"; key = "demo-dashboard-key" } | Out-Null
+        $cheatsHtml = DashGet "/cheats"
+        $csrf = DashCsrf $cheatsHtml
+        if (-not $csrf) { Die "could not read CSRF token from $dashboardUrl/cheats" }
+        Invoke-WebRequest -Uri "$dashboardUrl/cheats" -Method Post -WebSession $script:dashSession -UseBasicParsing `
+            -Headers @{ Origin = $dashboardUrl } `
+            -Body @{ csrf = $csrf; sha256 = $markerHash; name = "sample marker (harmless)"; note = "carthago-sample.ps1" } | Out-Null
+    } catch {
+        Die "could not add the marker library via dashboard ($($_.Exception.Message))"
+    }
+    Note "Added $markerHash (sample marker (harmless)) via $dashboardUrl/cheats."
+    Note "The file is $marker. It does nothing; only its SHA-256 is on the list."
+}
+
 $published = Get-Content $keys -Raw | ConvertFrom-Json
 $pins = @($published.tls_spki_sha256) -join ","
 if (-not $pins) { Die "the gateway published no TLS key pin; see $gwLog" }
@@ -144,17 +188,44 @@ $trust = ($honest.Lines | Where-Object { $_ -match '^TRUST LEVEL (\d)' } | Selec
 $level = $(if ($trust -match '^TRUST LEVEL (\d)') { [int]$Matches[1] } else { -1 })
 $results["honest: a session with the gateway, trust level reported"] = ($level -ge 0)
 $results["honest: played to the end, nothing flagged, exit code 0"] = ($honest.Code -eq 0) -and (Has $honest '^MATCH FINISHED')
-$drivers = Gateway drivers show -data $data -tenant demo -player sample-honest
-$drivers | ForEach-Object { Write-Host $_ -ForegroundColor $(if ($_ -match 'signature verified') { "Green" } else { "Yellow" }) }
-$results["honest: the gateway recorded how it read the driver list"] = [bool]($drivers | Where-Object { $_ -match '^DRIVER LIST' })
+if ($usePostgres) {
+    $drivers = Gateway drivers show -data $data -tenant demo -player sample-honest
+    $drivers | ForEach-Object { Write-Host $_ -ForegroundColor $(if ($_ -match 'signature verified') { "Green" } else { "Yellow" }) }
+    $results["honest: the gateway recorded how it read the driver list"] = [bool]($drivers | Where-Object { $_ -match '^DRIVER LIST' })
+} else {
+    Note "Skipping offline 'drivers show' CLI (requires CARTHAGO_DATABASE_URL); checking live dashboard session page instead."
+    $driverRecorded = $false
+    try {
+        $sessList = DashGet "/sessions"
+        if ($sessList -match 'href="/sessions/([^"]+)"') {
+            $sessPage = DashGet "/sessions/$($Matches[1])"
+            $driverRecorded = ($sessPage -match '<h2>Kernel drivers</h2>')
+        }
+    } catch {
+        Note "Dashboard driver check error: $($_.Exception.Message)"
+    }
+    $results["honest: the gateway recorded how it read the driver list"] = $driverRecorded
+}
 
 Step "cheat: the game loads the marker library during the match"
 $window = $(if ($NoWindow) { @("--no-window") } else { @() })
 if (-not $NoWindow) { Note "A message box with the banned screen will open: press OK to continue." }
 $cheat = Play "cheat" (@("--player", "sample-cheater", "--secs", "40", "--load", $marker) + $window)
-$bans = Gateway bans list -data $data -tenant demo
-$bans | ForEach-Object { Write-Host $_ -ForegroundColor Red }
-$results["cheat: the gateway banned the player automatically on rule known_cheat"] = [bool]($bans | Where-Object { $_ -match 'player sample-cheater .*by automatic\s+rule known_cheat\s+active' })
+if ($usePostgres) {
+    $bans = Gateway bans list -data $data -tenant demo
+    $bans | ForEach-Object { Write-Host $_ -ForegroundColor Red }
+    $results["cheat: the gateway banned the player automatically on rule known_cheat"] = [bool]($bans | Where-Object { $_ -match 'player sample-cheater .*by automatic\s+rule known_cheat\s+active' })
+} else {
+    Note "Skipping offline 'bans list' CLI (requires CARTHAGO_DATABASE_URL); checking live dashboard /bans page instead."
+    $banRecorded = $false
+    try {
+        $bansPage = DashGet "/bans"
+        $banRecorded = ($bansPage -match 'sample-cheater') -and ($bansPage -match 'known_cheat') -and ($bansPage -match 'ban-active')
+    } catch {
+        Note "Dashboard ban check error: $($_.Exception.Message)"
+    }
+    $results["cheat: the gateway banned the player automatically on rule known_cheat"] = $banRecorded
+}
 $results["cheat: the game was told, left the match and showed the banned screen with the reference"] = ($cheat.Code -eq 3) -and (Has $cheat '^BANNED SCREEN shown, reference CW-')
 
 Step "again: the banned player starts the game again"
