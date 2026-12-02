@@ -155,7 +155,7 @@ jobs:
         run: ../.github/scripts/go-named-tests.sh ./internal/store/ TestPostgresReopenKeepsData
       - name: River background jobs survive a restart
         working-directory: backend
-        run: ../.github/scripts/go-named-tests.sh ./internal/jobs/ TestOracleReviewTransactionalAndRestartSurvival
+        run: ../.github/scripts/go-named-tests.sh ./internal/jobs/ TestRiverOracleTransactionalRetryAndRestart TestRiverBanEnforceAndWebhookRetry TestRiverPeriodicRetentionAndHygiene
       - name: Shadow pool ends after a restart
         working-directory: backend
         run: ../.github/scripts/go-named-tests.sh ./internal/bans/ TestShadowPoolEndsAfterARestart

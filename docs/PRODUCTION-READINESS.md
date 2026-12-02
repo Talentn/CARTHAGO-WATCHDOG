@@ -160,7 +160,7 @@ Exists:
   resumes pending jobs. A killed process recovers the same way. Tested with the gateway
   binary under live sessions (`TestGatewayRestartsUnderLiveSessions`,
   `TestGatewayRecoversAfterAKill`) and River restart tests
-  (`TestOracleReviewTransactionalAndRestartSurvival`).
+  (`TestRiverOracleTransactionalRetryAndRestart`).
 - **Restore.** Stop, restore `carthago.pgdump` via `pg_restore` and restore key files into
   `-data`, run `carthago-gateway dashboard-audit verify -tenant ID -data DIR`, start. With
   the audit journal kept outside the data directory the check names the first entry the
