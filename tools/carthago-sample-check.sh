@@ -55,9 +55,9 @@ gw="$run/scratch/bin/carthago-gateway"
 data="$run/data"
 if [[ -n "${CARTHAGO_DATABASE_URL:-}" ]]; then
   "$gw" cheats add -data "$data" -tenant demo -file "$run/target/release/carthago_sample_marker.dll" -name "sample marker (harmless)"
-  "$gw" -data "$data" -tls-dev-cert -client-notices -hb-interval 2s -hb-timeout 15s -player-tickets demo=optional -ban-policy=enforce -ban-min-tier=strong >"$run/gateway.log" 2>&1 &
+  "$gw" -data "$data" -tls-dev-cert -client-notices -hb-interval 2s -hb-timeout 15s -ban-policy=enforce -ban-min-tier=strong >"$run/gateway.log" 2>&1 &
 else
-  "$gw" -store memory -data "$data" -dashboard-listen 127.0.0.1:8751 -tls-dev-cert -client-notices -hb-interval 2s -hb-timeout 15s -player-tickets demo=optional -ban-policy=enforce -ban-min-tier=strong >"$run/gateway.log" 2>&1 &
+  "$gw" -store memory -data "$data" -dashboard-listen 127.0.0.1:8751 -tls-dev-cert -client-notices -hb-interval 2s -hb-timeout 15s -ban-policy=enforce -ban-min-tier=strong >"$run/gateway.log" 2>&1 &
 fi
 trap 'kill %1 2>/dev/null || true' EXIT
 for _ in $(seq 50); do [[ -f "$data/public-keys.json" ]] && break; sleep 0.1; done
@@ -70,22 +70,34 @@ if [[ -z "${CARTHAGO_DATABASE_URL:-}" ]]; then
   marker_sha="$(sha256sum "$run/target/release/carthago_sample_marker.dll" | awk '{print $1}')"
   curl -fsS -b "$jar" -H "Origin: $dash" -d "csrf=$csrf&sha256=$marker_sha&name=sample+marker+(harmless)&note=carthago-sample-check.sh" "$dash/cheats" >/dev/null
 fi
+mint_ticket() {
+  python3 - "$1" <<'PY'
+import base64, hashlib, hmac, json, os, sys, time
+def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode('ascii')
+tk = hmac.new(b'demo-server-key', b'carthago/v1/player-ticket', hashlib.sha256).digest()
+iat = int(time.time())
+body = json.dumps({"tenant": "demo", "player_hash": sys.argv[1], "iat": iat, "exp": iat + 300, "nonce": b64u(os.urandom(16))}, separators=(',', ':')).encode('utf-8')
+signed = 'cwt1.' + b64u(body)
+mac = b64u(hmac.new(tk, signed.encode('ascii'), hashlib.sha256).digest())
+print(signed + '.' + mac)
+PY
+}
 key="$(sed -n '/server_identity/,/}/s/.*"public_key": "\(.*\)".*/\1/p' "$data/public-keys.json")"
 pin="$(sed -n '/tls_spki_sha256/,/]/s/^ *"\([0-9a-f]*\)".*/\1/p' "$data/public-keys.json" | paste -sd,)"
 game() { "$run/target/release/carthago-sample-game" --server-key-hex "$key" --gateway-pin "$pin" --no-window "$@"; }
 
-code=0; game --player sample-honest --secs 8 | tee "$run/honest.log" || code=$?
+code=0; game --player sample-honest --ticket "$(mint_ticket sample-honest)" --secs 8 | tee "$run/honest.log" || code=$?
 [[ $code == 0 ]] && grep -q '^TRUST LEVEL 0' "$run/honest.log" && grep -q '^MATCH FINISHED' "$run/honest.log" || fail "honest run (exit $code)"
 if [[ -n "${CARTHAGO_DATABASE_URL:-}" ]]; then
   "$gw" drivers show -data "$data" -tenant demo -player sample-honest | grep '^DRIVER LIST' || fail "no driver list record"
 fi
-code=0; game --player sample-cheater --secs 40 --load "$run/target/release/carthago_sample_marker.dll" | tee "$run/cheat.log" || code=$?
+code=0; game --player sample-cheater --ticket "$(mint_ticket sample-cheater)" --reconnect-ticket "$(mint_ticket sample-cheater)" --secs 40 --load "$run/target/release/carthago_sample_marker.dll" | tee "$run/cheat.log" || code=$?
 [[ $code == 3 ]] && grep -q '^BANNED SCREEN shown, reference CW-' "$run/cheat.log" || fail "cheat run (exit $code)"
 if [[ -n "${CARTHAGO_DATABASE_URL:-}" ]]; then
   "$gw" bans list -data "$data" -tenant demo | grep -E 'player sample-cheater .*by automatic +rule known_cheat +active' || fail "no known_cheat ban"
 else
   curl -fsS -b "$jar" "$dash/bans" | grep -q 'known_cheat' || fail "no known_cheat ban on dashboard"
 fi
-code=0; game --player sample-cheater --secs 5 | tee "$run/again.log" || code=$?
+code=0; game --player sample-cheater --ticket "$(mint_ticket sample-cheater)" --secs 5 | tee "$run/again.log" || code=$?
 [[ $code == 3 ]] && ! grep -q 'match started' "$run/again.log" || fail "the banned player was not refused (exit $code)"
 echo "ok   honest, cheat and again passed"

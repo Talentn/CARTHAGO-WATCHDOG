@@ -113,7 +113,6 @@ if ($usePostgres) {
 Step "start the gateway (wss://127.0.0.1:$gatewayPort) and the dashboard ($dashboardUrl)"
 $gwArgs = @("-data", "`"$data`"", "-listen", "127.0.0.1:$gatewayPort", "-dashboard-listen", "127.0.0.1:$dashboardPort",
     "-tls-dev-cert", "-client-notices", "-hb-interval", "2s", "-hb-timeout", "15s",
-    "-player-tickets", "demo=optional",
     # A gateway bans nobody by itself unless its operator says so. This sample says so, on
     # one strong finding, so that the run shows a ban: it is temporary (7 days).
     "-ban-policy=enforce", "-ban-min-tier=strong")
@@ -166,6 +165,29 @@ if (-not $usePostgres) {
     Note "The file is $marker. It does nothing; only its SHA-256 is on the list."
 }
 
+function ToBase64Url([byte[]]$bytes) {
+    return [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+function HmacSha256([byte[]]$key, [byte[]]$msg) {
+    $h = New-Object System.Security.Cryptography.HMACSHA256 (,$key)
+    try { return ,$h.ComputeHash($msg) } finally { $h.Dispose() }
+}
+# Mints a single-use cwt1.<payload>.<mac> player ticket matching backend/internal/protocol/ticket.go.
+function New-PlayerTicket([string]$tenant, [string]$player, [string]$serverKey) {
+    $utf8 = [Text.Encoding]::UTF8
+    $ticketKey = HmacSha256 ($utf8.GetBytes($serverKey)) ($utf8.GetBytes("carthago/v1/player-ticket"))
+    $nonceBytes = New-Object byte[] 16
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($nonceBytes) } finally { $rng.Dispose() }
+    $nonce = ToBase64Url $nonceBytes
+    $iat = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $exp = $iat + 300
+    $body = "{`"tenant`":`"$tenant`",`"player_hash`":`"$player`",`"iat`":$iat,`"exp`":$exp,`"nonce`":`"$nonce`"}"
+    $signed = "cwt1." + (ToBase64Url ($utf8.GetBytes($body)))
+    $mac = ToBase64Url (HmacSha256 $ticketKey ($utf8.GetBytes($signed)))
+    return "$signed.$mac"
+}
+
 $published = Get-Content $keys -Raw | ConvertFrom-Json
 $pins = @($published.tls_spki_sha256) -join ","
 if (-not $pins) { Die "the gateway published no TLS key pin; see $gwLog" }
@@ -183,7 +205,8 @@ function Has($played, $pattern) { [bool]($played.Lines | Where-Object { $_ -matc
 $results = [ordered]@{}
 
 Step "honest: the player signs in and plays 12 seconds"
-$honest = Play "honest" @("--player", "sample-honest", "--secs", "12")
+$honestTicket = New-PlayerTicket "demo" "sample-honest" "demo-server-key"
+$honest = Play "honest" @("--player", "sample-honest", "--ticket", $honestTicket, "--secs", "12")
 $trust = ($honest.Lines | Where-Object { $_ -match '^TRUST LEVEL (\d)' } | Select-Object -First 1)
 $level = $(if ($trust -match '^TRUST LEVEL (\d)') { [int]$Matches[1] } else { -1 })
 $results["honest: a session with the gateway, trust level reported"] = ($level -ge 0)
@@ -210,7 +233,9 @@ if ($usePostgres) {
 Step "cheat: the game loads the marker library during the match"
 $window = $(if ($NoWindow) { @("--no-window") } else { @() })
 if (-not $NoWindow) { Note "A message box with the banned screen will open: press OK to continue." }
-$cheat = Play "cheat" (@("--player", "sample-cheater", "--secs", "40", "--load", $marker) + $window)
+$cheatTicket = New-PlayerTicket "demo" "sample-cheater" "demo-server-key"
+$cheatReconnectTicket = New-PlayerTicket "demo" "sample-cheater" "demo-server-key"
+$cheat = Play "cheat" (@("--player", "sample-cheater", "--ticket", $cheatTicket, "--reconnect-ticket", $cheatReconnectTicket, "--secs", "40", "--load", $marker) + $window)
 if ($usePostgres) {
     $bans = Gateway bans list -data $data -tenant demo
     $bans | ForEach-Object { Write-Host $_ -ForegroundColor Red }
@@ -229,7 +254,8 @@ if ($usePostgres) {
 $results["cheat: the game was told, left the match and showed the banned screen with the reference"] = ($cheat.Code -eq 3) -and (Has $cheat '^BANNED SCREEN shown, reference CW-')
 
 Step "again: the banned player starts the game again"
-$again = Play "again" @("--player", "sample-cheater", "--secs", "5", "--no-window")
+$againTicket = New-PlayerTicket "demo" "sample-cheater" "demo-server-key"
+$again = Play "again" @("--player", "sample-cheater", "--ticket", $againTicket, "--secs", "5", "--no-window")
 $results["again: refused at sign-in with the same reference, no match"] = ($again.Code -eq 3) -and (Has $again '^BANNED SCREEN shown, reference CW-') -and -not (Has $again 'match started')
 
 Step "results (logs in $run)"

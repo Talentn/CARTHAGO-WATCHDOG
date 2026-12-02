@@ -2,7 +2,8 @@
  * way a studio's game does, through carthago_sentinel.h and carthago_sentinel.dll only.
  *
  *   carthago-sample-game --server-key-hex HEX [--gateway wss://127.0.0.1:8750/v1/client]
- *                        [--gateway-pin HEX[,HEX]] [--tenant demo] [--player NAME] [--secs 12]
+ *                        [--gateway-pin HEX[,HEX]] [--tenant demo] [--player NAME]
+ *                        [--ticket TOKEN] [--reconnect-ticket TOKEN] [--secs 12]
  *                        [--load FILE.dll] [--no-tpm] [--no-window]
  *
  * It opens a session (TPM attestation where the PC has one), prints the trust level the
@@ -67,6 +68,22 @@ static int has(int argc, char** argv, const char* name) {
     for (i = 1; i < argc; i++)
         if (strcmp(argv[i], name) == 0) return 1;
     return 0;
+}
+
+static const char* arg_or_env(int argc, char** argv, const char* name, const char* env_name, char* buf, DWORD buf_len) {
+    const char* v = arg(argc, argv, name, NULL);
+    if (v && v[0]) return v;
+    if (env_name && buf && buf_len > 0) {
+        DWORD n = GetEnvironmentVariableA(env_name, buf, buf_len);
+        if (n > 0 && n < buf_len) return buf;
+    }
+    return NULL;
+}
+
+static CarthagoResult begin_session(const char* player, const char* ticket) {
+    if (ticket && ticket[0])
+        return carthago_begin_session_with_ticket(player, ticket, on_ready, NULL);
+    return carthago_begin_session(player, on_ready, NULL);
 }
 
 static const char* trust_name(uint32_t level) {
@@ -143,8 +160,12 @@ static int banned_screen(int window) {
 }
 
 int game_main(int argc, char** argv) {
+    char ticket_env[1025] = "";
+    char reconnect_ticket_env[1025] = "";
     const char* key_hex = arg(argc, argv, "--server-key-hex", NULL);
     const char* player = arg(argc, argv, "--player", "sample-player");
+    const char* ticket = arg_or_env(argc, argv, "--ticket", "CARTHAGO_PLAYER_TICKET", ticket_env, (DWORD)sizeof ticket_env);
+    const char* reconnect_ticket = arg_or_env(argc, argv, "--reconnect-ticket", "CARTHAGO_RECONNECT_TICKET", reconnect_ticket_env, (DWORD)sizeof reconnect_ticket_env);
     const char* load = arg(argc, argv, "--load", NULL);
     const double secs = atof(arg(argc, argv, "--secs", "12"));
     const int window = !has(argc, argv, "--no-window");
@@ -183,8 +204,8 @@ int game_main(int argc, char** argv) {
 
     /* 2. Open the session for the signed-in player. */
     printf("[game] player %s signs in\n", player);
-    if ((r = carthago_begin_session(player, on_ready, NULL)) != CARTHAGO_OK) {
-        printf("[game] carthago_begin_session failed: %d\n", r);
+    if ((r = begin_session(player, ticket)) != CARTHAGO_OK) {
+        printf("[game] begin_session failed: %d\n", r);
         carthago_shutdown();
         return 1;
     }
@@ -240,11 +261,17 @@ int game_main(int argc, char** argv) {
 
     /* 5. Kicked: leave the match and ask for a session again. A banned player is refused. */
     if (g_kicked) {
+        char ban_ref[64] = "";
+        size_t ban_len = sizeof ban_ref;
         printf("[game] match left\n");
         InterlockedExchange(&g_ready, -1);
         exit_code = 4;
-        if (carthago_begin_session(player, on_ready, NULL) == CARTHAGO_OK && wait_session() == CARTHAGO_ERR_BANNED)
+        if (carthago_get_ban(ban_ref, &ban_len, NULL, NULL) == CARTHAGO_OK) {
             exit_code = banned_screen(window);
+        } else if (begin_session(player, reconnect_ticket ? reconnect_ticket : ticket) == CARTHAGO_OK &&
+                   wait_session() == CARTHAGO_ERR_BANNED) {
+            exit_code = banned_screen(window);
+        }
     } else {
         printf("MATCH FINISHED nothing was flagged\n");
     }
