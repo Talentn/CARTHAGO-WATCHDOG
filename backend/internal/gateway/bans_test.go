@@ -125,8 +125,9 @@ func TestBanRefusesAccountAndDeviceKey(t *testing.T) {
 	}
 	sess := sessionOf(t, e.env, c)
 	const reason = "seen through walls in three matches"
-	b, created, err := e.bans.Ban(ctx, bans.Request{Session: sess, By: "ada", Reason: reason, Rule: "wallhack_information"})
-	if err != nil || !created || b.PlayerHash != "player-1" || b.DeviceID != sess.DeviceID || !b.DeviceTPM || b.BannedBy != "ada" || b.SessionID != sess.SessionID {
+	const reviewer = "reviewer-ada"
+	b, created, err := e.bans.Ban(ctx, bans.Request{Session: sess, By: reviewer, Reason: reason, Rule: "wallhack_information"})
+	if err != nil || !created || b.PlayerHash != "player-1" || b.DeviceID != sess.DeviceID || !b.DeviceTPM || b.BannedBy != reviewer || b.SessionID != sess.SessionID {
 		t.Fatalf("ban: %+v created=%v err=%v", b, created, err)
 	}
 	if got, notices := recvKick(t, c); got != bans.KickReason || len(notices) != 0 {
@@ -149,7 +150,7 @@ func TestBanRefusesAccountAndDeviceKey(t *testing.T) {
 	var banned *banRefused
 	errors.As(err, &banned)
 	raw, _ := proto.Marshal(banned.refusal)
-	for _, secret := range []string{reason, "walls", "wallhack_information", "ada"} {
+	for _, secret := range []string{reason, "walls", "wallhack_information", reviewer} {
 		if bytes.Contains(raw, []byte(secret)) {
 			t.Errorf("the refusal carries %q", secret)
 		}
