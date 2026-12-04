@@ -450,7 +450,7 @@ func TestOracleUnavailableAndOff(t *testing.T) {
 	off := newFixture(t)
 	oc := off.login(t, "demo", "demo-key")
 	body = off.do("GET", "/sessions/aaaa1111", oc, nil, nil).Body.String()
-	if strings.Contains(body, "Carthago Oracle") || !strings.Contains(body, "<h2>Reviewer label</h2>") {
+	if strings.Contains(body, `id="oracle"`) || strings.Contains(body, `id="oracle-summary"`) || !strings.Contains(body, "<h2>Reviewer label</h2>") {
 		t.Error("engine off: the Oracle card shows, or the label card is missing")
 	}
 }

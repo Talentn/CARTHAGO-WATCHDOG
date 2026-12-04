@@ -187,6 +187,7 @@ func (s *Server) parse() error {
 		"decoy":          parseDecoy,
 		"fixed":          fixed,
 		"add2":           func(a, b float64) float64 { return a + b },
+		"sub2":           func(a, b float64) float64 { return a - b },
 		"pctOf":          func(f float64) float64 { return f * 100 },
 		"cheatName":      named(cheatNames),
 		"actionName":     named(actionNames),
@@ -272,6 +273,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /maps/lines", s.require(RoleAdmin, s.putMapLines))
 	mux.HandleFunc("POST /maps/picture", s.require(RoleAdmin, s.putMapPicture))
 	mux.HandleFunc("POST /maps/remove", s.require(RoleAdmin, s.removeMap))
+	mux.HandleFunc("GET /settings", s.auth(s.settingsPage))
 	return s.securityHeaders(s.hostCheck(mux))
 }
 
@@ -382,46 +384,22 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 	http.Error(w, "query failed", http.StatusInternalServerError)
 }
 
-type overviewData struct {
-	O        store.Overview
-	Flagged  []store.PlayerRow
-	Recent   []store.Evidence
-	Sessions []store.SessionRow
-}
-
 func (s *Server) overview(w http.ResponseWriter, r *http.Request, tenant string) {
-	ctx := r.Context()
-	now := s.now()
-	o, err := s.st.Overview(ctx, tenant, now.Add(-24*time.Hour), now.Add(-s.online), now)
+	d, err := s.buildOverviewData(r.Context(), r, tenant)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	flagged, err := s.st.ListPlayers(ctx, tenant, store.PlayerFilter{FlaggedOnly: true, Limit: 8, Now: now})
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	recent, err := s.st.ListEvidence(ctx, tenant, store.EvidenceFilter{MinSeverity: 1, Limit: 10})
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	sess, err := s.st.ListSessions(ctx, tenant, store.SessionFilter{Limit: 8})
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.render(w, http.StatusOK, "overview", page{Title: "Overview", Nav: "overview", Tenant: tenant, Data: overviewData{o, flagged, recent, sess}})
+	s.render(w, http.StatusOK, "overview", page{Title: "Overview", Nav: "overview", Tenant: tenant, Data: d})
 }
 
 func (s *Server) sessions(w http.ResponseWriter, r *http.Request, tenant string) {
-	rows, err := s.st.ListSessions(r.Context(), tenant, store.SessionFilter{Limit: 200})
+	d, err := s.buildSessionsPageData(r.Context(), r, tenant)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, http.StatusOK, "sessions", page{Title: "Sessions", Nav: "sessions", Tenant: tenant, Data: rows})
+	s.render(w, http.StatusOK, "sessions", page{Title: "Sessions", Nav: "sessions", Tenant: tenant, Data: d})
 }
 
 type sessionData struct {
@@ -437,10 +415,11 @@ type sessionData struct {
 	Leaks    []*leakView
 	Decoys   []*decoyView
 	Oracle   *oracleView
-	Label    labelCard
-	Ban      banCard
-	Drivers  *driverCard
-	Replays  []store.MatchReplay
+	Label         labelCard
+	Ban           banCard
+	Drivers       *driverCard
+	Replays       []store.MatchReplay
+	Investigation *investigationView
 }
 
 type labelCard struct {
@@ -559,7 +538,8 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request, tenant string) 
 		s.fail(w, err)
 		return
 	}
-	s.render(w, http.StatusOK, "session", page{Title: "Session " + short(id), Nav: "sessions", Tenant: tenant, Data: d})
+	d.Investigation = s.buildInvestigationView(ctx, r, tenant, &d)
+	s.render(w, http.StatusOK, "session", page{Title: sess.PlayerHash + " · Session " + short(id), Nav: "sessions", Tenant: tenant, Data: d})
 }
 
 type playersData struct {

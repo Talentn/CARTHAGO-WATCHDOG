@@ -228,6 +228,7 @@ type page struct {
 	// something carry CSRF in a hidden field named csrf.
 	Viewer Viewer
 	CSRF   string
+	Shell  shellMeta
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p page) {
@@ -241,6 +242,9 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, p page) 
 		if p.CSRF == "" {
 			p.CSRF = csrfFor(rw.st.token)
 		}
+	}
+	if p.Tenant != "" {
+		p.Shell = s.computeShellMeta(context.Background(), p.Tenant, p.Viewer, p.Nav)
 	}
 	var b strings.Builder
 	if err := t.Execute(&b, p); err != nil {

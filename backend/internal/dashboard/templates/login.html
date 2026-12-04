@@ -3,9 +3,9 @@
 <section class="login">
   <div class="login-card">
     <div class="login-brand">
-      <img src="/static/carthago-watchdog.svg" alt="" width="56" height="56">
+      <img class="login-logo" src="/static/carthago-shield-logo.png" alt="Carthago Watchdog" width="44" height="60">
       <h1>Carthago <b>Watchdog</b></h1>
-      <p class="muted">Studio dashboard</p>
+      <p class="muted">Studio Dashboard</p>
     </div>
     {{with $d.Error}}<p class="alert">{{.}}</p>{{end}}
     {{with $d.Notice}}<p class="notice">{{.}}</p>{{end}}
@@ -19,7 +19,7 @@
     {{if $d.Demo}}
     <div class="demo">
       <p><span class="mark mark-watch">Demo login</span></p>
-      <p class="hint">For testing on this PC only. It signs in with the shared studio key and stops working for a studio once that studio has its first admin account</p>
+      <p class="hint">For local studio evaluation only. It signs in with the shared studio key and stops working for a studio once that studio has its first admin account.</p>
       <form method="post" action="/login" class="stack">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <label>Studio<input name="tenant" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>

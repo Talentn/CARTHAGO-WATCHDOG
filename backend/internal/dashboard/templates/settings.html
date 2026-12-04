@@ -1,0 +1,65 @@
+{{define "content"}}
+{{$d := .Data}}
+<header class="page-head">
+  <div class="head-left">
+    <h1>Settings</h1>
+    <span class="domain-pill"><span class="live-dot"></span><span>{{$d.Domain}}</span></span>
+  </div>
+  <div class="head-right">
+    <a class="btn btn-sec" href="/account">My account</a>
+  </div>
+</header>
+<div class="page-body">
+  <section class="settings-grid">
+    <a class="settings-tile" href="/players">
+      <span class="st-title">Players &amp; review queue</span>
+      <span class="st-desc">Full list of tracked players, risk trajectories, and review queue filters.</span>
+    </a>
+    <a class="settings-tile" href="/cheats">
+      <span class="st-title">Known cheats</span>
+      <span class="st-desc">Approved cheat signatures and ban-learned file proposals.</span>
+    </a>
+    <a class="settings-tile" href="/shadow">
+      <span class="st-title">Shadow pool</span>
+      <span class="st-desc">Delayed enforcement window and silent pool players.</span>
+    </a>
+    <a class="settings-tile" href="/reports">
+      <span class="st-title">Player reports</span>
+      <span class="st-desc">In-game reports queue and reporter credibility weighting.</span>
+    </a>
+    <a class="settings-tile" href="/community">
+      <span class="st-title">Community review</span>
+      <span class="st-desc">Blind peer-review cases, calibration set, and reviewer standings.</span>
+    </a>
+    <a class="settings-tile" href="/economy">
+      <span class="st-title">Economy integrity</span>
+      <span class="st-desc">Currency flow ceilings, anomaly tolerances, and ledger findings.</span>
+    </a>
+    {{if $d.Admin}}
+    <a class="settings-tile" href="/maps">
+      <span class="st-title">Map outlines ({{$d.MapsCount}})</span>
+      <span class="st-desc">Top-down level geometry and background blueprints for 2D match replay.</span>
+    </a>
+    <a class="settings-tile" href="/users">
+      <span class="st-title">Studio members</span>
+      <span class="st-desc">Manage studio reviewers, admins, MFA policy, and passkey sign-in.</span>
+    </a>
+    <a class="settings-tile" href="/audit">
+      <span class="st-title">Audit log</span>
+      <span class="st-desc">Tamper-evident record of every review label, ban, and account action.</span>
+    </a>
+    {{end}}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Studio workspace</h2><span class="muted">Managed Carthago Watchdog service</span></div>
+    <dl class="kv">
+      <dt>Studio</dt><dd class="mono">{{$d.Tenant}}</dd>
+      <dt>Workspace URL</dt><dd class="mono">https://{{$d.Domain}}</dd>
+      <dt>Game profile</dt><dd>{{$d.GameLabel}}</dd>
+      <dt>Live sessions</dt><dd class="mono">{{$d.OnlineCount}}</dd>
+      <dt>Active bans</dt><dd class="mono">{{$d.ActiveBans}}</dd>
+    </dl>
+  </section>
+</div>
+{{end}}

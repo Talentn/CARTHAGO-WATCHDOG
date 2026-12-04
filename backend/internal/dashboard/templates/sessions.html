@@ -1,4 +1,101 @@
 {{define "content"}}
-<div class="head"><h1>Sessions</h1><span class="muted">newest first · {{len .Data}} shown</span></div>
-<section class="card">{{template "sessiontable" .Data}}</section>
+{{$d := .Data}}
+<header class="page-head">
+  <div class="head-left">
+    <h1>Sessions</h1>
+    <span class="domain-pill"><span class="live-dot"></span><span>{{$d.TotalSessions}} sessions</span></span>
+  </div>
+  <div class="head-right">
+    <form class="search-box" method="get" action="/sessions">
+      {{if ne $d.Filter "all"}}<input type="hidden" name="filter" value="{{$d.Filter}}">{{end}}
+      {{template "ico-search"}}
+      <input class="search-input" type="search" name="q" value="{{$d.Query}}" placeholder="Search players or sessions" aria-label="Search players or sessions">
+      <span class="kbd-hint">/</span>
+    </form>
+    <a class="btn btn-pri" href="/oracle">Review queue · {{$d.NeedsReview}}</a>
+  </div>
+</header>
+
+<div class="page-body">
+  <section class="cw-card sessions-card">
+    <div class="sess-head">
+      <div class="sess-head-left">
+        <h2>All studio sessions</h2>
+        <span class="sess-updated">Updated {{$d.UpdatedUTC}}</span>
+      </div>
+      <div class="filter-pills" role="tablist" aria-label="Filter sessions">
+        <a class="fpill{{if $d.FilterAll}} fpill-on{{end}}" href="/sessions{{if $d.Query}}?q={{query $d.Query}}{{end}}">All <span class="fpill-n">{{$d.Counts.All}}</span></a>
+        <a class="fpill{{if $d.FilterHigh}} fpill-on{{end}}" href="/sessions?filter=high_risk{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">High risk <span class="fpill-n">{{$d.Counts.HighRisk}}</span></a>
+        <a class="fpill{{if $d.FilterReview}} fpill-on{{end}}" href="/sessions?filter=review{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">Review <span class="fpill-n">{{$d.Counts.Review}}</span></a>
+        <a class="fpill{{if $d.FilterClear}} fpill-on{{end}}" href="/sessions?filter=clear{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">Clear <span class="fpill-n">{{$d.Counts.Clear}}</span></a>
+        <a class="fpill{{if $d.FilterBanned}} fpill-on{{end}}" href="/sessions?filter=banned{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">Banned <span class="fpill-n">{{$d.Counts.Banned}}</span></a>
+      </div>
+    </div>
+
+    {{if $d.Rows}}
+    <div class="cw-table-wrap">
+      <table class="cw-table">
+        <thead>
+          <tr>
+            <th class="col-player">Player</th>
+            <th class="col-verdict">Verdict</th>
+            <th class="col-risk">Risk</th>
+            <th class="col-trust">Trust</th>
+            <th class="col-oracle">Carthago Oracle</th>
+            <th class="col-match">Match</th>
+            <th class="col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+        {{range $d.Rows}}
+          <tr>
+            <td class="col-player">
+              <a class="pl-cell" href="/sessions/{{path .SessionID}}">
+                <span class="pl-avatar">{{.Avatar}}</span>
+                <span class="pl-name">{{.PlayerHash}}</span>
+              </a>
+            </td>
+            <td class="col-verdict">
+              <span class="vbadge {{.VerdictClass}}"><span class="vdot"></span>{{.Verdict}}</span>
+            </td>
+            <td class="col-risk">
+              <div class="risk-meter">
+                <span class="{{.RiskNumClass}}">{{.RiskText}}</span>
+                <svg class="risk-bar" viewBox="0 0 64 4" width="64" height="4" aria-hidden="true">
+                  <rect class="rb-track" x="0" y="0" width="64" height="4" rx="2"/>
+                  {{if gt .RiskFillW 0.0}}<rect class="rb-fill rb-{{.RiskLevel}}" x="0" y="0" width="{{.RiskFillW}}" height="4" rx="2"/>{{end}}
+                </svg>
+              </div>
+            </td>
+            <td class="col-trust">
+              {{template "trust-badge" .TrustLevel}}
+            </td>
+            <td class="col-oracle">
+              <div class="oracle-cell">
+                {{if ge .OracleScore 0}}<span class="{{.OracleClass}}">{{.OracleScore}}</span>{{end}}
+                <span class="oc-text{{if .OracleMuted}} oc-muted{{end}}">{{.OracleText}}</span>
+              </div>
+            </td>
+            <td class="col-match">
+              <div class="match-stack">
+                <span class="match-map mono">{{.MapName}}</span>
+                <span class="match-sub">{{if .Live}}<span class="live-dot"></span>{{end}}<span class="pl-meta">{{.MatchMeta}}</span></span>
+              </div>
+            </td>
+            <td class="col-actions">
+              <div class="act-group">
+                {{if .ShowBan}}<a class="btn-sm btn-soft-danger" href="/sessions/{{path .SessionID}}#ban">Ban</a>{{end}}
+                <a class="btn-sm btn-sec-sm" href="/sessions/{{path .SessionID}}">Inspect</a>
+              </div>
+            </td>
+          </tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty">No sessions yet.</p>
+    {{end}}
+  </section>
+</div>
 {{end}}

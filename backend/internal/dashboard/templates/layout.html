@@ -5,38 +5,70 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · Carthago Watchdog</title>
 <link rel="stylesheet" href="/static/app.css">
-<link rel="icon" href="/static/carthago-watchdog.svg" type="image/svg+xml">
+<link rel="icon" href="/static/carthago-shield-logo.png" type="image/png">
 </head>
-<body>
+<body{{if .Tenant}} class="app-body"{{end}}>
 {{if .Tenant}}
-<header class="top">
-  <a class="brand" href="/"><img src="/static/carthago-watchdog.svg" alt="" width="28" height="28"><span>Carthago <b>Watchdog</b></span></a>
-  <nav>
-    <a href="/"{{if eq .Nav "overview"}} class="on"{{end}}>Overview</a>
-    <a href="/sessions"{{if eq .Nav "sessions"}} class="on"{{end}}>Sessions</a>
-    <a href="/players"{{if eq .Nav "players"}} class="on"{{end}}>Players</a>
-    <a href="/oracle"{{if eq .Nav "oracle"}} class="on"{{end}}>Oracle</a>
-    <a href="/reports"{{if eq .Nav "reports"}} class="on"{{end}}>Reports</a>
-    <a href="/community"{{if eq .Nav "community"}} class="on"{{end}}>Community</a>
-    <a href="/bans"{{if eq .Nav "bans"}} class="on"{{end}}>Bans</a>
-    <a href="/shadow"{{if eq .Nav "shadow"}} class="on"{{end}}>Shadow pool</a>
-    <a href="/cheats"{{if eq .Nav "cheats"}} class="on"{{end}}>Known cheats</a>
-    <a href="/economy"{{if eq .Nav "economy"}} class="on"{{end}}>Economy</a>
-    {{if .Viewer.Admin}}<a href="/maps"{{if eq .Nav "maps"}} class="on"{{end}}>Maps</a>
-    <a href="/users"{{if eq .Nav "users"}} class="on"{{end}}>Users</a>
-    <a href="/audit"{{if eq .Nav "audit"}} class="on"{{end}}>Audit log</a>{{end}}
-  </nav>
-  <div class="who">
-    <span class="tenant"><span class="muted">Studio</span> {{.Tenant}}</span>
-    {{if .Viewer.Demo}}<a class="mark mark-watch" href="/account" title="Signed in with the shared studio key, not as a person">Demo login</a>
-    {{else if .Viewer.Name}}<a class="user" href="/account" title="Your account"><span class="mono">{{.Viewer.Name}}</span> <span class="muted">{{.Viewer.Role.Label}}</span></a>{{end}}
-    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="link">Sign out</button></form>
+<div class="shell">
+  <aside class="sidebar" aria-label="Studio navigation">
+    <a class="sb-brand" href="/">
+      <img class="sb-logo" src="/static/carthago-shield-logo.png" alt="" width="24" height="32">
+      <span class="sb-brand-name">Carthago Watchdog</span>
+    </a>
+    <a class="studio-card" href="/settings" title="Studio settings">
+      <span class="studio-avatar">{{.Shell.StudioInitial}}</span>
+      <span class="studio-meta">
+        <span class="studio-name">{{.Tenant}}</span>
+        <span class="studio-game">{{.Shell.StudioGame}}</span>
+      </span>
+      {{template "ico-chevrons"}}
+    </a>
+    <nav class="sb-nav">
+      <a class="nav-item{{if .Shell.NavOverview}} nav-on{{end}}" href="/">
+        <span class="nav-left">{{template "ico-overview"}}<span>Overview</span></span>
+      </a>
+      <a class="nav-item{{if .Shell.NavSessions}} nav-on{{end}}" href="/sessions">
+        <span class="nav-left">{{template "ico-sessions"}}<span>Sessions</span></span>
+        {{if .Shell.SessionsCount}}<span class="nav-count">{{.Shell.SessionsCount}}</span>{{end}}
+      </a>
+      <a class="nav-item{{if .Shell.NavBans}} nav-on{{end}}" href="/bans">
+        <span class="nav-left">{{template "ico-bans"}}<span>Bans</span></span>
+        {{if .Shell.BansCount}}<span class="nav-count">{{.Shell.BansCount}}</span>{{end}}
+      </a>
+      <a class="nav-item{{if .Shell.NavOracle}} nav-on{{end}}" href="/oracle">
+        <span class="nav-left">{{template "ico-oracle"}}<span>Carthago Oracle</span></span>
+        {{if .Shell.OracleCount}}<span class="nav-count">{{.Shell.OracleCount}}</span>{{end}}
+      </a>
+      <a class="nav-item{{if .Shell.NavSettings}} nav-on{{end}}" href="/settings">
+        <span class="nav-left">{{template "ico-settings"}}<span>Settings</span></span>
+      </a>
+    </nav>
+    <div class="sb-spacer"></div>
+    <div class="sb-account">
+      <a class="acct-link" href="/account" title="Your account">
+        <span class="acct-avatar">{{.Shell.ViewerInitial}}</span>
+        <span class="acct-meta">
+          <span class="acct-name">{{if .Viewer.Name}}{{.Viewer.Name}}{{else}}Studio key{{end}}</span>
+          <span class="acct-role">{{.Shell.ViewerRole}}</span>
+        </span>
+      </a>
+      <form method="post" action="/logout" class="logout-form">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button type="submit" class="icon-btn" title="Sign out" aria-label="Sign out">{{template "ico-logout"}}</button>
+      </form>
+    </div>
+    {{if .Viewer.Demo}}<div class="sb-demo"><a class="mark mark-watch" href="/account" title="Signed in with the shared studio key, not as a person">Demo login</a></div>{{end}}
+  </aside>
+  <div class="shell-main">
+    <main class="panel">
+      {{template "content" .}}
+    </main>
   </div>
-</header>
-{{end}}
-<main{{if .Tenant}} class="wrap"{{end}}>
-{{template "content" .}}
+</div>
+{{else}}
+<main class="auth-main">
+  {{template "content" .}}
 </main>
-{{if .Tenant}}<footer class="wrap foot">Carthago Watchdog · studio view · times in UTC</footer>{{end}}
+{{end}}
 </body>
 </html>

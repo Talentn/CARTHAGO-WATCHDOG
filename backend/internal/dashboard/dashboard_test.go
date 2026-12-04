@@ -183,8 +183,8 @@ func TestPagesRenderTenantScoped(t *testing.T) {
 		}
 	}
 	home := f.do("GET", "/", c, nil, nil).Body.String()
-	for _, want := range []string{"Carthago <b>Watchdog</b>", "Flagged players", "code_patch", "Ranked boot", "&lt;script&gt;",
-		`<a href="/players">Players</a>`, `<span class="muted">Studio</span> demo`, "sessions with a recent heartbeat", "at Watch or Review"} {
+	for _, want := range []string{"Carthago Watchdog", "Live sessions", "Needs review", "Hardware attested", "Active bans", "Ranked boot", "&lt;script&gt;",
+		`href="/sessions"`, `demo.carthagowatchdog.com`, "Active and recent sessions"} {
 		if !strings.Contains(home, want) {
 			t.Errorf("overview missing %q", want)
 		}
@@ -366,9 +366,9 @@ func TestBotEvidenceIsLabelledAndNotFlagged(t *testing.T) {
 	if ev.Code != 200 || !strings.Contains(ev.Body.String(), "not evidence against anyone") {
 		t.Errorf("bot evidence page: %d", ev.Code)
 	}
-	// The overview's detection feed shows it, labelled; the flagged card and count do not.
+	// The overview must not flag or count the bot in Needs review.
 	home := f.do("GET", "/", c, nil, nil).Body.String()
-	if !strings.Contains(home, ">bot</span>") || strings.Count(home, "/players/bot:Hawk") != 1 {
-		t.Error("overview: the bot belongs in the detection feed only, with its label")
+	if strings.Contains(home, "bot:Hawk") {
+		t.Error("overview: the bot must not appear as a flagged player session")
 	}
 }

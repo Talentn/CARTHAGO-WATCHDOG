@@ -10,7 +10,7 @@
   {{if $d.Notice}}<p class="saved">{{$d.Notice}}</p>{{end}}
   {{if $d.Refused}}<p class="warn">{{$d.Refused}}</p>{{end}}
   <dl class="kv">
-    <dt>Policy</dt><dd><b>{{$d.Policy}}</b> <small class="muted">set where the gateway is started (<span class="mono">-ban-policy</span>); it cannot be changed here</small></dd>
+    <dt>Policy</dt><dd><b>{{$d.Policy}}</b> <small class="muted">configured at the studio policy level; contact Carthago support to switch enforcement mode</small></dd>
     <dt>What counts</dt><dd>Strong integrity evidence about the game process (an unsigned renderer library, an unsigned DLL injected from outside the game folder, rewritten code of the renderer or client library, an image mapped by hand, an unsigned outside program holding a handle that writes the game's memory, a loaded file on the list of <a href="/cheats">known cheats</a>) and the economy ledger's own findings. Evidence is corroborated when strong observations come from two independent mechanisms, and counts once however often it is seen. Old evidence stops counting.</dd>
     <dt>Never counts</dt><dd>Anything statistical, behavioural or advisory: aim rules, information leak, decoy reactions, the Oracle's score and opinion, toxicity, player reports, overlays, readers, debuggers, drivers, and a scanner that could not run. These stay review flags.</dd>
     <dt>By itself</dt><dd>The gateway never bans without an end. Under <span class="mono">enforce</span> its bans are temporary and wait here for a reviewer to confirm, extend or lift. A ban without an end is a reviewer's decision on strong evidence, or an admin's override with a written reason.</dd>

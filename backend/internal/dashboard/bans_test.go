@@ -80,7 +80,7 @@ func TestBansByRole(t *testing.T) {
 	// The Bans page: everybody of the studio reads it, a reviewer can lift, only an admin
 	// sets the delay, and the other studio sees none of it.
 	body = f.get(ron, "/bans").Body.String()
-	for _, want := range []string{b.Ref, "wallhack, confirmed on video", "wallhack_information", ">Active</span>", "1 active", "<b>0 min</b>", "Lifting a ban needs the reviewer role", `href="/bans" class="on"`} {
+	for _, want := range []string{b.Ref, "wallhack, confirmed on video", "wallhack_information", ">Active</span>", "1 active", "<b>0 min</b>", "Lifting a ban needs the reviewer role", `class="nav-item nav-on" href="/bans"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("read-only Bans page lacks %q", want)
 		}

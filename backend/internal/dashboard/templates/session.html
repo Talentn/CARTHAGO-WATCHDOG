@@ -1,83 +1,338 @@
 {{define "content"}}
-{{$d := .Data}}{{$s := $d.S}}
-<div class="head">
-  <h1>Session <span class="mono">{{short $s.SessionID}}</span></h1>
-  <span class="state st-{{$s.State}}">{{$s.State}}</span>{{if $s.KickReason}} <span class="muted">{{$s.KickReason}}</span>{{end}}
+{{$d := .Data}}{{$s := $d.S}}{{$iv := $d.Investigation}}
+<header class="page-head">
+  <div class="head-left">
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a class="crumb-link" href="/sessions">Sessions</a>
+      {{template "ico-chevron-right"}}
+      <h1 class="crumb-cur">{{$s.PlayerHash}}</h1>
+    </nav>
+    <span class="vbadge {{$iv.VerdictClass}}"><span class="vdot"></span>{{$iv.Verdict}}</span>
+    <span class="domain-pill">{{if $iv.Live}}<span class="live-dot"></span>{{end}}<span class="mono">{{$iv.SessionMeta}}</span></span>
+  </div>
+  <div class="head-right">
+    {{if $iv.CanAct}}
+    <form method="post" action="/sessions/{{path $s.SessionID}}/label" class="inline-action">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="label" value="clear">
+      <button type="submit" class="btn btn-sec">Clear player</button>
+    </form>
+    {{if $iv.IsBanned}}
+    <a class="btn btn-sec" href="#ban">Manage ban</a>
+    {{else}}
+    <a class="btn btn-danger" href="#ban">Ban player</a>
+    {{end}}
+    {{else}}
+    <a class="btn btn-sec" href="/players/{{path $s.PlayerHash}}">Player history</a>
+    {{end}}
+  </div>
+</header>
+
+<div class="page-body inv-body">
+  <section class="status-strip" aria-label="Session status summary">
+    <div class="stat-card">
+      <span class="stat-label">Risk score</span>
+      <div class="stat-risk-inline">
+        <span class="{{$iv.RiskNumClass}}">{{$iv.RiskText}}</span><span class="stat-den">/ 10</span>
+        <svg class="stat-bar" viewBox="0 0 132 4" width="132" height="4" aria-hidden="true">
+          <rect class="rb-track" x="0" y="0" width="132" height="4" rx="2"/>
+          {{if gt $iv.RiskFillW 0.0}}<rect class="rb-fill rb-{{$iv.RiskLevel}}" x="0" y="0" width="{{$iv.RiskFillW}}" height="4" rx="2"/>{{end}}
+        </svg>
+      </div>
+      <span class="stat-sub">Clean baseline is 0.0</span>
+    </div>
+
+    <div class="stat-card">
+      <span class="stat-label">Trust level</span>
+      <div class="stat-tl-row">
+        <span class="stat-mid">{{$iv.TrustName}}</span>
+        {{template "trust-pips" $s.TrustLevel}}
+        <span class="stat-den mono">{{$iv.TrustCode}}</span>
+      </div>
+      <span class="stat-sub">{{$iv.TrustNote}}</span>
+    </div>
+
+    <div class="stat-card">
+      <span class="stat-label">TPM status</span>
+      <div class="stat-mid">{{$iv.TPMHeadline}}</div>
+      <span class="stat-sub">{{$iv.TPMNote}}</span>
+    </div>
+
+    <div class="stat-card">
+      <span class="stat-label">Evidence</span>
+      <div class="stat-mid">{{$iv.FindingLabel}}</div>
+      <span class="stat-sub">{{$iv.MechNote}}</span>
+    </div>
+  </section>
+
+  <section class="inv-main">
+    <div class="cw-card replay-card">
+      <div class="replay-head">
+        <div class="rh-left">
+          <h2>Match replay</h2>
+          {{if $iv.MapName}}<span class="rh-map mono">{{$iv.MapName}} · top-down view</span>{{end}}
+        </div>
+        <div class="rh-right">
+          {{with $iv.Replay}}
+          {{if .HasRecording}}
+          <span class="rh-step mono">Finding {{.FindingIdx}} of {{.FindingTotal}}</span>
+          <a class="btn-sm btn-sec-sm" href="/sessions/{{path $s.SessionID}}?finding={{.NextFinding}}">Next finding</a>
+          {{else}}
+          <span class="rh-step">No match recording attached</span>
+          {{end}}
+          {{end}}
+        </div>
+      </div>
+
+      <div class="replay-viewport-wrap">
+        <div class="replay-viewport">
+          {{with $iv.Replay}}
+          {{if .HasRecording}}
+          <svg class="replay-svg" viewBox="0 0 728 440" role="img" aria-label="2D top-down match replay on {{.MapName}}">
+            <defs>
+              <pattern id="cw-grid" width="36" height="36" patternUnits="userSpaceOnUse">
+                <path d="M 36 0 L 0 0 0 36" fill="none" stroke="#151518" stroke-width="1"/>
+              </pattern>
+            </defs>
+            <rect x="0" y="0" width="728" height="440" fill="#0B0B0D"/>
+            <rect x="0" y="0" width="728" height="440" fill="url(#cw-grid)"/>
+            {{range .Walls}}<rect class="rv-wall-box" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="2"/>{{end}}
+            {{range .WallLines}}<line class="rv-wall-line" x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}"/>{{end}}
+            {{if .CleanPath}}<polyline class="rv-path-clean" points="{{.CleanPath}}"/>{{end}}
+            {{if .FlaggedPath}}<polyline class="rv-path-flagged" points="{{.FlaggedPath}}"/>{{end}}
+            {{range .Shots}}<line class="rv-shot" x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}"/>{{end}}
+            {{range .TeamOneDots}}<circle class="rv-t1" cx="{{.X}}" cy="{{.Y}}" r="4"/>{{end}}
+            {{range .TeamTwoDots}}<circle class="rv-t2" cx="{{.X}}" cy="{{.Y}}" r="4"/>{{end}}
+            {{range .Kills}}
+            <line class="rv-kill-x" x1="{{sub2 .X 4.5}}" y1="{{sub2 .Y 4.5}}" x2="{{add2 .X 4.5}}" y2="{{add2 .Y 4.5}}"/>
+            <line class="rv-kill-x" x1="{{add2 .X 4.5}}" y1="{{sub2 .Y 4.5}}" x2="{{sub2 .X 4.5}}" y2="{{add2 .Y 4.5}}"/>
+            {{end}}
+            {{if .CleanLabel}}
+            <circle class="rv-clean-halo" cx="{{.CleanX}}" cy="{{.CleanY}}" r="10"/>
+            <circle class="rv-clean-dot" cx="{{.CleanX}}" cy="{{.CleanY}}" r="5"/>
+            <rect class="rv-chip-clean" x="{{.CleanChipX}}" y="{{.CleanChipY}}" width="{{.CleanChipW}}" height="22" rx="4"/>
+            <text class="rv-chip-txt-clean" x="{{add2 .CleanChipX 7}}" y="{{add2 .CleanChipY 15}}">{{.CleanLabel}}</text>
+            {{end}}
+            {{if .FlaggedLabel}}
+            <circle class="rv-flag-halo" cx="{{.FlaggedX}}" cy="{{.FlaggedY}}" r="11"/>
+            <circle class="rv-flag-dot" cx="{{.FlaggedX}}" cy="{{.FlaggedY}}" r="5"/>
+            <rect class="rv-chip-flag" x="{{.FlaggedChipX}}" y="{{.FlaggedChipY}}" width="{{.FlaggedChipW}}" height="22" rx="4"/>
+            <text class="rv-chip-txt-flag" x="{{add2 .FlaggedChipX 7}}" y="{{add2 .FlaggedChipY 15}}">{{.FlaggedLabel}}</text>
+            {{end}}
+            {{if .CalloutText}}
+            <rect class="rv-chip-kill" x="{{.CalloutX}}" y="{{.CalloutY}}" width="{{.CalloutW}}" height="22" rx="4"/>
+            <text class="rv-chip-txt-kill" x="{{add2 .CalloutX 8}}" y="{{add2 .CalloutY 15}}">{{.CalloutText}}</text>
+            {{end}}
+          </svg>
+          {{else}}
+          <div class="replay-empty">
+            <p class="muted">No top-down match recording has been uploaded for this session yet.</p>
+          </div>
+          {{end}}
+          {{end}}
+        </div>
+      </div>
+
+      {{with $iv.Replay}}
+      <div class="replay-controls">
+        {{if .HasRecording}}
+        <a class="play-btn" href="{{.FullReplayURL}}" title="Open interactive match replay" aria-label="Open interactive match replay">{{template "ico-play"}}</a>
+        {{else}}
+        <span class="play-btn play-btn-off" aria-hidden="true">{{template "ico-play"}}</span>
+        {{end}}
+        <span class="rp-time mono">{{.ClockAt}} / {{.ClockTotal}}</span>
+        <svg class="seek-svg" viewBox="0 0 472 20" preserveAspectRatio="none" role="img" aria-label="Match timeline with finding markers">
+          <rect class="sk-track" x="0" y="8" width="472" height="4" rx="2"/>
+          {{if gt .SeekX 0.0}}<rect class="sk-fill" x="0" y="8" width="{{.SeekX}}" height="4" rx="2"/>{{end}}
+          {{range .SeekTicks}}<rect class="sk-tick {{.Class}}" x="{{.X}}" y="4" width="3" height="12" rx="1"/>{{end}}
+          <circle class="sk-thumb" cx="{{.SeekX}}" cy="10" r="5"/>
+        </svg>
+        <span class="speed-pill mono">1×</span>
+      </div>
+      {{end}}
+
+      <div class="replay-legend">
+        <span class="lg-item"><span class="lg-line lg-line-high"></span>Flagged path</span>
+        <span class="lg-item"><span class="lg-line lg-line-amber"></span>Shot</span>
+        <span class="lg-item"><span class="lg-cross">×</span>Kill</span>
+        <span class="lg-item"><span class="lg-dot dot-green"></span>Clean reference</span>
+        <span class="lg-item"><span class="lg-dot dot-white"></span>Team one</span>
+        <span class="lg-item"><span class="lg-dot dot-muted"></span>Team two</span>
+      </div>
+    </div>
+
+    <aside class="inv-rail">
+      {{if $d.Oracle}}
+      <section class="cw-card rail-card" id="oracle-summary">
+        <div class="rail-head">
+          <div class="prio-brand">
+            <span class="ico-amber">{{template "ico-oracle"}}</span>
+            <span class="prio-title">Carthago Oracle</span>
+          </div>
+          {{if $iv.OracleReviewed}}<span class="rail-sub">{{$iv.OracleReviewed}}</span>{{end}}
+        </div>
+
+        <div class="or-verdict-row">
+          <div class="or-score-pair">
+            {{if $iv.HasOracleScore}}<span class="or-score-num">{{$iv.OracleScore}}</span><span class="or-score-den">/ 100</span>{{else}}<span class="or-score-num">—</span>{{end}}
+          </div>
+          <div class="or-opinion-pair">
+            <span class="or-opinion">{{$iv.OracleOpinion}}</span>
+            <span class="or-conf">{{$iv.OracleConfLabel}}</span>
+          </div>
+        </div>
+
+        <p class="or-summary">{{$iv.OracleSummary}}</p>
+
+        {{if $iv.CitedChips}}
+        <div class="or-chips">
+          {{range $iv.CitedChips}}
+            {{if .Href}}<a class="rule-chip mono" href="{{.Href}}">{{.Label}}</a>{{else}}<span class="rule-chip mono">{{.Label}}</span>{{end}}
+          {{end}}
+        </div>
+        {{end}}
+
+        <div class="or-advisory">Advisory only. Oracle never bans or kicks a player.</div>
+      </section>
+      {{end}}
+
+      <section class="cw-card rail-card">
+        <div class="rail-head">
+          <h2>Evidence breakdown</h2>
+          <span class="rail-sub">{{$iv.TotalRiskText}}</span>
+        </div>
+
+        <svg class="cb-bar" viewBox="0 0 340 8" preserveAspectRatio="none" role="img" aria-label="Evidence risk contribution">
+          {{if $iv.ContribSegs}}
+            {{range $iv.ContribSegs}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="{{.W}}" height="8" rx="2"/>{{end}}
+          {{else}}
+            <rect class="td-empty" x="0" y="0" width="340" height="8" rx="2"/>
+          {{end}}
+        </svg>
+
+        {{if $iv.Breakdown}}
+        <ul class="eb-list">
+          {{range $iv.Breakdown}}
+          <li class="eb-row">
+            <div class="eb-top">
+              <span class="eb-left">
+                <span class="eb-dot {{.Tone}}"></span>
+                <a class="eb-title" href="{{.Href}}">{{.Title}}</a>
+                <span class="eb-rule-inline mono">{{.Rule}}</span>
+              </span>
+              <span class="{{.WeightClass}}">{{.WeightText}}</span>
+            </div>
+            <div class="eb-detail">{{.Detail}}</div>
+          </li>
+          {{end}}
+        </ul>
+        {{else}}
+        <p class="empty">No risk-scoring findings recorded for this session.</p>
+        {{end}}
+
+        {{with $iv.CleanRef}}
+        <div class="eb-ref">
+          <div class="eb-ref-col">
+            <span class="eb-ref-lbl">Clean reference, same match</span>
+            <a class="eb-ref-val" href="{{.Href}}">
+              <span class="eb-ref-name">{{.PlayerHash}}</span>
+              {{template "trust-pips" .TrustLevel}}
+              <span class="mono eb-ref-tl">TL{{.TrustLevel}}</span>
+            </a>
+          </div>
+          <div class="eb-ref-right">
+            <span class="mono eb-ref-risk">{{.RiskText}}</span>
+            <span class="vbadge vb-clear"><span class="vdot"></span>Clear</span>
+          </div>
+        </div>
+        {{end}}
+      </section>
+    </aside>
+  </section>
+
+  <section class="inv-details">
+    <div class="grid2">
+      <section class="card">
+        <h2>Identity and trust</h2>
+        <dl class="kv">
+          <dt>Session id</dt><dd class="mono wrapall">{{$s.SessionID}}</dd>
+          <dt>Player</dt><dd><a class="mono wrapall" href="/players/{{path $s.PlayerHash}}">{{$s.PlayerHash}}</a></dd>
+          <dt>Device</dt><dd class="mono wrapall">{{$s.DeviceID}}</dd>
+          <dt>Trust level</dt><dd><span class="trust t{{$s.TrustLevel}}">{{trust $s.TrustLevel}}</span> <small class="muted">{{trustDesc $s.TrustLevel}}</small></dd>
+          <dt>Attestation</dt><dd>{{with flags $s.AttestFlags}}<span class="tags">{{range .}}<span class="tag">{{.}}</span>{{end}}</span>{{else}}<span class="muted">none</span>{{end}}</dd>
+          <dt>DMA Protection</dt><dd>{{if hasDMA $s.AttestFlags}}<b>enabled</b> <small class="muted">(IOMMU / VT-d / AMD-Vi)</small>{{else}}<span class="muted">not enabled or not reported</span>{{end}}</dd>
+          {{with $d.Link}}{{if or .Reattested .Unattested .AttestExpired}}<dt>Renewal</dt><dd>device key answered again {{.Reattested}} time(s){{if .Unattested}} · <span class="bad">{{.Unattested}} request(s) not answered as expected</span>{{end}}{{if .AttestExpired}} · <b class="bad">expired</b>{{end}}</dd>{{end}}{{end}}
+          <dt>Started</dt><dd>{{when $s.CreatedAt}}</dd>
+          <dt>Last heartbeat</dt><dd>{{when $s.LastHeartbeat}} <small class="muted">({{ago $s.LastHeartbeat}}, {{$s.Heartbeats}} total)</small></dd>
+        </dl>
+      </section>
+      <section class="card">
+        <h2>Client scanner health</h2>
+        {{with $d.Telemetry}}
+        <dl class="kv">
+          <dt>Background CPU</dt><dd><b>{{pct $d.CPUShare}}</b> of one core <small class="muted">(budget 1%)</small></dd>
+          <dt>Scan worker</dt><dd>{{ms .WorkerCPUNs}} CPU over {{.Slices}} slices · max slice {{ms .SliceCPUMaxNs}}</dd>
+          <dt>Slices over 3 ms</dt><dd>{{.SliceOverruns}}</dd>
+          <dt>Frames</dt><dd>{{.Frames}}</dd>
+          <dt>Jobs quarantined</dt><dd>{{.JobsQuarantined}}</dd>
+          <dt>Findings</dt><dd>{{.FindingsTotal}} reported · {{.FindingsDropped}} dropped client-side</dd>
+          <dt>Mouse input</dt><dd>{{.MouseEvents}} events · {{.InjectedEvents}} injected · hook thread {{ms .InputThreadCPUNs}}</dd>
+          <dt>Mitigations</dt><dd><span class="tags">{{range mitig .MitigationsApplied}}<span class="tag">{{.}}</span>{{else}}<span class="muted">none applied</span>{{end}}{{range mitig .MitigationsFailed}}<span class="tag bad">{{.}} refused</span>{{end}}</span></dd>
+          <dt>Updated</dt><dd>{{ago .UpdatedAt}}</dd>
+        </dl>
+        <h2>What the scanner accounts for</h2>
+        <dl class="kv">
+          <dt>Scan coverage</dt><dd>{{if eq .CoverageLevel "full"}}<b>full</b>{{else if eq .CoverageLevel "degraded"}}<b class="bad">degraded</b>{{else if eq .CoverageLevel "none"}}<b class="bad">none</b>{{else}}<b>unknown</b>{{end}}{{if .CoverageNote}} <small class="muted">{{.CoverageNote}}</small>{{end}}</dd>
+          <dt>Scanner</dt><dd>{{with $d.Link}}{{if eq .Scanner "running"}}running{{if .Suspended}} · <span class="bad">worker suspended</span>{{end}}{{else if eq .Scanner "unavailable"}}<span class="bad">could not be started</span>{{else}}<span class="muted">not reported by this client</span>{{end}}{{end}}</dd>
+          <dt>Heartbeats</dt><dd>{{with $d.Link}}{{if .Seq}}numbered to {{.Seq}} · {{.Missing}} missing · {{.Repeated}} repeated · {{.Stale}} stale{{if .Ignored}} · {{.Ignored}} not analysed by the gateway{{end}}{{else}}<span class="muted">not numbered by this client</span>{{end}}{{end}}</dd>
+          <dt>Scan challenges</dt><dd>{{with $d.Link}}{{if .Asked}}{{.Asked}} asked · {{.OK}} answered as expected{{if .Bad}} · <span class="bad">{{.Late}} late, {{.Missed}} missed, {{.Mismatch}} wrong, {{.Declined}} declined</span>{{end}}{{else if .Answers}}<span class="muted">none asked yet</span>{{else}}<span class="muted">this client does not answer them</span>{{end}}{{end}}</dd>
+          <dt>SDK build</dt><dd>{{with $d.Link}}{{if .SDK}}<span class="mono">{{short .SDK}}</span> {{if eq .SDKBuild "registered"}}registered{{else if eq .SDKBuild "unregistered"}}<span class="bad">not a registered build</span>{{else}}<small class="muted">no build registered to compare with</small>{{end}}{{else}}<span class="muted">not reported</span>{{end}}{{end}}</dd>
+        </dl>
+        <p class="muted"><small>This says how much the scanner could see, not what the player did. Missing coverage, a late answer or a scanner that cannot run is never counted toward a ban.</small></p>
+        {{else}}<p class="empty">No heartbeat telemetry recorded</p>{{end}}
+      </section>
+    </div>
+
+    {{with $d.Oracle}}{{template "oraclecard" .}}{{end}}
+    {{template "labelcard" $d.Label}}
+    {{template "bancard" $d.Ban}}
+    {{with $d.Drivers}}{{template "drivercard" .}}{{end}}
+
+    {{if $d.Coverage}}
+    <section class="card">
+      <h2>Scan coverage</h2>
+      <table class="compact">
+        <thead><tr><th>Job</th><th class="num">Passes completed</th><th class="num">Could not observe</th><th class="num">Overruns</th><th>Status</th></tr></thead>
+        <tbody>{{range $d.Coverage}}<tr><td class="mono">{{.Job}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Overruns}}</td>
+          <td>{{if .Quarantined}}<span class="bad">quarantined</span>{{else if .Unavailable}}<span class="bad">cannot work on this PC</span>{{else if .Runs}}covering{{if .Failed}} <small class="muted">({{.Failed}} failed{{with .Why}}: {{.}}{{end}})</small>{{end}}{{else if .Failed}}<span class="bad">no pass observed{{with .Why}}: {{.}}{{end}}</span>{{else}}<span class="muted">first pass pending</span>{{end}}{{if .Panics}} <small class="bad">{{.Panics}} crashed</small>{{end}}</td></tr>{{end}}</tbody>
+      </table>
+    </section>
+    {{end}}
+
+    <section class="card">
+      <h2>Gameplay (telemetry v2)</h2>
+      {{template "gameplaytable" $d.Gameplay}}
+      {{if $d.Replays}}<h3>Recorded matches</h3>{{template "replaytable" (replays $d.Replays $d.S.PlayerHash)}}{{end}}
+    </section>
+
+    {{range $d.Leaks}}
+    <section class="card">
+      <h2>Information leak · slot {{.Slot}}</h2>
+      {{template "leak" .}}
+    </section>
+    {{end}}
+
+    {{range $d.Decoys}}
+    <section class="card">
+      <h2>Decoy reaction · slot {{.Slot}}</h2>
+      {{template "decoy" .}}
+    </section>
+    {{end}}
+
+    <section class="card">
+      <h2>Evidence</h2>
+      {{template "evidencetable" $d.Evidence}}
+    </section>
+  </section>
 </div>
-<div class="grid2">
-<section class="card">
-  <h2>Identity and trust</h2>
-  <dl class="kv">
-    <dt>Session id</dt><dd class="mono wrapall">{{$s.SessionID}}</dd>
-    <dt>Player</dt><dd><a class="mono wrapall" href="/players/{{path $s.PlayerHash}}">{{$s.PlayerHash}}</a></dd>
-    <dt>Device</dt><dd class="mono wrapall">{{$s.DeviceID}}</dd>
-    <dt>Trust level</dt><dd><span class="trust t{{$s.TrustLevel}}">{{trust $s.TrustLevel}}</span> <small class="muted">{{trustDesc $s.TrustLevel}}</small></dd>
-    <dt>Attestation</dt><dd>{{with flags $s.AttestFlags}}<span class="tags">{{range .}}<span class="tag">{{.}}</span>{{end}}</span>{{else}}<span class="muted">none</span>{{end}}</dd>
-    <dt>DMA Protection</dt><dd>{{if hasDMA $s.AttestFlags}}<b>enabled</b> <small class="muted">(IOMMU / VT-d / AMD-Vi)</small>{{else}}<span class="muted">not enabled or not reported</span>{{end}}</dd>
-    {{with $d.Link}}{{if or .Reattested .Unattested .AttestExpired}}<dt>Renewal</dt><dd>device key answered again {{.Reattested}} time(s){{if .Unattested}} · <span class="bad">{{.Unattested}} request(s) not answered as expected</span>{{end}}{{if .AttestExpired}} · <b class="bad">expired</b>{{end}}</dd>{{end}}{{end}}
-    <dt>Started</dt><dd>{{when $s.CreatedAt}}</dd>
-    <dt>Last heartbeat</dt><dd>{{when $s.LastHeartbeat}} <small class="muted">({{ago $s.LastHeartbeat}}, {{$s.Heartbeats}} total)</small></dd>
-  </dl>
-</section>
-<section class="card">
-  <h2>Client scanner health</h2>
-  {{with $d.Telemetry}}
-  <dl class="kv">
-    <dt>Background CPU</dt><dd><b>{{pct $d.CPUShare}}</b> of one core <small class="muted">(budget 1%)</small></dd>
-    <dt>Scan worker</dt><dd>{{ms .WorkerCPUNs}} CPU over {{.Slices}} slices · max slice {{ms .SliceCPUMaxNs}}</dd>
-    <dt>Slices over 3 ms</dt><dd>{{.SliceOverruns}}</dd>
-    <dt>Frames</dt><dd>{{.Frames}}</dd>
-    <dt>Jobs quarantined</dt><dd>{{.JobsQuarantined}}</dd>
-    <dt>Findings</dt><dd>{{.FindingsTotal}} reported · {{.FindingsDropped}} dropped client-side</dd>
-    <dt>Mouse input</dt><dd>{{.MouseEvents}} events · {{.InjectedEvents}} injected · hook thread {{ms .InputThreadCPUNs}}</dd>
-    <dt>Mitigations</dt><dd><span class="tags">{{range mitig .MitigationsApplied}}<span class="tag">{{.}}</span>{{else}}<span class="muted">none applied</span>{{end}}{{range mitig .MitigationsFailed}}<span class="tag bad">{{.}} refused</span>{{end}}</span></dd>
-    <dt>Updated</dt><dd>{{ago .UpdatedAt}}</dd>
-  </dl>
-  <h2>What the scanner accounts for</h2>
-  <dl class="kv">
-    <dt>Scan coverage</dt><dd>{{if eq .CoverageLevel "full"}}<b>full</b>{{else if eq .CoverageLevel "degraded"}}<b class="bad">degraded</b>{{else if eq .CoverageLevel "none"}}<b class="bad">none</b>{{else}}<b>unknown</b>{{end}}{{if .CoverageNote}} <small class="muted">{{.CoverageNote}}</small>{{end}}</dd>
-    <dt>Scanner</dt><dd>{{with $d.Link}}{{if eq .Scanner "running"}}running{{if .Suspended}} · <span class="bad">worker suspended</span>{{end}}{{else if eq .Scanner "unavailable"}}<span class="bad">could not be started</span>{{else}}<span class="muted">not reported by this client</span>{{end}}{{end}}</dd>
-    <dt>Heartbeats</dt><dd>{{with $d.Link}}{{if .Seq}}numbered to {{.Seq}} · {{.Missing}} missing · {{.Repeated}} repeated · {{.Stale}} stale{{if .Ignored}} · {{.Ignored}} not analysed by the gateway{{end}}{{else}}<span class="muted">not numbered by this client</span>{{end}}{{end}}</dd>
-    <dt>Scan challenges</dt><dd>{{with $d.Link}}{{if .Asked}}{{.Asked}} asked · {{.OK}} answered as expected{{if .Bad}} · <span class="bad">{{.Late}} late, {{.Missed}} missed, {{.Mismatch}} wrong, {{.Declined}} declined</span>{{end}}{{else if .Answers}}<span class="muted">none asked yet</span>{{else}}<span class="muted">this client does not answer them</span>{{end}}{{end}}</dd>
-    <dt>SDK build</dt><dd>{{with $d.Link}}{{if .SDK}}<span class="mono">{{short .SDK}}</span> {{if eq .SDKBuild "registered"}}registered{{else if eq .SDKBuild "unregistered"}}<span class="bad">not a registered build</span>{{else}}<small class="muted">no build registered to compare with</small>{{end}}{{else}}<span class="muted">not reported</span>{{end}}{{end}}</dd>
-  </dl>
-  <p class="muted"><small>This says how much the scanner could see, not what the player did. Missing coverage, a late answer or a scanner that cannot run is never counted toward a ban.</small></p>
-  {{else}}<p class="empty">No heartbeat telemetry recorded</p>{{end}}
-</section>
-</div>
-{{with $d.Oracle}}{{template "oraclecard" .}}{{end}}
-{{template "labelcard" $d.Label}}
-{{template "bancard" $d.Ban}}
-{{with $d.Drivers}}{{template "drivercard" .}}{{end}}
-{{if $d.Coverage}}
-<section class="card">
-  <h2>Scan coverage</h2>
-  <table class="compact">
-    <thead><tr><th>Job</th><th class="num">Passes completed</th><th class="num">Could not observe</th><th class="num">Overruns</th><th>Status</th></tr></thead>
-    <tbody>{{range $d.Coverage}}<tr><td class="mono">{{.Job}}</td><td class="num">{{.Runs}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Overruns}}</td>
-      <td>{{if .Quarantined}}<span class="bad">quarantined</span>{{else if .Unavailable}}<span class="bad">cannot work on this PC</span>{{else if .Runs}}covering{{if .Failed}} <small class="muted">({{.Failed}} failed{{with .Why}}: {{.}}{{end}})</small>{{end}}{{else if .Failed}}<span class="bad">no pass observed{{with .Why}}: {{.}}{{end}}</span>{{else}}<span class="muted">first pass pending</span>{{end}}{{if .Panics}} <small class="bad">{{.Panics}} crashed</small>{{end}}</td></tr>{{end}}</tbody>
-  </table>
-</section>
-{{end}}
-<section class="card">
-  <h2>Gameplay (telemetry v2)</h2>
-  {{template "gameplaytable" $d.Gameplay}}
-  {{if $d.Replays}}<h3>Recorded matches</h3>{{template "replaytable" (replays $d.Replays $d.S.PlayerHash)}}{{end}}
-</section>
-{{range $d.Leaks}}
-<section class="card">
-  <h2>Information leak · slot {{.Slot}}</h2>
-  {{template "leak" .}}
-</section>
-{{end}}
-{{range $d.Decoys}}
-<section class="card">
-  <h2>Decoy reaction · slot {{.Slot}}</h2>
-  {{template "decoy" .}}
-</section>
-{{end}}
-<section class="card">
-  <h2>Evidence</h2>
-  {{template "evidencetable" $d.Evidence}}
-</section>
 {{end}}

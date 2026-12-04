@@ -170,7 +170,7 @@
       <dt>Population drift</dt>
       <dd><span class="tier tier-{{$d.DriftClass}}">{{$cal.DriftLevel}}</span> <small class="muted">{{if $cal.DriftModelID}}model <span class="mono">{{$cal.DriftModelID}}</span> · {{end}}{{$cal.DriftRecent}} recent vs {{$cal.DriftReference}} reference sessions</small></dd>
     </dl>
-    <p class="note foot-note">Run <span class="mono">carthago-oracle insights</span> or <span class="mono">carthago-oracle drift</span> for full per-signal calibration checks and JSON exports.</p>
+    <p class="note foot-note">Calibration and population drift update automatically from your studio's reviewer labels and recent sessions.</p>
   </section>
 </div>
 

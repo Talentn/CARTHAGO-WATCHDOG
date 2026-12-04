@@ -229,7 +229,7 @@ func TestAdminInvitesAndManagesUsers(t *testing.T) {
 		t.Fatalf("a refused request changed something: %+v", u)
 	}
 	f.wantAudit(t, "demo", "access.denied", "sam", "admin role")
-	if body := f.get(sam, "/").Body.String(); strings.Contains(body, `href="/users"`) || strings.Contains(body, `href="/audit"`) || !strings.Contains(body, `<span class="mono">sam</span> <span class="muted">Reviewer</span>`) {
+	if body := f.get(sam, "/").Body.String(); strings.Contains(body, `href="/users"`) || strings.Contains(body, `href="/audit"`) || !strings.Contains(body, `<span class="acct-name">sam</span>`) || !strings.Contains(body, `<span class="acct-role">Reviewer</span>`) {
 		t.Error("a reviewer's header: admin links shown, or name and role missing")
 	}
 

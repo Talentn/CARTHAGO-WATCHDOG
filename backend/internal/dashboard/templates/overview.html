@@ -1,62 +1,207 @@
 {{define "content"}}
-{{$d := .Data}}{{$t := $d.O.TrustLevels}}{{$attested := add (index $t 2) (index $t 3)}}{{$all := add (add (index $t 0) (index $t 1)) $attested}}
-<div class="head"><h1>Overview</h1><span class="muted">last 24 hours</span></div>
-<section class="kpis">
-  <div class="kpi"><span>Online now</span><b>{{$d.O.OnlineSessions}}</b><small>sessions with a recent heartbeat</small></div>
-  <div class="kpi"><span>Sessions</span><b>{{$d.O.Sessions}}</b><small>from {{$d.O.Players}} players</small></div>
-  <div class="kpi{{if $d.O.FlaggedPlayers}} warn{{end}}"><span>Flagged players</span><b>{{$d.O.FlaggedPlayers}}</b><small>at Watch or Review</small></div>
-  <div class="kpi"><span>Detections</span><b>{{$d.O.Evidence}}</b><small>low severity or higher</small></div>
-  <div class="kpi"><span>Matches analysed</span><b>{{$d.O.Matches}}</b><small>from game-server telemetry</small></div>
-</section>
+{{$d := .Data}}
+<header class="page-head">
+  <div class="head-left">
+    <h1>Overview</h1>
+    <span class="domain-pill"><span class="live-dot"></span><span>{{.Tenant}}.carthagowatchdog.com</span></span>
+  </div>
+  <div class="head-right">
+    <form class="search-box" method="get" action="/">
+      {{if ne $d.Window "24h"}}<input type="hidden" name="window" value="{{$d.Window}}">{{end}}
+      {{if ne $d.Filter "all"}}<input type="hidden" name="filter" value="{{$d.Filter}}">{{end}}
+      {{template "ico-search"}}
+      <input class="search-input" type="search" name="q" value="{{$d.Query}}" placeholder="Search players or sessions" aria-label="Search players or sessions">
+      <span class="kbd-hint">/</span>
+    </form>
+    <a class="btn btn-sec" href="/?window={{if eq $d.Window "7d"}}24h{{else}}7d{{end}}{{if ne $d.Filter "all"}}&amp;filter={{$d.Filter}}{{end}}{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">
+      {{template "ico-clock"}}<span>{{$d.WindowLabel}}</span>{{template "ico-chevron-right"}}
+    </a>
+    <a class="btn btn-pri" href="/oracle">Review queue · {{$d.NeedsReview}}</a>
+  </div>
+</header>
 
-<section class="card">
-  <div class="card-head"><h2>Trust levels</h2>{{if $all}}<span class="muted">{{$attested}} of {{$all}} sessions hardware-attested</span>{{end}}</div>
-  <svg class="trustbar" viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label="Sessions by trust level">
-    {{range bar $t}}{{if .Count}}<rect class="t{{.Level}}" x="{{.X}}" y="0" width="{{.W}}" height="6"><title>{{.Name}}: {{.Count}}</title></rect>{{end}}{{end}}
-  </svg>
-  <ul class="ladder">
-    {{range bar $t}}<li class="t{{.Level}}"><span class="trust t{{.Level}}">{{.Name}}</span><span><b>{{.Count}}</b> <span class="muted">{{.Percent}}</span></span><small class="muted">{{if eq .Level 0}}software device key, no TPM{{else if eq .Level 1}}TPM key claimed; attestation missing, failed or not renewed{{else if eq .Level 2}}TPM-resident key, AK bound to EK, quote verified; says nothing about the game process{{else}}attested, and the PC booted to the ranked policy; says nothing about what runs since{{end}}</small></li>
+<div class="page-body">
+  <section class="kpi-row" aria-label="Studio summary metrics">
+    <div class="kpi-card">
+      <div class="kpi-top"><span class="kpi-label">Live sessions</span></div>
+      <div class="kpi-val">{{$d.O.OnlineSessions}}</div>
+      <div class="kpi-sub">{{$d.MatchesLabel}}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-top"><span class="kpi-dot dot-amber" aria-hidden="true"></span><span class="kpi-label">Needs review</span></div>
+      <div class="kpi-val">{{$d.NeedsReview}}</div>
+      <div class="kpi-sub">{{$d.HighRiskCount}} high risk · {{$d.ReviewCount}} review</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-top"><span class="kpi-dot dot-green" aria-hidden="true"></span><span class="kpi-label">Hardware attested</span></div>
+      <div class="kpi-val">{{$d.AttestedPct}}%</div>
+      <div class="kpi-sub">{{$d.AttestedCount}} of {{$d.TrustTotal}} sessions at TL2 or TL3</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-top"><span class="kpi-label">Active bans</span></div>
+      <div class="kpi-val">{{$d.ActiveBans}}</div>
+      <div class="kpi-sub">{{$d.Bans7d}} added in the last 7 days</div>
+    </div>
+  </section>
+
+  <section class="overview-mid">
+    <div class="cw-card oracle-prio-card">
+      {{with $d.Priority}}
+      <div class="prio-grid">
+        <div class="prio-left">
+          <div class="prio-brand">
+            <span class="ico-amber">{{template "ico-oracle"}}</span>
+            <span class="prio-title">Carthago Oracle</span>
+            <span class="prio-tag">Priority review · {{.QueueIndex}} of {{.QueueTotal}}</span>
+          </div>
+          <div class="prio-player-row">
+            <a class="prio-player" href="/sessions/{{path .SessionID}}">{{.PlayerHash}}</a>
+            <span class="vbadge {{.VerdictClass}}"><span class="vdot"></span>{{.Verdict}}</span>
+            {{template "trust-badge" .TrustLevel}}
+          </div>
+          <p class="prio-summary">{{.Summary}}</p>
+          <div class="prio-sess-meta">{{.SessionMeta}}</div>
+        </div>
+        <div class="prio-right">
+          <div class="prio-score-box">
+            {{if .HasScore}}
+            <div class="prio-score-line"><span class="prio-score-num">{{.OracleScore}}</span><span class="prio-score-den">/ 100</span></div>
+            <div class="prio-score-lbl">Oracle score · advisory only</div>
+            {{else}}
+            <div class="prio-score-line"><span class="prio-score-num">—</span></div>
+            <div class="prio-score-lbl">Advisory only</div>
+            {{end}}
+          </div>
+          <div class="prio-btns">
+            <a class="btn btn-sec" href="/oracle">Open queue · {{.QueueTotal}}</a>
+            <a class="btn btn-pri" href="/sessions/{{path .SessionID}}">Inspect replay</a>
+          </div>
+        </div>
+      </div>
+      {{else}}
+      <div class="prio-empty">
+        <div class="prio-brand">
+          <span class="ico-amber">{{template "ico-oracle"}}</span>
+          <span class="prio-title">Carthago Oracle</span>
+          <span class="prio-tag">Priority review · Advisory only</span>
+        </div>
+        <p class="prio-summary">No high-risk or review sessions are waiting in the Carthago Oracle queue right now.</p>
+        <div class="prio-btns"><a class="btn btn-sec" href="/oracle">Open Carthago Oracle</a></div>
+      </div>
+      {{end}}
+    </div>
+
+    <div class="cw-card trust-dist-card">
+      <div class="td-head">
+        <h2>Trust levels</h2>
+        <span class="td-sub">{{$d.O.OnlineSessions}} live sessions</span>
+      </div>
+      <svg class="td-bar" viewBox="0 0 316 8" preserveAspectRatio="none" role="img" aria-label="Sessions by trust level">
+        {{if $d.TrustSegs}}
+          {{range $d.TrustSegs}}<rect class="{{.BarClass}}" x="{{.X}}" y="0" width="{{.W}}" height="8" rx="2"><title>{{.Code}} {{.Name}}: {{.Count}}</title></rect>{{end}}
+        {{else}}
+          <rect class="td-empty" x="0" y="0" width="316" height="8" rx="2"></rect>
+        {{end}}
+      </svg>
+      <ul class="td-legend">
+        {{range $d.TrustLegend}}
+        <li class="td-row">
+          <span class="td-left">
+            <span class="td-dot {{.DotClass}}"></span>
+            <span class="td-code">{{.Code}}</span>
+            <span class="td-name">{{.Name}}</span>
+          </span>
+          <span class="td-count">{{.Count}}</span>
+        </li>
+        {{end}}
+      </ul>
+    </div>
+  </section>
+
+  <section class="cw-card sessions-card">
+    <div class="sess-head">
+      <div class="sess-head-left">
+        <h2>Active and recent sessions</h2>
+        <span class="sess-updated">Updated {{$d.UpdatedUTC}}</span>
+      </div>
+      <div class="filter-pills" role="tablist" aria-label="Filter sessions">
+        <a class="fpill{{if $d.FilterAll}} fpill-on{{end}}" href="/?window={{$d.Window}}{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">All <span class="fpill-n">{{$d.Counts.All}}</span></a>
+        <a class="fpill{{if $d.FilterHigh}} fpill-on{{end}}" href="/?window={{$d.Window}}&amp;filter=high_risk{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">High risk <span class="fpill-n">{{$d.Counts.HighRisk}}</span></a>
+        <a class="fpill{{if $d.FilterReview}} fpill-on{{end}}" href="/?window={{$d.Window}}&amp;filter=review{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">Review <span class="fpill-n">{{$d.Counts.Review}}</span></a>
+        <a class="fpill{{if $d.FilterClear}} fpill-on{{end}}" href="/?window={{$d.Window}}&amp;filter=clear{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">Clear <span class="fpill-n">{{$d.Counts.Clear}}</span></a>
+        <a class="fpill{{if $d.FilterBanned}} fpill-on{{end}}" href="/?window={{$d.Window}}&amp;filter=banned{{if $d.Query}}&amp;q={{query $d.Query}}{{end}}">Banned <span class="fpill-n">{{$d.Counts.Banned}}</span></a>
+      </div>
+    </div>
+
+    {{if $d.Rows}}
+    <div class="cw-table-wrap">
+      <table class="cw-table">
+        <thead>
+          <tr>
+            <th class="col-player">Player</th>
+            <th class="col-verdict">Verdict</th>
+            <th class="col-risk">Risk</th>
+            <th class="col-trust">Trust</th>
+            <th class="col-oracle">Carthago Oracle</th>
+            <th class="col-match">Match</th>
+            <th class="col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+        {{range $d.Rows}}
+          <tr>
+            <td class="col-player">
+              <a class="pl-cell" href="/sessions/{{path .SessionID}}">
+                <span class="pl-avatar">{{.Avatar}}</span>
+                <span class="pl-name">{{.PlayerHash}}</span>
+              </a>
+            </td>
+            <td class="col-verdict">
+              <span class="vbadge {{.VerdictClass}}"><span class="vdot"></span>{{.Verdict}}</span>
+            </td>
+            <td class="col-risk">
+              <div class="risk-meter">
+                <span class="{{.RiskNumClass}}">{{.RiskText}}</span>
+                <svg class="risk-bar" viewBox="0 0 64 4" width="64" height="4" aria-hidden="true">
+                  <rect class="rb-track" x="0" y="0" width="64" height="4" rx="2"/>
+                  {{if gt .RiskFillW 0.0}}<rect class="rb-fill rb-{{.RiskLevel}}" x="0" y="0" width="{{.RiskFillW}}" height="4" rx="2"/>{{end}}
+                </svg>
+              </div>
+            </td>
+            <td class="col-trust">
+              {{template "trust-badge" .TrustLevel}}
+            </td>
+            <td class="col-oracle">
+              <div class="oracle-cell">
+                {{if ge .OracleScore 0}}<span class="{{.OracleClass}}">{{.OracleScore}}</span>{{end}}
+                <span class="oc-text{{if .OracleMuted}} oc-muted{{end}}">{{.OracleText}}</span>
+              </div>
+            </td>
+            <td class="col-match">
+              <div class="match-stack">
+                <span class="match-map mono">{{.MapName}}</span>
+                <span class="match-sub">{{if .Live}}<span class="live-dot"></span>{{end}}<span class="pl-meta">{{.MatchMeta}}</span></span>
+              </div>
+            </td>
+            <td class="col-actions">
+              <div class="act-group">
+                {{if .ShowBan}}<a class="btn-sm btn-soft-danger" href="/sessions/{{path .SessionID}}#ban">Ban</a>{{end}}
+                <a class="btn-sm btn-sec-sm" href="/sessions/{{path .SessionID}}">Inspect</a>
+              </div>
+            </td>
+          </tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty">No sessions match this filter yet.</p>
     {{end}}
-  </ul>
-</section>
 
-<section class="card">
-  <div class="card-head"><h2>Flagged players</h2><a href="/players">All flagged →</a></div>
-  {{if $d.Flagged}}
-  <table>
-    <thead><tr><th>Player</th><th>Status</th><th class="num">Risk</th><th>Top rule</th><th>Trust</th></tr></thead>
-    <tbody>
-    {{range $d.Flagged}}
-      <tr><td><a class="mono" href="/players/{{path .PlayerHash}}">{{short .PlayerHash}}</a></td>
-        <td><span class="tier tier-{{tier .Risk}}">{{tier .Risk}}</span></td>
-        <td class="num">{{risk .Risk}}</td><td class="mono">{{.TopRule}}</td>
-        <td>{{if .Sessions}}<span class="trust t{{.TrustLevel}}">{{trust .TrustLevel}}</span>{{else}}<span class="muted">no session</span>{{end}}</td></tr>
-    {{end}}
-    </tbody>
-  </table>
-  {{else}}<p class="empty">No flagged players</p>{{end}}
-</section>
-
-<section class="card">
-  <div class="card-head"><h2>Recent detections</h2></div>
-  {{if $d.Recent}}
-  <table>
-    <thead><tr><th>Severity</th><th>Rule</th><th>Player</th><th>Finding</th><th>Observed</th></tr></thead>
-    <tbody>
-    {{range $d.Recent}}
-      <tr><td><span class="sev sev-{{sev .Severity}}">{{sev .Severity}}</span></td>
-        <td><a class="mono" href="/evidence/{{.ID}}">{{.Rule}}</a></td>
-        <td><a class="mono" href="/players/{{path .PlayerHash}}">{{short .PlayerHash}}</a>{{if .Bot}} <span class="tag" title="Computer-controlled slot: shown for reference, never counted toward risk">bot</span>{{end}}</td>
-        <td>{{.Summary}}</td>
-        <td class="when" title="{{when .ObservedAt}}"><span class="mono">{{.ObservedAt.UTC.Format "15:04:05"}}</span> <span class="muted">{{ago .ObservedAt}}</span></td></tr>
-    {{end}}
-    </tbody>
-  </table>
-  {{else}}<p class="empty">Nothing detected yet</p>{{end}}
-</section>
-
-<section class="card">
-  <div class="card-head"><h2>Latest sessions</h2><a href="/sessions">All sessions →</a></div>
-  {{template "sessiontable" $d.Sessions}}
-</section>
+    <div class="sess-foot">
+      <span class="sess-foot-meta">Showing {{$d.TotalShown}} of {{$d.TotalSessions}} sessions</span>
+      <a class="sess-foot-link" href="/sessions"><span>View all sessions</span>{{template "ico-arrow-right"}}</a>
+    </div>
+  </section>
+</div>
 {{end}}

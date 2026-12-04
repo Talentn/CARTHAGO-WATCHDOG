@@ -76,13 +76,13 @@ func isNameByte(c byte) bool {
 	return c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// Trust is shown the same way everywhere: the pips mark with the level's class and name.
+// Trust is shown consistently with pips and human-readable titles across every page.
 func TestTrustMark(t *testing.T) {
 	f := newFixture(t)
 	c := f.login(t, "demo", "demo-key")
 	for page, want := range map[string]string{
-		"/":                  `<span class="trust t3" title="attested, and the PC booted to the ranked policy; says nothing about what runs since">Ranked boot</span>`,
-		"/sessions":          `<span class="trust t0" title="software device key, no TPM">`,
+		"/":                  `<span class="tl-badge" title="attested, and the PC booted to the ranked policy; says nothing about what runs since">`,
+		"/sessions":          `<span class="tl-badge" title="software device key, no TPM">`,
 		"/sessions/aaaa1111": `<span class="trust t3">Ranked boot</span>`,
 		"/players":           `<span class="trust t0">`,
 		"/players/alice":     `<span class="trust t3">Ranked boot</span><small>attested, and the PC booted to the ranked policy; says nothing about what runs since</small>`,
@@ -93,7 +93,7 @@ func TestTrustMark(t *testing.T) {
 	}
 }
 
-// Statuses are a dot and a word; tags label things. Neither may fall back to the old pills.
+// Statuses carry semantic dots and labels; tags label things. Neither uses inline styles.
 func TestStatusMarkup(t *testing.T) {
 	f := newFixture(t)
 	c := f.login(t, "demo", "demo-key")
@@ -102,7 +102,7 @@ func TestStatusMarkup(t *testing.T) {
 		`<span class="tag">Secure Boot</span>`,
 		`<span class="bad">quarantined</span>`,
 		`<td>covering</td>`,
-		`<span class="state st-active">active</span>`,
+		`<span class="vbadge vb-clear"><span class="vdot"></span>Clear</span>`,
 	} {
 		if !strings.Contains(sess, want) {
 			t.Errorf("session page lacks %s", want)
@@ -110,9 +110,9 @@ func TestStatusMarkup(t *testing.T) {
 	}
 	list := f.do("GET", "/sessions", c, nil, nil).Body.String()
 	for _, want := range []string{
-		`<span class="state st-kicked">kicked</span>`,
-		`<span class="n mono">1</span><span class="sev sev-critical">critical</span>`,
-		`<span class="mono">11:00:00</span> <span class="muted">`,
+		`<span class="vbadge vb-high"><span class="vdot"></span>High Risk</span>`,
+		`href="/sessions/bbbb2222"`,
+		`Inspect`,
 	} {
 		if !strings.Contains(list, want) {
 			t.Errorf("session list lacks %s", want)
@@ -126,7 +126,7 @@ func TestStatusMarkup(t *testing.T) {
 	if own := f.do("GET", "/players/bob", c, nil, nil).Body.String(); !strings.Contains(own, `<section class="card no-player">`) || !strings.Contains(own, `<h1 class="wrapall">Player <span class="mono">bob</span></h1>`) {
 		t.Error("player page: title or session table markup changed")
 	}
-	for _, p := range []string{"/login", "/", "/sessions", "/sessions/aaaa1111", "/sessions/bbbb2222", "/players", "/players?all=1", "/players/bob", "/players/alice", "/evidence/1"} {
+	for _, p := range []string{"/login", "/", "/sessions", "/sessions/aaaa1111", "/sessions/bbbb2222", "/players", "/players?all=1", "/players/bob", "/players/alice", "/evidence/1", "/settings"} {
 		body := f.do("GET", p, c, nil, nil).Body.String()
 		if strings.Contains(body, "style=") || strings.Contains(body, "<script") || strings.Contains(body, `class="pill`) {
 			t.Errorf("%s: inline style, script or a leftover pill", p)
@@ -134,32 +134,23 @@ func TestStatusMarkup(t *testing.T) {
 	}
 }
 
-// The trust chart's key explains each level in the words trustDesc uses on every other page.
+// The overview trust distribution card shows hardware-attested ratio, SVG bar, and legend.
 func TestTrustChartKey(t *testing.T) {
 	f := newFixture(t)
 	c := f.login(t, "demo", "demo-key")
 	home := f.do("GET", "/", c, nil, nil).Body.String()
-	for l := uint32(0); l < 4; l++ {
-		want := `<span class="trust t` + string(rune('0'+l)) + `">` + trustName(l) + `</span>`
-		i := strings.Index(home, want)
-		if i < 0 {
-			t.Fatalf("trust chart key lacks level %d: %s", l, want)
-		}
-		item := home[i:]
-		item = item[:strings.Index(item, "</li>")]
-		if !strings.Contains(item, `<small class="muted">`+trustDesc(l)+`</small>`) {
-			t.Errorf("level %d is described differently from trustDesc: %s", l, item)
-		}
-	}
-	// Two demo sessions: alice at Ranked boot, bob on a software key.
 	for _, want := range []string{
-		`1 of 2 sessions hardware-attested`,
-		`<rect class="t0" x="0" y="0" width="50" height="6">`,
-		`<rect class="t3" x="50" y="0" width="50" height="6">`,
-		`<li class="t3"><span class="trust t3">Ranked boot</span><span><b>1</b> <span class="muted">50%</span></span>`,
+		`1 of 2 sessions at TL2 or TL3`,
+		`<svg class="td-bar"`,
+		`<rect class="td-tl3"`,
+		`<rect class="td-tl0"`,
+		`<span class="td-code">TL3</span>`,
+		`<span class="td-name">Ranked boot</span>`,
+		`<span class="td-code">TL0</span>`,
+		`<span class="td-name">Software</span>`,
 	} {
 		if !strings.Contains(home, want) {
-			t.Errorf("trust chart lacks %s", want)
+			t.Errorf("trust distribution card lacks %s", want)
 		}
 	}
 }
